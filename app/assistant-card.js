@@ -5,7 +5,8 @@ function createAssistantCard({
     onTogglePause,
     onStop,
     onReload,
-    onOpenReport
+    onOpenReport,
+    onDismiss
 }) {
     const card = document.createElement("section");
     card.className = `assistant-card${open ? " is-open" : ""}`;
@@ -42,6 +43,7 @@ function createAssistantCard({
                             </svg>
                         </button>
                         <button type="button" class="panel-collapse-btn" data-role="collapseBtn" aria-expanded="true" title="Свернуть">▾</button>
+                        <button type="button" class="player-btn" data-role="dismissBtn" title="Закрыть" aria-label="Закрыть" disabled>✕</button>
                     </div>
                 </div>
 
@@ -83,6 +85,7 @@ function createAssistantCard({
         playIcon: card.querySelector(".icon-play"),
         stopBtn: card.querySelector('[data-role="stopBtn"]'),
         collapseBtn: card.querySelector('[data-role="collapseBtn"]'),
+        dismissBtn: card.querySelector('[data-role="dismissBtn"]'),
         details: card.querySelector('[data-role="details"]'),
         className: card.querySelector('[data-role="className"]'),
         studentName: card.querySelector('[data-role="studentName"]'),
@@ -161,6 +164,12 @@ function createAssistantCard({
         onOpenReport?.();
     });
 
+    refs.dismissBtn.addEventListener("click", () => {
+        if (refs.dismissBtn.disabled) return;
+        hideRunPanel();
+        onDismiss?.();
+    });
+
     function showRunPanel(variant = "neutral") {
         refs.runPanel.classList.remove("neutral", "success", "error");
         refs.runPanel.classList.add("visible", variant);
@@ -177,12 +186,14 @@ function createAssistantCard({
         setCollapsed(false);
         refs.pauseBtn.disabled = true;
         refs.stopBtn.disabled = true;
+        refs.dismissBtn.disabled = true;
         setBadge("", "");
     }
 
     function setRunning(running) {
         refs.pauseBtn.disabled = !running;
         refs.stopBtn.disabled = !running;
+        refs.dismissBtn.disabled = Boolean(running);
         if (running) {
             setOpen(true);
             setPaused(false);

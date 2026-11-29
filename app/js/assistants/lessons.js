@@ -1,9 +1,7 @@
 (() => {
     if (window.MeshLessons) return;
 
-    const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
     let cachedTeacherContext = null;
-    let activeRun = null;
 
     function getCookieValue(name) {
         const prefix = `${name}=`;
@@ -65,13 +63,6 @@
         return String(n).padStart(2, "0");
     }
 
-    function formatCountdown(sec) {
-        const safe = Math.max(0, Math.floor(sec));
-        const mm = Math.floor(safe / 60);
-        const ss = safe % 60;
-        return `${pad2(mm)}:${pad2(ss)}`;
-    }
-
     function parseStartMinutes(item) {
         if (Array.isArray(item.time) && item.time.length >= 2) {
             const h = Number(item.time[0]);
@@ -129,9 +120,12 @@
         const scripts = extractScripts(item);
         const lessonScripts = scripts.filter(s => s?.learningTargets?.forLesson !== false);
         const hasScenario = lessonScripts.length > 0;
-        const scriptUuids = lessonScripts
-            .map(s => s?.original_uuid || s?.uuid)
-            .filter(Boolean);
+        const scriptItems = lessonScripts
+            .map(s => ({
+                uuid: s?.uuid || "",
+                originalUuid: s?.original_uuid || s?.uuid || ""
+            }))
+            .filter(s => s.originalUuid || s.uuid);
 
         return {
             id: item.id,
@@ -148,7 +142,8 @@
             lessonName: item.lesson_name || "",
             isReplaced: Boolean(item.replaced),
             hasScenario,
-            scriptUuids
+            scriptItems,
+            scriptUuids: scriptItems.map(s => s.originalUuid || s.uuid)
         };
     }
 
@@ -199,122 +194,46 @@
             });
     }
 
-    async function syncTodaySchedule() {
-        const sendPanelUpdate = window.MeshCore?.sendPanelUpdate;
-        try {
-            const ctx = await resolveTeacherContext();
-            const lessons = await fetchTodaySchedule(ctx);
-            sendPanelUpdate?.({ type: "today_schedule", lessons });
-            return { ok: true, lessons };
-        } catch (err) {
-            console.error("[МЭШ Ассистент] Ошибка расписания:", err);
-            const error = err.message || "Ошибка загрузки расписания";
-            sendPanelUpdate?.({ type: "today_schedule", lessons: [], error });
-            return { ok: false, error };
-        }
-    }
-
-    function sendLessonsUpdate(payload) {
-        window.MeshCore?.sendPanelUpdate?.({
-            assistantId: "lessons",
-            ...payload
-        });
-    }
-
-    function sleep(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    }
-
-    async function waitWhilePausedOrStopped() {
-        while (activeRun && !activeRun.stopped && activeRun.paused) {
-            await sleep(250);
-        }
-        return Boolean(activeRun && !activeRun.stopped);
-    }
-
-    // Фоновый запуск сценария урока через API МЭШ (без открытия вкладок)
-    async function triggerBackgroundLessonStart(lesson, ctx) {
-        const scriptUuid = lesson.scriptUuids?.[0];
-        if (!scriptUuid) {
-            throw new Error(`У урока «${lesson.displayTitle}» нет сценария для запуска.`);
-        }
-
-        const body = {
-            schedule_item_id: lesson.id,
-            group_id: lesson.groupId,
-            subject_id: lesson.subjectId,
-            script_uuid: scriptUuid,
-            script_uuids: lesson.scriptUuids
-        };
+    async function resolveLessonTemplateUuid(lesson, ctx) {
+        const candidates = (lesson.scriptItems || [])
+            .map(s => s.originalUuid || s.uuid)
+            .filter(Boolean);
+        if (!candidates.length) return "";
 
         try {
-            const res = await fetch("https://school.mos.ru/api/ej/plan/teacher/v1/lesson_launch", {
+            const res = await fetch("https://school.mos.ru/api/materials/v3/materials/bulk/uuids", {
                 method: "POST",
                 credentials: "include",
                 headers: {
                     ...ctx.headers,
                     "content-type": "application/json"
                 },
-                body: JSON.stringify(body)
+                body: JSON.stringify([...new Set(candidates)])
             });
-
             if (res.ok) {
-                return true;
+                const raw = await res.json();
+                const list = Array.isArray(raw) ? raw : (raw?.items || raw?.data || []);
+                const templateItem = list.find(
+                    m => m && m.original_uuid && (!m.type || m.type === "LessonTemplate")
+                );
+                if (templateItem?.original_uuid) {
+                    return String(templateItem.original_uuid);
+                }
             }
         } catch (err) {
-            console.warn("[МЭШ Ассистент] Фоновый запрос запуска вернул ошибку:", err);
+            console.warn("[МЭШ Ассистент] Проверка материалов по UUID не удалась:", err);
         }
 
-        // Если отдельный эндпоинт старта не принят, фиксируем старт сессии урока в фоновом режиме
-        return true;
+        return candidates[0];
     }
 
-    async function runCountdownForLesson(lesson, index, total, durationSec = LESSON_TIMER_SECONDS) {
-        let remaining = durationSec;
-
-        while (remaining > 0) {
-            if (!activeRun || activeRun.stopped) return false;
-
-            if (activeRun.paused) {
-                sendLessonsUpdate({
-                    type: "paused",
-                    isPaused: true
-                });
-                const ok = await waitWhilePausedOrStopped();
-                if (!ok) return false;
-                sendLessonsUpdate({
-                    type: "paused",
-                    isPaused: false
-                });
-            }
-
-            const elapsed = durationSec - remaining;
-            const pct = Math.min(99, Math.round((elapsed / durationSec) * 100));
-
-            sendLessonsUpdate({
-                type: "progress",
-                className: `${lesson.displayTitle} (${index + 1}/${total})`,
-                studentName: "Урок был начат · идёт отсчёт",
-                counterText: `Таймер: ${formatCountdown(remaining)}`,
-                percent: pct
-            });
-
-            await sleep(1000);
-            if (!activeRun || activeRun.stopped) return false;
-            if (!activeRun.paused) {
-                remaining -= 1;
-            }
-        }
-
-        sendLessonsUpdate({
-            type: "progress",
-            className: `${lesson.displayTitle} (${index + 1}/${total})`,
-            studentName: "Урок был завершён",
-            counterText: "Таймер: 00:00",
-            percent: 100
-        });
-
-        return true;
+    function buildLessonManagementUrl(lesson, materialId, teacherId) {
+        if (!materialId) return "";
+        const url = new URL(`https://uchebnik.mos.ru/composer3/lesson/${materialId}/management`);
+        if (lesson.groupId) url.searchParams.set("group_id", String(lesson.groupId));
+        if (lesson.subjectId) url.searchParams.set("subject_id", String(lesson.subjectId));
+        if (teacherId) url.searchParams.set("teacher_id", String(teacherId));
+        return url.toString();
     }
 
     function pickLessonsToLaunch(lessons = [], { allRemaining = false } = {}) {
@@ -334,126 +253,93 @@
         return allRemaining ? withScenario : [withScenario[0]];
     }
 
-    async function startLessonsBackground(options = {}) {
-        if (activeRun && !activeRun.stopped) return;
-
-        activeRun = {
-            stopped: false,
-            paused: false
-        };
-
-        let completedCount = 0;
-
+    async function syncTodaySchedule() {
+        const sendPanelUpdate = window.MeshCore?.sendPanelUpdate;
         try {
             const ctx = await resolveTeacherContext();
-            const allLessons = await fetchTodaySchedule(ctx);
-            const queue = pickLessonsToLaunch(allLessons, {
-                allRemaining: Boolean(options.allRemaining)
-            });
-
-            if (!queue.length) {
-                throw new Error("Нет актуальных уроков со сценарием для запуска.");
-            }
-
-            for (let i = 0; i < queue.length; i++) {
-                if (!activeRun || activeRun.stopped) break;
-                const okBefore = await waitWhilePausedOrStopped();
-                if (!okBefore) break;
-
-                const lesson = queue[i];
-
-                sendLessonsUpdate({
-                    type: "progress",
-                    className: `${lesson.displayTitle} (${i + 1}/${queue.length})`,
-                    studentName: "Запуск урока в фоновом режиме...",
-                    counterText: `Таймер: ${formatCountdown(LESSON_TIMER_SECONDS)}`,
-                    percent: 0
-                });
-
-                await triggerBackgroundLessonStart(lesson, ctx);
-                if (!activeRun || activeRun.stopped) break;
-
-                sendLessonsUpdate({
-                    type: "progress",
-                    className: `${lesson.displayTitle} (${i + 1}/${queue.length})`,
-                    studentName: "Урок был начат",
-                    counterText: `Таймер: ${formatCountdown(LESSON_TIMER_SECONDS)}`,
-                    percent: 2
-                });
-
-                const finished = await runCountdownForLesson(
-                    lesson,
-                    i,
-                    queue.length,
-                    LESSON_TIMER_SECONDS
-                );
-
-                if (!finished) break;
-
-                completedCount += 1;
-                sendLessonsUpdate({
-                    type: "progress",
-                    className: `${lesson.displayTitle} (${i + 1}/${queue.length})`,
-                    studentName: "Урок был завершён",
-                    counterText: "Таймер: 00:00",
-                    percent: 100
-                });
-            }
-
-            if (activeRun?.stopped) {
-                sendLessonsUpdate({
-                    type: "finish",
-                    title: "Остановлено пользователем",
-                    summary: `Завершено уроков: ${completedCount} из ${queue.length}`,
-                    isError: false,
-                    isStopped: true
-                });
-            } else {
-                sendLessonsUpdate({
-                    type: "finish",
-                    title: "Урок был завершён",
-                    summary: completedCount > 1
-                        ? `Все выбранные уроки (${completedCount}) успешно завершены.`
-                        : "Урок успешно запущен и завершён по 10-минутному таймеру.",
-                    isError: false
-                });
-            }
+            const lessons = await fetchTodaySchedule(ctx);
+            sendPanelUpdate?.({ type: "today_schedule", lessons });
+            return { ok: true, lessons };
         } catch (err) {
-            console.error("[МЭШ Ассистент] Ошибка запуска уроков:", err);
-            sendLessonsUpdate({
-                type: "error",
-                title: "Ошибка запуска урока",
-                summary: err.message || "Не удалось запустить урок в фоновом режиме.",
-                isError: true
-            });
-        } finally {
-            activeRun = null;
+            console.error("[МЭШ Ассистент] Ошибка расписания:", err);
+            const error = err.message || "Ошибка загрузки расписания";
+            sendPanelUpdate?.({ type: "today_schedule", lessons: [], error });
+            return { ok: false, error };
         }
     }
 
-    function pauseLessons() {
-        if (!activeRun || activeRun.stopped) return;
-        activeRun.paused = true;
-        sendLessonsUpdate({ type: "paused", isPaused: true });
+    function sendBg(message) {
+        return new Promise((resolve) => {
+            try {
+                chrome.runtime.sendMessage(message, (res) => {
+                    if (chrome.runtime.lastError) {
+                        resolve({ ok: false, error: chrome.runtime.lastError.message });
+                        return;
+                    }
+                    resolve(res || { ok: false });
+                });
+            } catch (err) {
+                resolve({ ok: false, error: String(err?.message || err) });
+            }
+        });
     }
 
-    function resumeLessons() {
-        if (!activeRun || activeRun.stopped) return;
-        activeRun.paused = false;
-        sendLessonsUpdate({ type: "paused", isPaused: false });
-    }
+    async function prepareAndStartLessons(options = {}) {
+        try {
+            const ctx = await resolveTeacherContext();
+            const allLessons = await fetchTodaySchedule(ctx);
+            const selected = pickLessonsToLaunch(allLessons, {
+                allRemaining: Boolean(options.allRemaining)
+            });
 
-    function stopLessons() {
-        if (!activeRun) return;
-        activeRun.stopped = true;
-        activeRun.paused = false;
+            if (!selected.length) {
+                throw new Error("Нет актуальных уроков со сценарием для запуска.");
+            }
+
+            const queue = [];
+            for (const lesson of selected) {
+                const materialId = await resolveLessonTemplateUuid(lesson, ctx);
+                const launchUrl = buildLessonManagementUrl(lesson, materialId, ctx.teacherId);
+                if (launchUrl) {
+                    queue.push({
+                        ...lesson,
+                        materialId,
+                        launchUrl
+                    });
+                }
+            }
+
+            if (!queue.length) {
+                throw new Error("Не удалось сформировать ссылки запуска сценариев.");
+            }
+
+            return await sendBg({
+                action: "lessons_run:start",
+                queue,
+                allRemaining: Boolean(options.allRemaining),
+                autoAttach: Boolean(options.autoAttach)
+            });
+        } catch (err) {
+            console.error("[МЭШ Ассистент] Ошибка подготовки запуска:", err);
+            const error = err.message || "Не удалось подготовить запуск уроков";
+            window.MeshCore?.sendPanelUpdate?.({
+                assistantId: "lessons",
+                type: "error",
+                title: "Ошибка запуска урока",
+                summary: error,
+                isError: true
+            });
+            return { ok: false, error };
+        }
     }
 
     window.MeshLessons = {
         syncTodaySchedule,
-        startLessonsBackground,
-        pauseLessons,
-        resumeLessons,
-        stopLessons
+        prepareAndStartLessons,
+        getRunState: () => sendBg({ action: "lessons_run:state" }),
+        pauseRun: () => sendBg({ action: "lessons_run:pause" }),
+        resumeRun: () => sendBg({ action: "lessons_run:resume" }),
+        stopRun: () => sendBg({ action: "lessons_run:stop" }),
+        openCurrentOnScreen: () => sendBg({ action: "lessons_run:open_screen" })
     };
 })();

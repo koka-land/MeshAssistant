@@ -8,12 +8,29 @@
     let startBtnEl = null;
     let allDayCheckboxEl = null;
     let autoAttachCheckboxEl = null;
+    let openScreenBtnEl = null;
     let requestScheduleFn = null;
     let sendCommandFn = null;
     let loaded = false;
     let loading = false;
     let isRunning = false;
     let isPaused = false;
+
+    function sendBg(message) {
+        return new Promise((resolve) => {
+            try {
+                chrome.runtime.sendMessage(message, (res) => {
+                    if (chrome.runtime.lastError) {
+                        resolve({ ok: false, error: chrome.runtime.lastError.message });
+                        return;
+                    }
+                    resolve(res || { ok: false });
+                });
+            } catch (err) {
+                resolve({ ok: false, error: String(err?.message || err) });
+            }
+        });
+    }
 
     function escapeHtml(str) {
         return String(str ?? "")
@@ -44,6 +61,54 @@
             startBtnEl.disabled = isRunning;
         }
         card?.setRunning(isRunning);
+    }
+
+    function ensureOpenScreenButton() {
+        if (!card?.refs?.actions || openScreenBtnEl) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-secondary";
+        btn.textContent = "Открыть на экране";
+        btn.addEventListener("click", () => {
+            sendBg({ action: "lessons_run:open_screen" });
+        });
+        card.refs.actions.prepend(btn);
+        openScreenBtnEl = btn;
+    }
+
+    function applySnapshot(snap) {
+        if (!card) return;
+        if (!snap?.active || !snap.state) {
+            if (isRunning) {
+                setRunningState(false);
+            }
+            return;
+        }
+
+        const st = snap.state;
+        isPaused = Boolean(st.paused);
+        setRunningState(true);
+        card.setCollapsed(false);
+        card.showRunPanel("neutral");
+        card.setPausedState(
+            isPaused,
+            isPaused ? "На паузе" : "В фоновом режиме"
+        );
+        if (card.refs.className) card.refs.className.textContent = st.classLabel || "";
+        if (card.refs.studentName) card.refs.studentName.textContent = st.stageLabel || "Урок был начат";
+        if (card.refs.counter) card.refs.counter.textContent = st.counterText || "Таймер: 10:00";
+        if (card.refs.barFill) {
+            const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
+            card.refs.barFill.style.width = `${pct}%`;
+        }
+        card.refs.actions?.classList.add("visible");
+    }
+
+    async function syncActiveRunFromBackground() {
+        const res = await sendBg({ action: "lessons_run:state" });
+        if (res?.ok) {
+            applySnapshot(res);
+        }
     }
 
     function createLessonRow(lesson, { isPast = false, isCurrent = false } = {}) {
@@ -171,20 +236,21 @@
             const res = await requestScheduleFn?.(Boolean(force));
             if (res?.ok && Array.isArray(res.lessons)) {
                 loaded = true;
-                setLoading(false);
                 renderLessons(res.lessons);
             } else if (res?.error) {
-                setLoading(false);
                 renderLessons([], res.error);
+            } else {
+                renderLessons([], "Не удалось получить расписание от страницы МЭШ");
             }
         } catch {
-            setLoading(false);
             renderLessons([], "Нет связи со страницей МЭШ");
+        } finally {
+            setLoading(false);
         }
     }
 
-    function handleStartClick() {
-        if (!card || !sendCommandFn || isRunning) return;
+    async function handleStartClick() {
+        if (!card || isRunning) return;
 
         isPaused = false;
         const allRemaining = Boolean(allDayCheckboxEl?.checked);
@@ -204,11 +270,22 @@
 
         setRunningState(true);
 
-        sendCommandFn({
+        const res = await sendCommandFn?.({
             action: "start_lessons",
             allRemaining,
             autoAttach
         });
+        if (res?.ok && res.state) {
+            applySnapshot(res);
+        } else if (res && res.ok === false && res.error) {
+            handleMessage({
+                assistantId: "lessons",
+                type: "error",
+                title: "Ошибка запуска урока",
+                summary: res.error,
+                isError: true
+            });
+        }
     }
 
     function init({ container, onFetchSchedule, onSendCommand }) {
@@ -216,6 +293,7 @@
         sendCommandFn = onSendCommand;
 
         const controls = document.getElementById("lessonsControls");
+        const cardHost = document.getElementById("lessonsCardHost") || container;
         dateLabelEl = document.getElementById("lessonsDateLabel");
         listEl = document.getElementById("lessonsList");
         refreshBtnEl = document.getElementById("lessonsRefreshBtn");
@@ -234,19 +312,18 @@
                         isPaused,
                         isPaused ? "На паузе" : "В фоновом режиме"
                     );
-                    sendCommandFn?.({
-                        action: isPaused ? "pause_lessons" : "resume_lessons"
-                    });
+                    sendBg({ action: isPaused ? "lessons_run:pause" : "lessons_run:resume" });
                 },
                 onStop: () => {
                     isPaused = false;
-                    sendCommandFn?.({ action: "stop_lessons" });
+                    sendBg({ action: "lessons_run:stop" });
                 }
             });
-            container.appendChild(card.element);
+            cardHost.appendChild(card.element);
             if (controls) {
                 card.refs.settingsSlot.appendChild(controls);
             }
+            ensureOpenScreenButton();
         }
 
         refreshBtnEl?.addEventListener("click", () => {
@@ -254,6 +331,12 @@
         });
 
         startBtnEl?.addEventListener("click", handleStartClick);
+
+        window.addEventListener("focus", () => {
+            syncActiveRunFromBackground();
+        });
+
+        syncActiveRunFromBackground();
 
         return card;
     }
@@ -264,6 +347,7 @@
         }
         if (visible) {
             requestTodaySchedule(false);
+            syncActiveRunFromBackground();
         }
     }
 
@@ -286,6 +370,12 @@
                 isPaused,
                 isPaused ? "На паузе" : "В фоновом режиме"
             );
+            if (msg.className !== undefined) card.refs.className.textContent = msg.className;
+            if (msg.studentName !== undefined) card.refs.studentName.textContent = msg.studentName;
+            if (msg.counterText !== undefined) card.refs.counter.textContent = msg.counterText;
+            if (msg.percent !== undefined) {
+                card.refs.barFill.style.width = `${Math.max(0, Math.min(100, Number(msg.percent) || 0))}%`;
+            }
             return true;
         }
 
@@ -301,6 +391,7 @@
             if (msg.percent !== undefined) {
                 card.refs.barFill.style.width = `${Math.max(0, Math.min(100, Number(msg.percent) || 0))}%`;
             }
+            card.refs.actions?.classList.add("visible");
             return true;
         }
 
@@ -334,6 +425,7 @@
         getCard: () => card,
         setVisible,
         requestTodaySchedule,
+        syncActiveRunFromBackground,
         handleMessage
     };
 })();

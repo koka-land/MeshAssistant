@@ -215,3 +215,7 @@
     border: var(--border-w) solid var(--border);
     color: var(--text);
 }
+
+#metricsAccordionBtn {
+    font-weight: 700;
+}

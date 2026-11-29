@@ -10,6 +10,76 @@
     <link rel="stylesheet" href="css/metrics.css">
     <link rel="stylesheet" href="css/lessons.css">
     <link rel="stylesheet" href="css/settings.css">
+    <link rel="stylesheet" href="css/launcher.css">
+    <style>
+        .skills-classes-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: var(--space-2, 0.5rem);
+        }
+        .skills-classes-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 0.45rem;
+            margin-bottom: var(--space-3, 0.75rem);
+        }
+        .skills-class-tile {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 0.5rem 0.25rem;
+            border-radius: 10px;
+            border: 1.5px solid var(--border, rgba(0, 0, 0, 0.12));
+            background: var(--surface, #fff);
+            color: var(--text, inherit);
+            cursor: pointer;
+            transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+            user-select: none;
+            min-height: 52px;
+        }
+        .skills-class-tile:hover {
+            border-color: var(--primary, #3b5998);
+        }
+        .skills-class-tile:active {
+            transform: scale(0.97);
+        }
+        .skills-class-tile.is-selected {
+            border-color: var(--primary, #3b5998);
+            background: color-mix(in srgb, var(--primary, #3b5998) 12%, var(--surface, #fff));
+            box-shadow: 0 0 0 1px var(--primary, #3b5998);
+        }
+        .skills-class-tile.is-done {
+            border-color: var(--success, #2e9d5b);
+            box-shadow: 0 0 0 1px color-mix(in srgb, var(--success, #2e9d5b) 35%, transparent);
+        }
+        .skills-class-tile.is-done.is-selected {
+            border-color: var(--success, #2e9d5b);
+            background: color-mix(in srgb, var(--success, #2e9d5b) 14%, var(--surface, #fff));
+            box-shadow: 0 0 0 1.5px var(--success, #2e9d5b);
+        }
+        .skills-class-name {
+            font-size: var(--fs-sm, 0.85rem);
+            font-weight: 700;
+            line-height: 1.15;
+            text-align: center;
+            word-break: break-word;
+        }
+        .skills-class-sub {
+            font-size: 0.68rem;
+            color: var(--muted, #6b7280);
+            line-height: 1.1;
+            margin-top: 0.15rem;
+        }
+        .skills-classes-empty {
+            grid-column: 1 / -1;
+            font-size: var(--fs-xs, 0.78rem);
+            color: var(--muted, #6b7280);
+            text-align: center;
+            padding: 0.6rem 0.4rem;
+        }
+    </style>
 </head>
 <body>
     <div class="top-bar">
@@ -75,65 +145,137 @@
             </div>
         </div>
 
-        <div id="assistantsSectionLabel" class="section-label" style="display:none;">Инструменты</div>
+        <div id="dashboardRoot" class="dash-root" style="display:none;">
+            <!-- Экран 1: Главный (Роли + Сервисы) -->
+            <div id="dashScreenHome" class="dash-screen">
+                <div class="section-label">Роли</div>
+                <div class="links-list">
+                    <button type="button" class="link-btn" data-role-open="teacher">
+                        <span class="link-title">Учитель</span>
+                        <span class="link-arrow">→</span>
+                    </button>
+                    <button type="button" class="link-btn" data-role-open="homeroom">
+                        <span class="link-title">Классный руководитель</span>
+                        <span class="link-arrow">→</span>
+                    </button>
+                    <button type="button" class="link-btn" data-role-open="headteacher">
+                        <span class="link-title">Завуч</span>
+                        <span class="link-arrow">→</span>
+                    </button>
+                    <button type="button" class="link-btn" data-role-open="admin">
+                        <span class="link-title">Администратор</span>
+                        <span class="link-arrow">→</span>
+                    </button>
+                </div>
 
-        <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
-            <div class="card">
-                <button
-                    type="button"
-                    id="metricsAccordionBtn"
-                    class="accordion-trigger"
-                    aria-expanded="false"
-                    aria-controls="metricsAccordionBody"
-                >
-                    <span>Показатели эффективности</span>
-                    <span class="accordion-chevron">▾</span>
-                </button>
+                <div class="section-label">Сервисы</div>
+                <div class="links-list">
+                    <button type="button" id="openReportsScreenBtn" class="link-btn">
+                        <span>
+                            <span class="link-title">Отчёты</span>
+                            <span id="reportsCountMeta" class="last-report-meta"></span>
+                        </span>
+                        <span class="link-arrow">→</span>
+                    </button>
+                </div>
+            </div>
 
-                <div id="metricsAccordionBody" class="metrics-body">
-                    <div class="metrics-toolbar">
-                        <div id="metricsPeriodDropdown" class="custom-select">
-                            <button
-                                type="button"
-                                id="metricsPeriodBtn"
-                                class="custom-select-trigger"
-                                aria-haspopup="listbox"
-                                aria-expanded="false"
-                            >
-                                <span id="metricsPeriodLabel" class="custom-select-value">Период</span>
-                                <span class="custom-select-arrow" aria-hidden="true">▾</span>
-                            </button>
-                            <div
-                                id="metricsPeriodMenu"
-                                class="custom-select-menu"
-                                role="listbox"
-                                aria-label="Выбор периода"
-                            ></div>
-                        </div>
-                        <button
-                            type="button"
-                            id="metricsRefreshBtn"
-                            class="metrics-refresh-btn"
-                            title="Обновить показатели"
-                            aria-label="Обновить показатели"
-                        >↻</button>
-                    </div>
+            <!-- Экран 2: Инструменты выбранной роли (сетка 4 в ряд) -->
+            <div id="dashScreenRole" class="dash-screen" hidden>
+                <div class="dash-topbar">
+                    <button type="button" id="roleBackBtn" class="icon-btn-sm" title="Назад" aria-label="Назад">←</button>
+                    <h2 id="roleScreenTitle" class="dash-screen-title">Учитель</h2>
+                </div>
+                <div id="roleShortcutsGrid" class="shortcut-grid"></div>
+                <div id="roleEmptyState" class="empty-state" hidden>
+                    <strong>Скоро появятся</strong>
+                    <p>Инструменты для этой роли находятся в разработке.</p>
+                </div>
+            </div>
 
-                    <div id="metricsMetaLine" class="metrics-meta-line"></div>
-                    <div id="metricsStateBox" class="metrics-state-box" style="display:none;"></div>
-
-                    <div class="metrics-section-caption">Обязательные</div>
-                    <div id="metricsMandatoryGrid" class="metrics-grid-3x2"></div>
-
-                    <div class="metrics-section-caption">Дополнительные</div>
-                    <div id="metricsAdditionalGrid" class="metrics-grid-3x2"></div>
-
-                    <div id="metricsBonusBox"></div>
+            <!-- Экран 3: Отчёты (сетка до 8 отчётов, 4 в ряд) -->
+            <div id="dashScreenReports" class="dash-screen" hidden>
+                <div class="dash-topbar">
+                    <button type="button" id="reportsBackBtn" class="icon-btn-sm" title="Назад" aria-label="Назад">←</button>
+                    <h2 class="dash-screen-title">Отчёты</h2>
+                </div>
+                <div id="reportsGrid" class="links-list reports-list"></div>
+                <div id="reportsEmptyState" class="empty-state" hidden>
+                    <strong>Отчётов пока нет</strong>
+                    <p>После завершения работы ассистента отчёт появится здесь автоматически.</p>
+                </div>
+                <div id="reportsFooter" class="reports-footer" hidden>
+                    <button type="button" id="clearReportsBtn" class="btn btn-danger reports-clear-btn">
+                        Очистить отчёты
+                    </button>
+                    <div class="last-report-hint">В памяти хранятся последние 9 запусков</div>
                 </div>
             </div>
         </div>
 
-        <div id="assistantsAccordion"></div>
+        <!-- Скрытое хранилище живых карточек ассистентов (монтируются в модалку по клику) -->
+        <div id="assistantsStaging" class="assistants-staging" aria-hidden="true">
+            <div id="assistantsSectionLabel" style="display:none;"></div>
+            <div id="assistantsAccordion" style="display:none;">
+            <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
+                <div class="card">
+                    <button
+                        type="button"
+                        id="metricsAccordionBtn"
+                        class="accordion-trigger"
+                        aria-expanded="false"
+                        aria-controls="metricsAccordionBody"
+                    >
+                        <span>Показатели эффективности</span>
+                        <span class="accordion-chevron">▾</span>
+                    </button>
+
+                    <div id="metricsAccordionBody" class="metrics-body">
+                        <div class="metrics-toolbar">
+                            <div id="metricsPeriodDropdown" class="custom-select">
+                                <button
+                                    type="button"
+                                    id="metricsPeriodBtn"
+                                    class="custom-select-trigger"
+                                    aria-haspopup="listbox"
+                                    aria-expanded="false"
+                                >
+                                    <span id="metricsPeriodLabel" class="custom-select-value">Период</span>
+                                    <span class="custom-select-arrow" aria-hidden="true">▾</span>
+                                </button>
+                                <div
+                                    id="metricsPeriodMenu"
+                                    class="custom-select-menu"
+                                    role="listbox"
+                                    aria-label="Выбор периода"
+                                ></div>
+                            </div>
+                            <button
+                                type="button"
+                                id="metricsRefreshBtn"
+                                class="metrics-refresh-btn"
+                                title="Обновить показатели"
+                                aria-label="Обновить показатели"
+                            >↻</button>
+                        </div>
+
+                        <div id="metricsMetaLine" class="metrics-meta-line"></div>
+                        <div id="metricsStateBox" class="metrics-state-box" style="display:none;"></div>
+
+                        <div class="metrics-section-caption">Обязательные</div>
+                        <div id="metricsMandatoryGrid" class="metrics-grid-3x2"></div>
+
+                        <div class="metrics-section-caption">Дополнительные</div>
+                        <div id="metricsAdditionalGrid" class="metrics-grid-3x2"></div>
+
+                        <div id="metricsBonusBox"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="homeroomSectionLabel" class="section-label" style="display:none;">Инструменты классного руководителя</div>
+        <div id="homeroomAccordion" style="display:none;"></div>
 
         <!-- Контролы ассистента «Запуск уроков» -->
         <div id="lessonsControls">
@@ -170,22 +312,18 @@
 
         <!-- Контролы ассистента «Учебные умения» -->
         <div id="skillsControls">
-            <div class="skill-category-title">Режим работы</div>
-            <div class="mode-list">
-                <label class="mode-card">
-                    <input type="radio" name="mode" value="background" checked>
-                    <span>
-                        <span class="mode-name">В фоновом режиме</span>
-                        <span class="mode-hint">Быстро через API (~5–10 сек на класс)</span>
-                    </span>
-                </label>
-                <label class="mode-card">
-                    <input type="radio" name="mode" value="realtime">
-                    <span>
-                        <span class="mode-name">В реальном времени</span>
-                        <span class="mode-hint">Наглядно с открытием карточек</span>
-                    </span>
-                </label>
+            <div class="skills-classes-toolbar">
+                <span class="skill-category-title" style="margin: 0;">Классы</span>
+                <button
+                    type="button"
+                    id="skillsClassesRefreshBtn"
+                    class="metrics-refresh-btn"
+                    title="Обновить список классов"
+                    aria-label="Обновить список классов"
+                >↻</button>
+            </div>
+            <div id="skillsClassesGrid" class="skills-classes-grid">
+                <div class="skills-classes-empty">Загрузка классов…</div>
             </div>
 
             <div class="card">
@@ -203,17 +341,6 @@
                 <button id="startBtn" class="btn btn-primary">Запустить</button>
             </div>
         </div>
-
-        <div id="lastReportSection" class="last-report-section" hidden>
-            <div class="section-label">Отчёты</div>
-            <button type="button" id="openLastReportBtn" class="link-btn">
-                <div class="last-report-info">
-                    <div class="link-title">Последний отчёт</div>
-                    <div id="lastReportMeta" class="last-report-meta"></div>
-                </div>
-                <span class="link-arrow">→</span>
-            </button>
-            <div class="last-report-hint">В памяти хранятся последние 5 запусков</div>
         </div>
     </div>
 
@@ -369,6 +496,10 @@
             </div>
         </div>
 
+        <hr class="settings-divider">
+
+        <div class="section-label">Настройки журнала</div>
+
         <div class="card">
             <button
                 type="button"
@@ -377,11 +508,22 @@
                 aria-expanded="false"
                 aria-controls="schoolRulesAccordionBody"
             >
-                <span>Правила школы</span>
+                <span>Настройки учебного года</span>
                 <span class="accordion-chevron">▾</span>
             </button>
 
             <div id="schoolRulesAccordionBody" class="accordion-body">
+    <div class="metrics-toolbar" style="justify-content: space-between; align-items: center;">
+        <span id="schoolRulesUpdatedLabel" class="settings-note" style="margin: 0; user-select: none;">Данные ещё не загружены</span>
+        <button
+            type="button"
+            id="schoolRulesRefreshBtn"
+            class="metrics-refresh-btn"
+            title="Обновить настройки учебного года"
+            aria-label="Обновить настройки учебного года"
+        >↻</button>
+    </div>
+
                 <div class="skill-category">
                     <div class="skill-category-title">Пороги отметок учебного года</div>
                     <div class="threshold-list">
@@ -390,7 +532,7 @@
                             <div class="stepper-box">
                                 <span class="stepper-value">
                                     <span class="stepper-prefix" aria-hidden="true">≥</span>
-                                    <span id="schoolRuleMark5">4.50</span>
+                                    <span id="schoolRuleMark5">—</span>
                                 </span>
                             </div>
                         </div>
@@ -399,7 +541,7 @@
                             <div class="stepper-box">
                                 <span class="stepper-value">
                                     <span class="stepper-prefix" aria-hidden="true">≥</span>
-                                    <span id="schoolRuleMark4">3.50</span>
+                                    <span id="schoolRuleMark4">—</span>
                                 </span>
                             </div>
                         </div>
@@ -408,7 +550,7 @@
                             <div class="stepper-box">
                                 <span class="stepper-value">
                                     <span class="stepper-prefix" aria-hidden="true">≥</span>
-                                    <span id="schoolRuleMark3">2.50</span>
+                                    <span id="schoolRuleMark3">—</span>
                                 </span>
                             </div>
                         </div>
@@ -417,7 +559,7 @@
                             <div class="stepper-box">
                                 <span class="stepper-value">
                                     <span class="stepper-prefix" aria-hidden="true">≥</span>
-                                    <span id="schoolRuleMark2">2.00</span>
+                                    <span id="schoolRuleMark2">—</span>
                                 </span>
                             </div>
                         </div>
@@ -426,7 +568,15 @@
                             <div class="stepper-box">
                                 <span class="stepper-value">
                                     <span class="stepper-prefix" aria-hidden="true">≥</span>
-                                    <span id="schoolRuleCredit">3.00</span>
+                                    <span id="schoolRuleCredit">—</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="threshold-row">
+                            <label>Промежуточная аттестация</label>
+                            <div class="stepper-box">
+                                <span class="stepper-value">
+                                    <span id="schoolRuleInterim">—</span>
                                 </span>
                             </div>
                         </div>
@@ -436,21 +586,46 @@
                 <hr class="skill-category-divider">
 
                 <div class="skill-category">
-                    <div class="skill-category-title">Промежуточная аттестация</div>
+                    <div class="skill-category-title">Периоды и ограничения</div>
                     <div class="threshold-list">
                         <div class="threshold-row">
-                            <label>Учитывать отметки ПА</label>
+                            <label>Текущие отметки</label>
                             <div class="stepper-box">
                                 <span class="stepper-value">
-                                    <span id="schoolRuleInterim">Нет</span>
+                                    <span id="schoolRuleCurrentDays">—</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="threshold-row">
+                            <label>Контрольные работы</label>
+                            <div class="stepper-box">
+                                <span class="stepper-value">
+                                    <span id="schoolRuleTestDays">—</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="threshold-row">
+                            <label>Отметки за промежуточную аттестацию</label>
+                            <div class="stepper-box">
+                                <span class="stepper-value">
+                                    <span id="schoolRuleInterimDays">—</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="threshold-row">
+                            <label>Назначение ДЗ</label>
+                            <div class="stepper-box">
+                                <span class="stepper-value">
+                                    <span class="stepper-prefix" aria-hidden="true">до</span>
+                                    <span id="schoolRuleHomeworkTime">—</span>
                                 </span>
                             </div>
                         </div>
                     </div>
-                    <div class="settings-note" id="schoolRulesMeta"></div>
                 </div>
             </div>
         </div>
+
 
         <div class="actions">
             <button id="saveSettingsBtn" class="btn btn-primary">Сохранить</button>
@@ -461,6 +636,17 @@
 
     <!-- Резервный блок скрыт — управление и прогресс перенесены в аккордеон ассистента -->
     <div id="bottomPanel" class="bottom-panel neutral" style="display:none;"></div>
+
+    <dialog id="assistantModal" class="assistant-modal" aria-labelledby="assistantModalTitle">
+        <div class="assistant-modal-header">
+            <span id="assistantModalTitle" class="assistant-modal-title">Ассистент</span>
+            <div class="assistant-modal-actions">
+                <button type="button" id="refreshAssistantModalBtn" class="guide-close-btn" title="Обновить" aria-label="Обновить" hidden>↻</button>
+                <button type="button" id="closeAssistantModalBtn" class="guide-close-btn" title="Закрыть" aria-label="Закрыть">✕</button>
+            </div>
+        </div>
+        <div id="assistantModalHost" class="assistant-modal-body"></div>
+    </dialog>
 
     <dialog id="guideDialog" class="guide-dialog">
         <div class="guide-header">
@@ -505,7 +691,7 @@
                             <span class="guide-changelog-chevron">▾</span>
                         </summary>
                         <div class="guide-changelog-body">
-                            <p>Откройте журнал любого класса на <code>school.mos.ru</code>. Доступны два режима: быстрый фоновый (через API) и наглядный в реальном времени.</p>
+                            <p>Работает на любой странице <code>school.mos.ru</code> в быстром фоновом режиме через API. Выберите нужные классы на плитках или включите проход по всем классам.</p>
                         </div>
                     </details>
                 </div>
@@ -552,6 +738,11 @@
         </div>
     </dialog>
 
+    <!-- Статус хода работы ассистентов над футером (скрыт, когда никто не запущен) -->
+    <section id="assistantsStatusBlock" hidden aria-label="Статус работы ассистентов" style="margin-bottom: var(--space-3);">
+        <div id="assistantsStatusList" class="links-list"></div>
+    </section>
+
     <footer class="panel-footer">
         <span>Автор:</span>
         <span class="panel-footer-author">Александр Ермаков</span>
@@ -561,7 +752,6 @@
     <script src="js/journal-static.js"></script>
     <script src="js/teacher-metrics.js"></script>
     <script src="js/assistants/metrics.js"></script>
-    <script src="js/metrics-ui.js"></script>
     <script src="js/metrics-ui.js"></script>
     <script src="js/lessons-ui.js"></script>
     <script src="sidepanel.js"></script>

@@ -9,18 +9,8 @@
         getCookie,
         apiFetch,
         getGroupIdFromUrl,
-        getElementByExactText,
-        closeStudentModal,
         waitIfPaused
     } = window.MeshCore;
-
-    const SKILL_LABELS = {
-        1: "Почти никогда",
-        2: "Редко",
-        3: "Часто",
-        4: "Почти всегда",
-        5: "Затрудняюсь ответить"
-    };
 
     const IMPORTANT_KEYWORDS = [
         "к/р", "с/р", "контрольн", "самостоятельн",
@@ -43,26 +33,137 @@
             end: `31.08.${beginYear + 1}`
         };
     }
++79164679674
+    const BEHAVIOR_RULE_NOTE = "Поведенческие навыки выставляются по пропускам: пропусков мало — «Часто», много — «Затрудняюсь ответить» (при необходимости правьте вручную)";
 
-    function calculateAnswers(stats, settings = DEFAULT_SETTINGS, questionGroups = STANDARD_QUESTIONS) {
-        const {
-            average,
-            gradesCount,
-            hwRatio,
-            absenceRatio,
-            unexcusedRatio,
-            isUnstable,
-            importantAvg
-        } = stats;
+    function normalizeWeight(rawWeight) {
+        const w = Number(rawWeight);
+        if (!Number.isFinite(w) || w <= 0) return 1;
+        return w;
+    }
 
+    function isWeightedMark(rawWeight) {
+        return normalizeWeight(rawWeight) > 1;
+    }
+
+    function scoreFromValue(val, high, mid, low) {
+        if (!Number.isFinite(val) || val <= 0) return 3;
+        if (val > high) return 4;
+        if (val > mid) return 3;
+        if (val > low) return 2;
+        return 1;
+    }
+
+    function computeUnifiedStudentMetrics(input, settings = DEFAULT_SETTINGS) {
         const high = settings.highThreshold ?? 4.5;
         const mid = settings.midThreshold ?? 3.5;
         const low = settings.lowThreshold ?? 2.5;
         const absLimit = settings.absenceRatio ?? 0.5;
 
-        const answers = [];
-        const hasManyAbsences = absenceRatio > absLimit;
+        const grades = Array.isArray(input.grades) ? input.grades.filter(g => Number.isFinite(g)) : [];
+        const weightedEntries = Array.isArray(input.weightedEntries) ? input.weightedEntries : [];
+        const regularEntries = Array.isArray(input.regularEntries) ? input.regularEntries : [];
+
+        const gradesCount = grades.length;
+        const plainAvg = gradesCount > 0
+            ? grades.reduce((acc, g) => acc + g, 0) / gradesCount
+            : (Number.isFinite(input.average) ? input.average : 0);
+
+        const totalWeight = weightedEntries.reduce((acc, item) => acc + normalizeWeight(item.weight), 0)
+            + regularEntries.reduce((acc, item) => acc + normalizeWeight(item.weight), 0);
+        const weightedSum = weightedEntries.reduce((acc, item) => acc + item.grade * normalizeWeight(item.weight), 0)
+            + regularEntries.reduce((acc, item) => acc + item.grade * normalizeWeight(item.weight), 0);
+
+        const weightedAvg = totalWeight > 0
+            ? (weightedSum / totalWeight)
+            : (Number.isFinite(input.average) ? input.average : plainAvg);
+
+        const weightedGradesOnly = weightedEntries.map(item => item.grade);
+        const regularGradesOnly = regularEntries.map(item => item.grade);
+
+        const weightedMarkAvg = weightedGradesOnly.length > 0
+            ? weightedGradesOnly.reduce((a, b) => a + b, 0) / weightedGradesOnly.length
+            : weightedAvg;
+
+        const regularMarkAvg = regularGradesOnly.length > 0
+            ? regularGradesOnly.reduce((a, b) => a + b, 0) / regularGradesOnly.length
+            : plainAvg;
+
+        // Разница между текущими (обычными) оценками и оценками с повышенным весом (weight > 1)
+        const currentVsWeightedGap = (regularGradesOnly.length > 0 && weightedGradesOnly.length > 0)
+            ? (regularMarkAvg - weightedMarkAvg)
+            : 0;
+        const hasSelfOrgRisk = currentVsWeightedGap >= 0.4;
+
+        const hwRatio = Number.isFinite(input.hwRatio) ? input.hwRatio : 1.0;
+        const absenceRatio = Number.isFinite(input.absenceRatio) ? input.absenceRatio : 0;
+        const unexcusedRatio = Number.isFinite(input.unexcusedRatio) ? input.unexcusedRatio : 0;
+
+        const hasTwos = grades.some(g => g <= 2);
+        const spread = grades.length > 1 ? (Math.max(...grades) - Math.min(...grades)) : 0;
+        const isUnstable = Boolean(input.isUnstable) || hasTwos || spread >= 2;
+
+        // Равные базовые веса (по 1.0) для 5 факторов:
+        // 1) успеваемость (weightedAvg), 2) ДЗ (hwRatio * 5), 3) посещаемость ((1 - absenceRatio) * 5),
+        // 4) стабильность оценок, 5) оценки с повышенным весом (weightedMarkAvg)
+        const academicFactor = weightedAvg;
+        const hwFactor = hwRatio * 5;
+        const attendanceFactor = (1 - absenceRatio) * 5;
+        const stabilityFactor = isUnstable ? Math.max(1, weightedAvg - 0.75) : Math.min(5, weightedAvg + 0.25);
+        const weightedMarksFactor = weightedMarkAvg;
+
+        let compositeScore = (
+            academicFactor +
+            hwFactor +
+            attendanceFactor +
+            stabilityFactor +
+            weightedMarksFactor
+        ) / 5;
+
+        // Усиленное влияние разницы, если обычные/текущие оценки выше оценок с весом > 1
+        if (hasSelfOrgRisk) {
+            const penalty = Math.min(1.0, currentVsWeightedGap * 0.85);
+            compositeScore = Math.max(1, compositeScore - penalty);
+        }
+
+        const hasManyAbsences = absenceRatio >= absLimit;
+
+        return {
+            average: weightedAvg,
+            plainAvg,
+            weightedMarkAvg,
+            regularMarkAvg,
+            currentVsWeightedGap,
+            hasSelfOrgRisk,
+            gradesCount,
+            hwRatio,
+            absenceRatio,
+            unexcusedRatio,
+            isUnstable,
+            hasManyAbsences,
+            compositeScore
+        };
+    }
+
+    function calculateAnswers(stats, settings = DEFAULT_SETTINGS, questionGroups = STANDARD_QUESTIONS) {
+        const metrics = computeUnifiedStudentMetrics(stats, settings);
+        const high = settings.highThreshold ?? 4.5;
+        const mid = settings.midThreshold ?? 3.5;
+        const low = settings.lowThreshold ?? 2.5;
+
+        const {
+            average,
+            gradesCount,
+            hwRatio,
+            unexcusedRatio,
+            isUnstable,
+            hasSelfOrgRisk,
+            hasManyAbsences,
+            compositeScore
+        } = metrics;
+
         const hasEvaluatableGrades = gradesCount > 0 && average > low;
+        const answers = [];
 
         if (hasManyAbsences && !hasEvaluatableGrades) {
             questionGroups.forEach(group => {
@@ -73,42 +174,50 @@
             return answers;
         }
 
+        const baseSkillLevel = scoreFromValue(compositeScore, high, mid, low);
+
         questionGroups.forEach(group => {
             const groupName = (group.question_group_name || "").toLowerCase();
+            const isBehaviorGroup = groupName.includes("саморегуляц") || groupName.includes("коммуникац");
 
             group.questions.forEach(q => {
-                if (hasManyAbsences && (groupName.includes("саморегуляц") || groupName.includes("коммуникац"))) {
-                    answers.push({ question_id: String(q.question_id), answer_id: 5 });
+                if (isBehaviorGroup) {
+                    // Поведенческие навыки: пропусков мало -> «Часто» (3), много -> «Затрудняюсь ответить» (5)
+                    answers.push({
+                        question_id: String(q.question_id),
+                        answer_id: hasManyAbsences ? 5 : 3
+                    });
                     return;
                 }
 
-                let base = average > high ? 4 : (average > mid ? 3 : (average > low ? 2 : 1));
+                let level = baseSkillLevel;
 
                 if (groupName.includes("самоорганизац")) {
-                    if (hwRatio >= 0.8 && !isUnstable) base = average > mid ? 4 : Math.min(base + 1, 3);
-                    else if (hwRatio <= 0.4) base = Math.min(base, 2);
-                    if (isUnstable && base > 2 && Math.random() < 0.5) base -= 1;
-                } else if (groupName.includes("самообразован")) {
-                    if (importantAvg > high && average > high) base = 4;
-                    else if (importantAvg <= mid) base = Math.min(base, 2);
-                    else if (importantAvg < (high - 0.3) && base === 4) base = 3;
-                } else if (groupName.includes("саморегуляц")) {
-                    if (isUnstable && base > 2) base -= 1;
-                    if (unexcusedRatio >= 0.25 && base > 2) base -= 1;
-                } else {
-                    if (gradesCount >= 5 && average > mid && base < 4 && Math.random() < 0.4) {
-                        base += 1;
-                    } else if (gradesCount <= 2 && base > 2 && Math.random() < 0.3) {
-                        base -= 1;
+                    if (hwRatio >= 0.8 && !isUnstable) {
+                        level = Math.max(level, average > mid ? 4 : Math.min(level + 1, 3));
+                    } else if (hwRatio <= 0.4) {
+                        level = Math.min(level, 2);
                     }
+                    if (hasSelfOrgRisk && level > 1) {
+                        level -= 1;
+                    }
+                    if (isUnstable && level > 2) {
+                        level -= 1;
+                    }
+                } else if (groupName.includes("самообразован")) {
+                    if (metrics.weightedMarkAvg > high && average > high) {
+                        level = 4;
+                    } else if (metrics.weightedMarkAvg <= mid) {
+                        level = Math.min(level, 2);
+                    } else if (metrics.weightedMarkAvg < (high - 0.3) && level === 4) {
+                        level = 3;
+                    }
+                } else if (unexcusedRatio >= 0.25 && level > 2) {
+                    level -= 1;
                 }
 
-                if (Math.random() < 0.1) {
-                    if (base === 4) base = 3;
-                    else if (base === 3) base = Math.random() < 0.5 ? 2 : 4;
-                }
-
-                answers.push({ question_id: String(q.question_id), answer_id: base });
+                level = Math.max(1, Math.min(4, Math.round(level)));
+                answers.push({ question_id: String(q.question_id), answer_id: level });
             });
         });
 
@@ -116,38 +225,144 @@
     }
 
     function buildStudentNoteAndDispute(stats, settings) {
-        const reasons = [];
-        const absLimit = settings.absenceRatio ?? 0.5;
+        const metrics = computeUnifiedStudentMetrics(stats, settings);
+        const reasons = [BEHAVIOR_RULE_NOTE];
         const thresholds = [
             settings.highThreshold ?? 4.5,
             settings.midThreshold ?? 3.5,
             settings.lowThreshold ?? 2.5
         ];
 
-        if (stats.absenceRatio > absLimit) {
-            reasons.push(`Пропуски ${Math.round(stats.absenceRatio * 100)}% (выставлено «Затрудняюсь ответить»)`);
+        if (metrics.hasManyAbsences) {
+            reasons.push(`Пропуски ${Math.round(metrics.absenceRatio * 100)}% (выставлено «Затрудняюсь ответить»)`);
         }
-        if (stats.gradesCount > 0 && stats.gradesCount <= 2) {
-            reasons.push(`Мало оценок (${stats.gradesCount})`);
+        if (metrics.gradesCount > 0 && metrics.gradesCount <= 2) {
+            reasons.push(`Мало оценок (${metrics.gradesCount})`);
         }
-        if (stats.isUnstable) {
+        if (metrics.hasSelfOrgRisk) {
+            reasons.push(`Обычные оценки выше оценок с весом > 1 (разница +${metrics.currentVsWeightedGap.toFixed(2)})`);
+        }
+        if (metrics.isUnstable) {
             reasons.push("Есть двойки или большой разброс оценок");
         }
-        if (stats.gradesCount > 0 && thresholds.some(t => Math.abs(stats.average - t) <= 0.1)) {
-            reasons.push(`Пограничный балл (${stats.average.toFixed(2)})`);
+        if (metrics.gradesCount > 0 && thresholds.some(t => Math.abs(metrics.average - t) <= 0.1)) {
+            reasons.push(`Пограничный балл (${metrics.average.toFixed(2)})`);
         }
 
+        const hasDisputeTrigger = metrics.hasManyAbsences
+            || (metrics.gradesCount > 0 && metrics.gradesCount <= 2)
+            || metrics.hasSelfOrgRisk
+            || metrics.isUnstable
+            || (metrics.gradesCount > 0 && thresholds.some(t => Math.abs(metrics.average - t) <= 0.1));
+
         return {
-            disputed: reasons.length > 0,
+            disputed: hasDisputeTrigger,
             note: reasons.join("; ")
         };
     }
 
-    async function processClassAPI(forceRecalc, currentClassName, settings) {
+    function pad2(n) {
+        return String(n).padStart(2, "0");
+    }
+
+    function formatIsoDate(date) {
+        return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+    }
+
+    async function fetchTeacherClasses() {
+        const token = getCookie("aupd_token");
+        const aid = getCookie("aid") || "14";
+        const headers = {
+            "accept": "application/json",
+            "x-mes-subsystem": "teacherweb"
+        };
+        if (token) headers["auth-token"] = token;
+
+        let teacherId = null;
+        try {
+            const sessionRes = await fetch("https://school.mos.ru/api/ej/acl/v1/sessions", {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                    ...headers,
+                    "content-type": "application/json"
+                },
+                body: JSON.stringify(token ? { auth_token: token } : {})
+            });
+            if (sessionRes.ok) {
+                const session = await sessionRes.json();
+                const teacherProfile =
+                    session?.profiles?.find(p => p.type === "teacher" || p.role === "teacher") ||
+                    session?.profiles?.[0];
+                teacherId = teacherProfile?.id || session?.profile_id || session?.id || null;
+            }
+        } catch (err) {
+            console.warn("[МЭШ Ассистент] Не удалось получить сессию для списка классов:", err);
+        }
+
+        if (!teacherId) {
+            throw new Error("Не удалось определить ID учителя. Обновите страницу МЭШ.");
+        }
+
+        headers["profile-id"] = String(teacherId);
+
+        const now = new Date();
+        const fromDate = new Date(now);
+        fromDate.setDate(now.getDate() - 7);
+        const toDate = new Date(now);
+        toDate.setDate(now.getDate() + 14);
+
+        const url = new URL("https://school.mos.ru/api/ej/plan/teacher/v1/schedule_items");
+        url.searchParams.set("academic_year_id", String(aid));
+        url.searchParams.set("teacher_id", String(teacherId));
+        url.searchParams.set("from", formatIsoDate(fromDate));
+        url.searchParams.set("to", formatIsoDate(toDate));
+        url.searchParams.set("with_group_class_subject_info", "true");
+        url.searchParams.set("original", "true");
+        url.searchParams.set("page", "1");
+        url.searchParams.set("per_page", "500");
+
+        const res = await fetch(url.toString(), {
+            credentials: "include",
+            headers
+        });
+
+        if (!res.ok) {
+            throw new Error(`Ошибка загрузки классов: HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        const items = Array.isArray(data) ? data : (data.items || data.data || []);
+
+        const byClass = new Map();
+        for (const item of items) {
+            if (!item || item.cancelled || item.replaced || item.is_replaced || item.replacement || !item.group_id) continue;
+            const rawName = String(item.class_unit_name || item.group_name || "").trim();
+            if (!rawName) continue;
+            const className = rawName.replace(/\s+/g, " ");
+            if (!byClass.has(className)) {
+                byClass.set(className, {
+                    className,
+                    groupIds: []
+                });
+            }
+            const entry = byClass.get(className);
+            const gid = String(item.group_id);
+            if (!entry.groupIds.includes(gid)) {
+                entry.groupIds.push(gid);
+            }
+        }
+
+        return Array.from(byClass.values()).sort((a, b) =>
+            a.className.localeCompare(b.className, "ru", { numeric: true, sensitivity: "base" })
+        );
+    }
+
+    async function processClassAPI(forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null) {
         const items = [];
-        const groupId = getGroupIdFromUrl();
+        const groupId = explicitGroupId || getGroupIdFromUrl();
         if (!groupId) {
-            throw new Error("Не удалось определить ID группы из адресной строки.");
+            throw new Error("Не удалось определить ID группы класса.");
         }
 
         const aid = getCookie('aid') || '14';
@@ -243,17 +458,15 @@
             const studentAttendances = (attendances || []).filter(a => a.student_profile_id === student.id);
 
             let grades = [];
-            let weightedSum = 0;
-            let totalWeight = 0;
-            let importantGrades = [];
+            let weightedEntries = [];
+            let regularEntries = [];
             let hwTotal = 0;
             let hwCompleted = 0;
 
             studentMarks.forEach(m => {
                 const numericVal = m.values?.[0]?.grade?.five;
-                const weight = m.weight || 1;
+                const weight = normalizeWeight(m.weight);
                 const isHw = hwControlFormIds.has(m.control_form_id);
-                const isImportant = weight > 1 || importantControlFormIds.has(m.control_form_id);
 
                 if (isHw) {
                     hwTotal++;
@@ -262,9 +475,11 @@
 
                 if (numericVal != null) {
                     grades.push(numericVal);
-                    weightedSum += numericVal * weight;
-                    totalWeight += weight;
-                    if (isImportant) importantGrades.push(numericVal);
+                    if (isWeightedMark(m.weight)) {
+                        weightedEntries.push({ grade: numericVal, weight });
+                    } else {
+                        regularEntries.push({ grade: numericVal, weight: 1 });
+                    }
                 }
             });
 
@@ -277,26 +492,27 @@
                 continue;
             }
 
-            const average = totalWeight > 0 ? (weightedSum / totalWeight) : 0;
             const hwRatio = hwTotal > 0 ? (hwCompleted / hwTotal) : 1.0;
             const absenceRatio = totalLessons > 0 ? (totalAbsences / totalLessons) : 0;
             const unexcusedRatio = totalLessons > 0 ? (unexcusedAbsences / totalLessons) : 0;
             const hasTwos = grades.some(g => g <= 2);
             const spread = grades.length > 1 ? (Math.max(...grades) - Math.min(...grades)) : 0;
             const isUnstable = hasTwos || spread >= 2;
-            const importantAvg = importantGrades.length > 0
-                ? importantGrades.reduce((a, b) => a + b, 0) / importantGrades.length
-                : average;
 
-            const answers = calculateAnswers({
-                average,
+            const studentStats = {
+                grades,
+                weightedEntries,
+                regularEntries,
                 gradesCount: grades.length,
                 hwRatio,
                 absenceRatio,
                 unexcusedRatio,
-                isUnstable,
-                importantAvg
-            }, settings, STANDARD_QUESTIONS);
+                isUnstable
+            };
+
+            const unifiedApiMetrics = computeUnifiedStudentMetrics(studentStats, settings);
+            const average = unifiedApiMetrics.average;
+            const answers = calculateAnswers(studentStats, settings, STANDARD_QUESTIONS);
 
             await apiFetch("https://school.mos.ru/api/soft_skills/v1/survey", {
                 method: "POST",
@@ -307,7 +523,7 @@
                 })
             });
 
-            const check = buildStudentNoteAndDispute({ average, gradesCount: grades.length, absenceRatio, isUnstable }, settings);
+            const check = buildStudentNoteAndDispute(studentStats, settings);
             items.push({
                 className: currentClassName,
                 student: studentName,
@@ -330,261 +546,9 @@
         return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: false, items };
     }
 
-    async function processClassUI(forceRecalc, currentClassName, settings) {
-        const items = [];
-        const studentSpans = document.querySelectorAll("tbody span[title]");
-        if (studentSpans.length === 0) {
-            return { processed: 0, alreadySet: 0, skipped: 0, aborted: false, items };
-        }
-
-        const allLessonIds = new Set();
-        const hwLessonIds = [];
-        const importantLessonIds = [];
-
-        Array.from(document.querySelectorAll('th')).forEach(header => {
-            const text = header.textContent.toLowerCase();
-            const div = header.querySelector('div[data-test-component]');
-            if (!div) return;
-
-            const parts = div.getAttribute("data-test-component").split("_");
-            if (parts.length < 2) return;
-
-            const match = parts[0].match(/\d+/);
-            if (!match) return;
-            const lessonId = match[0];
-
-            allLessonIds.add(lessonId);
-            if (text.includes("цдз")) hwLessonIds.push(lessonId);
-            if (IMPORTANT_KEYWORDS.some(kw => text.includes(kw))) importantLessonIds.push(lessonId);
-        });
-
-        const totalLessons = allLessonIds.size;
-        let alreadySetCount = 0;
-        let processedCount = 0;
-        let skippedCount = 0;
-
-        for (let i = 0; i < studentSpans.length; i++) {
-            await waitIfPaused();
-            if (window.meshRobotStopRequested) {
-                return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
-            }
-
-            const span = studentSpans[i];
-            const studentName = span.getAttribute("title") || span.textContent.trim();
-
-            sendPanelUpdate({
-                type: "progress",
-                className: currentClassName,
-                studentName,
-                current: i + 1,
-                total: studentSpans.length
-            });
-
-            const row = span.closest('tr');
-            if (!row) {
-                skippedCount++;
-                items.push({ className: currentClassName, student: studentName, status: "no_data", disputed: true, avg: null, absencePct: null, note: "Не удалось прочитать строку ученика" });
-                continue;
-            }
-
-            const cells = row.querySelectorAll('td');
-            const gradeText = cells[cells.length - 1].textContent.trim().replace(',', '.');
-            const grade = (gradeText && gradeText !== "-") ? parseFloat(gradeText) : 0;
-
-            const grades = [];
-            const importantGrades = [];
-            let hwCompleted = 0;
-            let unexcusedAbsences = 0;
-            let totalAbsences = 0;
-
-            row.querySelectorAll('div[data-test-component^="markCell-"]').forEach(div => {
-                const text = div.textContent.trim();
-                const lowerText = text.toLowerCase();
-                const hasGrade = ['5', '4', '3', '2', '1'].includes(text);
-
-                if (hasGrade) {
-                    grades.push(parseInt(text, 10));
-                } else if (['н', 'нв'].includes(lowerText)) {
-                    unexcusedAbsences++;
-                    totalAbsences++;
-                } else if (['нб', 'б', 'у'].includes(lowerText)) {
-                    totalAbsences++;
-                }
-
-                const attr = div.getAttribute("data-test-component");
-                if (attr) {
-                    const parts = attr.split("_");
-                    if (parts.length >= 3) {
-                        const lessonId = parts[1];
-                        if (hwLessonIds.includes(lessonId)) {
-                            if (hasGrade || (text !== "" && !['н', 'нб', 'нв', 'б', 'у'].includes(lowerText))) {
-                                hwCompleted++;
-                            }
-                        }
-                        if (hasGrade && importantLessonIds.includes(lessonId)) {
-                            importantGrades.push(parseInt(text, 10));
-                        }
-                    }
-                }
-            });
-
-            if (grades.length === 0 && totalAbsences === 0) {
-                skippedCount++;
-                items.push({ className: currentClassName, student: studentName, status: "no_data", disputed: true, avg: null, absencePct: 0, note: "Нет оценок и пропусков" });
-                continue;
-            }
-
-            const hwRatio = hwLessonIds.length > 0 ? hwCompleted / hwLessonIds.length : 1.0;
-            const absenceRatio = totalLessons > 0 ? totalAbsences / totalLessons : 0;
-            const unexcusedRatio = totalLessons > 0 ? unexcusedAbsences / totalLessons : 0;
-            const hasTwos = grades.includes(2) || grades.includes(1);
-            const spread = grades.length > 1 ? Math.max(...grades) - Math.min(...grades) : 0;
-            const isUnstable = hasTwos || spread >= 2;
-            const importantAvg = importantGrades.length > 0
-                ? importantGrades.reduce((a, b) => a + b, 0) / importantGrades.length
-                : grade;
-
-            const answers = calculateAnswers({
-                average: grade,
-                gradesCount: grades.length,
-                hwRatio,
-                absenceRatio,
-                unexcusedRatio,
-                isUnstable,
-                importantAvg
-            }, settings, STANDARD_QUESTIONS);
-
-            span.click();
-            await delay(800);
-
-            if (window.meshRobotStopRequested) {
-                closeStudentModal();
-                return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
-            }
-
-            const revalBtn = getElementByExactText('button', 'Повторно оценить учебные умения');
-            const evalBtn = getElementByExactText('button', 'Оценить учебные умения');
-
-            if (revalBtn) {
-                if (forceRecalc) {
-                    revalBtn.click();
-                } else {
-                    alreadySetCount++;
-                    items.push({
-                        className: currentClassName,
-                        student: studentName,
-                        status: "skipped",
-                        disputed: false,
-                        avg: grades.length > 0 ? Number(grade.toFixed(2)) : null,
-                        absencePct: Math.round(absenceRatio * 100),
-                        note: "Оценки уже стояли"
-                    });
-                    closeStudentModal();
-                    await delay(400);
-                    continue;
-                }
-            } else if (evalBtn) {
-                evalBtn.click();
-            } else {
-                skippedCount++;
-                items.push({
-                    className: currentClassName,
-                    student: studentName,
-                    status: "no_data",
-                    disputed: true,
-                    avg: grades.length > 0 ? Number(grade.toFixed(2)) : null,
-                    absencePct: Math.round(absenceRatio * 100),
-                    note: "Кнопка оценивания недоступна"
-                });
-                closeStudentModal();
-                await delay(400);
-                continue;
-            }
-
-            await delay(1500);
-
-            if (window.meshRobotStopRequested) {
-                closeStudentModal();
-                return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
-            }
-
-            const options2 = Array.from(document.querySelectorAll('label')).filter(l => l.textContent.includes('Редко'));
-            const numQuestions = Math.min(options2.length, answers.length);
-
-            if (numQuestions === 0) {
-                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-                await delay(400);
-                skippedCount++;
-                items.push({
-                    className: currentClassName,
-                    student: studentName,
-                    status: "no_data",
-                    disputed: true,
-                    avg: grades.length > 0 ? Number(grade.toFixed(2)) : null,
-                    absencePct: Math.round(absenceRatio * 100),
-                    note: "Форма оценивания не открылась"
-                });
-                continue;
-            }
-
-            for (let q = 0; q < numQuestions; q++) {
-                if (q === 0) {
-                    const dummys = Array.from(document.querySelectorAll('label')).filter(l => l.textContent.includes('Почти никогда'));
-                    if (dummys.length > 0) {
-                        dummys[0].click();
-                        await delay(150);
-                    }
-                }
-
-                const targetText = SKILL_LABELS[answers[q].answer_id];
-                const targets = Array.from(document.querySelectorAll('label')).filter(l => l.textContent.includes(targetText));
-
-                if (targets[q]) {
-                    targets[q].click();
-                    await delay(250);
-                }
-            }
-
-            await delay(500);
-            const saveBtn = getElementByExactText('button', 'Сохранить');
-            if (saveBtn) saveBtn.click();
-
-            await delay(2000);
-
-            const check = buildStudentNoteAndDispute({ average: grade, gradesCount: grades.length, absenceRatio, isUnstable }, settings);
-            items.push({
-                className: currentClassName,
-                student: studentName,
-                status: "success",
-                disputed: check.disputed,
-                avg: grades.length > 0 ? Number(grade.toFixed(2)) : null,
-                absencePct: Math.round(absenceRatio * 100),
-                note: check.note
-            });
-
-            if (window.meshRobotStopRequested) {
-                closeStudentModal();
-                processedCount++;
-                return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
-            }
-
-            const closeBtn = getElementByExactText('button', 'Закрыть');
-            if (closeBtn) closeBtn.click();
-
-            processedCount++;
-            await delay(800);
-            await waitIfPaused();
-            if (window.meshRobotStopRequested) {
-                return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
-            }
-        }
-
-        return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: false, items };
-    }
-
     window.MeshAssistants.skills = {
         title: "Учебные умения",
         processAPI: processClassAPI,
-        processUI: processClassUI
+        fetchTeacherClasses
     };
 })();

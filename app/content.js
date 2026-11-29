@@ -8,9 +8,7 @@
         sendPanelUpdate,
         detectJournalContext,
         reportJournalContext,
-        closeOpenModalsOnStop,
-        switchToFirstClass,
-        switchNextClass
+        closeOpenModalsOnStop
     } = window.MeshCore;
 
     async function loadSchoolRules() {
@@ -31,7 +29,7 @@
             return;
         }
 
-        const { forceRecalc, processAll, mode = "background" } = options;
+        const { forceRecalc = false, selectedClasses = [] } = options;
         window.isMeshRobotRunning = true;
         window.meshRobotStopRequested = false;
         window.meshRobotPaused = false;
@@ -43,26 +41,62 @@
             const settings = await getSettings();
             const schoolRules = await loadSchoolRules();
 
-            if (processAll) {
-                sendPanelUpdate({ type: "progress", studentName: "Переход к первому классу..." });
-                const switchedToFirst = await switchToFirstClass();
-                if (!switchedToFirst || window.meshRobotStopRequested) {
-                    if (!window.meshRobotStopRequested) {
-                        throw new Error("Не удалось открыть список классов.");
+            const classesQueue = Array.isArray(selectedClasses) && selectedClasses.length > 0
+                ? selectedClasses
+                : null;
+
+            if (classesQueue) {
+                for (const cls of classesQueue) {
+                    if (window.meshRobotStopRequested) break;
+
+                    const className = cls.className || "Класс";
+                    const groupIds = Array.isArray(cls.groupIds) ? cls.groupIds : [];
+                    let classAborted = false;
+
+                    for (const groupId of groupIds) {
+                        if (window.meshRobotStopRequested) {
+                            classAborted = true;
+                            break;
+                        }
+
+                        const stats = await assistant.processAPI(
+                            forceRecalc,
+                            className,
+                            settings,
+                            schoolRules,
+                            groupId
+                        );
+
+                        globalStats.processed += stats.processed;
+                        globalStats.alreadySet += stats.alreadySet;
+                        globalStats.skipped += stats.skipped;
+
+                        if (Array.isArray(stats.items)) {
+                            allReportItems.push(...stats.items);
+                        }
+
+                        if (stats.aborted || window.meshRobotStopRequested) {
+                            classAborted = true;
+                            break;
+                        }
                     }
-                    return;
+
+                    if (!classAborted) {
+                        globalStats.classes++;
+                        sendPanelUpdate({
+                            type: "skills_class_done",
+                            assistantId,
+                            className
+                        });
+                    } else {
+                        break;
+                    }
                 }
-            }
-
-            do {
-                if (window.meshRobotStopRequested) break;
-
+            } else {
                 const dropdownWrapper = document.querySelector('[data-test-component="leftControlHeadSelectGroup-selectSingleWrapper"]');
                 const currentClass = dropdownWrapper ? dropdownWrapper.textContent.trim() : "Текущий класс";
 
-                const stats = mode === "background"
-                    ? await assistant.processAPI(forceRecalc, currentClass, settings, schoolRules)
-                    : await assistant.processUI(forceRecalc, currentClass, settings, schoolRules);
+                const stats = await assistant.processAPI(forceRecalc, currentClass, settings, schoolRules);
 
                 globalStats.processed += stats.processed;
                 globalStats.alreadySet += stats.alreadySet;
@@ -73,12 +107,14 @@
                     allReportItems.push(...stats.items);
                 }
 
-                if (stats.aborted || window.meshRobotStopRequested || !processAll) break;
-
-                sendPanelUpdate({ type: "progress", studentName: "Переключаем класс..." });
-                const hasNext = await switchNextClass(currentClass);
-                if (!hasNext) break;
-            } while (true);
+                if (!stats.aborted && !window.meshRobotStopRequested) {
+                    sendPanelUpdate({
+                        type: "skills_class_done",
+                        assistantId,
+                        className: currentClass
+                    });
+                }
+            }
 
             if (allReportItems.length > 0) {
                 const disputedCount = allReportItems.filter(i => i.disputed).length;
@@ -86,7 +122,7 @@
                     id: Date.now().toString(),
                     createdAt: new Date().toISOString(),
                     assistant: assistant.title || assistantId,
-                    mode,
+                    mode: "background",
                     stopped: Boolean(window.meshRobotStopRequested),
                     summary: {
                         classes: globalStats.classes,
@@ -114,7 +150,7 @@
                     summary: summaryText,
                     isError: false,
                     isStopped: true,
-                    showReload: mode === "background" && globalStats.processed > 0
+                    showReload: globalStats.processed > 0
                 });
             } else {
                 sendPanelUpdate({
@@ -123,7 +159,7 @@
                     title: "Готово!",
                     summary: summaryText,
                     isError: false,
-                    showReload: mode === "background"
+                    showReload: true
                 });
             }
         } catch (err) {
@@ -143,15 +179,33 @@
         }
     }
 
-    chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         const action = request?.action || request?.payload?.action;
         const data = request?.payload || request || {};
+
+        if (action === "sync_school_mark_rules") {
+            Promise.resolve(window.MeshJournalStatic?.syncSchoolMarkRules(Boolean(data.force)))
+                .then(rules => sendResponse?.({ ok: true, rules }))
+                .catch(err => sendResponse?.({ ok: false, error: String(err?.message || err) }));
+            return true;
+        }
+
+        if (action === "fetch_skills_classes") {
+            if (!window.MeshAssistants?.skills?.fetchTeacherClasses) {
+                sendResponse?.({ ok: false, error: "Модуль умений не загружен. Обновите страницу МЭШ." });
+                return false;
+            }
+            window.MeshAssistants.skills.fetchTeacherClasses()
+                .then(classes => sendResponse?.({ ok: true, classes }))
+                .catch(err => sendResponse?.({ ok: false, error: String(err?.message || err) }));
+            return true;
+        }
 
         if (action === "start") {
             runRobot(data.assistantId || "skills", {
                 forceRecalc: data.forceRecalc,
                 processAll: data.processAll,
-                mode: data.mode
+                selectedClasses: data.selectedClasses
             });
         } else if (action === "pause") {
             if (window.isMeshRobotRunning) {
@@ -167,25 +221,33 @@
             closeOpenModalsOnStop();
         } else if (action === "check_context") {
             const ctx = detectJournalContext();
-            reportJournalContext(true);
-            sendResponse?.(ctx);
+            sendResponse?.({
+                ...ctx,
+                url: window.location.href
+            });
             return true;
         } else if (action === "sync_teacher_metrics") {
             window.MeshTeacherMetrics?.syncTeacherMetrics?.(Boolean(data.force));
         } else if (action === "fetch_today_schedule") {
-            window.MeshLessons?.syncTodaySchedule?.().then(res => sendResponse?.(res));
-            return true;
-        } else if (action === "fetch_today_schedule") {
-            window.MeshLessons?.syncTodaySchedule?.().then(res => sendResponse?.(res));
+            if (!window.MeshLessons?.syncTodaySchedule) {
+                sendResponse?.({ ok: false, error: "Модуль расписания не загружен. Обновите страницу МЭШ." });
+                return false;
+            }
+            window.MeshLessons.syncTodaySchedule().then(res => sendResponse?.(res));
             return true;
         } else if (action === "start_lessons") {
-            window.MeshLessons?.startLessonsBackground?.(data);
+            if (!window.MeshLessons?.prepareAndStartLessons) {
+                sendResponse?.({ ok: false, error: "Модуль запуска уроков не загружен. Обновите страницу МЭШ." });
+                return false;
+            }
+            window.MeshLessons.prepareAndStartLessons(data).then(res => sendResponse?.(res));
+            return true;
         } else if (action === "pause_lessons") {
-            window.MeshLessons?.pauseLessons?.();
+            window.MeshLessons?.pauseRun?.();
         } else if (action === "resume_lessons") {
-            window.MeshLessons?.resumeLessons?.();
+            window.MeshLessons?.resumeRun?.();
         } else if (action === "stop_lessons") {
-            window.MeshLessons?.stopLessons?.();
+            window.MeshLessons?.stopRun?.();
         }
     });
 

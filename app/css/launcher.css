@@ -1,0 +1,426 @@
+/* ===== Новая навигация: Роли -> Ярлыки 4 в ряд -> Центрированные модалки ===== */
+
+.dash-root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.dash-screen[hidden],
+.shortcut-grid[hidden],
+.empty-state[hidden],
+.reports-footer[hidden] {
+    display: none !important;
+}
+
+/* Растягиваем область прокрутки до краёв панели, сохраняя внутренние отступы контента */
+#tab-skills.tab-pane {
+    overflow-x: hidden;
+    margin-left: calc(var(--space-4) * -1);
+    margin-right: calc(var(--space-4) * -1);
+    padding-left: var(--space-4);
+    padding-right: calc(var(--space-4) - 4px);
+}
+
+.dash-topbar {
+    display: grid;
+    grid-template-columns: var(--icon-btn-sm) minmax(0, 1fr) var(--icon-btn-sm);
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 calc(var(--space-4) * -1) 1.25rem;
+    padding: 0.5rem var(--space-4);
+    border-radius: 0;
+    background: var(--primary);
+    color: var(--on-primary);
+    box-shadow: var(--shadow);
+}
+
+.dash-topbar .icon-btn-sm {
+    background: transparent;
+    border-color: transparent;
+    color: var(--on-primary);
+    font-size: 1.05rem;
+}
+
+.dash-topbar .icon-btn-sm:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--on-primary) 18%, transparent);
+    border-color: transparent;
+    color: var(--on-primary);
+}
+
+.dash-screen-title {
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--on-primary);
+    margin: 0;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Сетка ярлыков (отчёты — 4 в ряд, ассистенты роли — 3 в ряд с крупными рамками) */
+.shortcut-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem 0.45rem;
+    margin-bottom: var(--space-3);
+}
+
+#roleShortcutsGrid.shortcut-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.8rem 0.65rem;
+}
+
+#roleShortcutsGrid .shortcut-icon {
+    max-width: 5.2rem;
+}
+
+#roleShortcutsGrid .shortcut-label {
+    display: block;
+    overflow: visible;
+    text-overflow: clip;
+    -webkit-line-clamp: unset;
+    overflow-wrap: break-word;
+}
+
+.shortcut-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+    user-select: none;
+}
+
+.shortcut-icon {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: 3.7rem;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    border: var(--border-w) solid var(--border);
+    color: var(--primary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    box-shadow: var(--shadow);
+    transition: border-color var(--tr-fast), background-color var(--tr-fast), transform var(--tr-fast);
+}
+
+.shortcut-tile:hover .shortcut-icon {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    transform: translateY(-1px);
+}
+
+.shortcut-tile:active .shortcut-icon {
+    transform: scale(0.96);
+}
+
+.shortcut-label {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.shortcut-dot {
+    position: absolute;
+    top: 0.32rem;
+    right: 0.32rem;
+    width: 0.48rem;
+    height: 0.48rem;
+    border-radius: 50%;
+    background: var(--primary);
+    display: none;
+}
+
+.shortcut-dot.is-running {
+    display: block;
+    background: var(--primary);
+    animation: shortcutPulse 1.4s ease-in-out infinite;
+}
+
+.shortcut-dot.is-paused {
+    display: block;
+    background: var(--muted);
+}
+
+.shortcut-dot.is-done {
+    display: block;
+    background: var(--success);
+}
+
+.shortcut-dot.is-error {
+    display: block;
+    background: var(--danger);
+}
+
+@keyframes shortcutPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* Список карточек отчётов */
+.reports-list[hidden] {
+    display: none !important;
+}
+
+.reports-list {
+    margin-bottom: var(--space-3);
+}
+
+.report-row-wrap {
+    position: relative;
+}
+
+.report-row-btn {
+    width: 100%;
+    min-height: 5.2rem;
+    padding: 0.65rem 2.5rem 0.65rem 0.85rem;
+    align-items: center;
+    gap: 0.85rem;
+}
+
+.report-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: var(--primary);
+}
+
+.report-row-info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.18rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+}
+
+.report-row-title,
+.report-row-meta,
+.report-row-date {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+}
+
+.report-row-title {
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    color: var(--text);
+}
+
+.report-row-meta {
+    font-size: var(--fs-xs);
+    color: var(--text);
+    opacity: 0.85;
+}
+
+.report-row-date {
+    font-size: 0.72rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.report-delete-btn {
+    position: absolute;
+    top: 50%;
+    right: 0.55rem;
+    transform: translateY(-50%);
+    width: 1.75rem;
+    height: 1.75rem;
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.9rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color var(--tr-fast), color var(--tr-fast);
+}
+
+.report-delete-btn:hover {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    color: var(--danger);
+}
+
+.reports-footer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+}
+
+.reports-clear-btn {
+    width: 100%;
+}
+
+/* Скрытый контейнер для фоновых карточек */
+.assistants-staging {
+    display: none !important;
+}
+
+/* Модальное окно ассистента с фиксированным отступом сверху */
+.assistant-modal {
+    --modal-top: 10.5rem;
+    width: calc(100% - 1.5rem);
+    max-width: 24rem;
+    max-height: calc(100vh - var(--modal-top) - 1rem);
+    margin: var(--modal-top) auto 0;
+    padding: 0;
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+}
+
+.assistant-modal::backdrop {
+    background: rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(2px);
+}
+
+.assistant-modal-header,
+.guide-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0.65rem 1rem;
+    background: var(--primary);
+    color: var(--on-primary);
+    border-bottom: none;
+}
+
+.assistant-modal-title,
+.guide-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--on-primary);
+    letter-spacing: 0.01em;
+}
+
+.assistant-modal-header .guide-close-btn,
+.guide-header .guide-close-btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--on-primary);
+    font-size: 1rem;
+}
+
+.assistant-modal-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+}
+
+.assistant-modal-header .guide-close-btn:hover,
+.guide-header .guide-close-btn:hover {
+    background: color-mix(in srgb, var(--on-primary) 18%, transparent);
+    border-color: transparent;
+    color: var(--on-primary);
+}
+
+#refreshAssistantModalBtn {
+    font-size: 1.05rem;
+}
+
+#refreshAssistantModalBtn.is-loading {
+    animation: metricsSpin 0.7s linear infinite;
+}
+
+/* Скрываем старые кнопки ↻ внутри тела модалки — теперь обновление в шапке */
+.assistant-modal-body .metrics-refresh-btn {
+    display: none !important;
+}
+
+.guide-header .guide-version-badge {
+    background: color-mix(in srgb, var(--on-primary) 18%, transparent);
+    color: var(--on-primary);
+}
+
+.assistant-modal-body {
+    padding: var(--space-3) 1rem;
+    overflow-y: auto;
+    max-height: calc(100vh - var(--modal-top) - 4.3rem);
+}
+
+/* Снимаем внешнюю рамку аккордеона, когда карточка смонтирована в модалку */
+.assistant-modal-body .assistant-card {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    border-radius: 0;
+    margin-bottom: 0;
+    overflow: visible;
+}
+
+.assistant-modal-body .assistant-card-header {
+    display: none;
+}
+
+.assistant-modal-body .assistant-card-body {
+    display: block !important;
+    padding: 0;
+    border-top: none;
+}
+
+.assistant-modal-body #metricsDashboardSection {
+    display: block !important;
+}
+
+.assistant-modal-body #metricsDashboardSection > .card {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    margin-bottom: 0;
+    padding: 0;
+    overflow: visible;
+}
+
+.assistant-modal-body .custom-select-trigger:focus {
+    outline: none;
+}
+
+.assistant-modal-body .custom-select-trigger:focus-visible {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.assistant-modal-body #metricsAccordionBtn {
+    display: none;
+}
+
+.assistant-modal-body #metricsAccordionBody {
+    display: flex !important;
+    padding: 0;
+    border-top: none;
+}

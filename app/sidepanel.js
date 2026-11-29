@@ -10,6 +10,8 @@ const DEFAULT_SETTINGS = {
 const notClassJournalHint = document.getElementById("notClassJournalHint");
 const assistantsSectionLabel = document.getElementById("assistantsSectionLabel");
 const assistantsAccordion = document.getElementById("assistantsAccordion");
+const homeroomSectionLabel = document.getElementById("homeroomSectionLabel");
+const homeroomAccordion = document.getElementById("homeroomAccordion");
 const skillsControls = document.getElementById("skillsControls");
 const fontScaleSlider = document.getElementById("fontScaleSlider");
 const fontScaleBadge = document.getElementById("fontScaleBadge");
@@ -25,47 +27,83 @@ const schoolRulesAccordionBody = document.getElementById("schoolRulesAccordionBo
 
 const schoolRulesElements = {
     metaEl: document.getElementById("schoolRulesMeta"),
+    updatedLabelEl: document.getElementById("schoolRulesUpdatedLabel"),
     mark5El: document.getElementById("schoolRuleMark5"),
     mark4El: document.getElementById("schoolRuleMark4"),
     mark3El: document.getElementById("schoolRuleMark3"),
     mark2El: document.getElementById("schoolRuleMark2"),
     creditEl: document.getElementById("schoolRuleCredit"),
-    interimEl: document.getElementById("schoolRuleInterim")
+    interimEl: document.getElementById("schoolRuleInterim"),
+    currentDaysEl: document.getElementById("schoolRuleCurrentDays"),
+    testDaysEl: document.getElementById("schoolRuleTestDays"),
+    interimDaysEl: document.getElementById("schoolRuleInterimDays"),
+    homeworkTimeEl: document.getElementById("schoolRuleHomeworkTime")
 };
+
+const schoolRulesRefreshBtn = document.getElementById("schoolRulesRefreshBtn");
+
+schoolRulesRefreshBtn?.addEventListener("click", async () => {
+    const { url } = await getActiveTabInfo();
+    if (!isSchoolMosUrl(url)) {
+        if (schoolRulesElements.updatedLabelEl) {
+            schoolRulesElements.updatedLabelEl.textContent = "Откройте страницу school.mos.ru";
+        }
+        return;
+    }
+
+    schoolRulesRefreshBtn.disabled = true;
+    if (schoolRulesElements.updatedLabelEl) {
+        schoolRulesElements.updatedLabelEl.textContent = "Обновление…";
+    }
+
+    try {
+        const res = await sendMessageToBackground({
+            target: "content",
+            payload: { action: "sync_school_mark_rules", force: true }
+        });
+        await refreshSchoolRulesUI(res?.rules || null);
+    } finally {
+        schoolRulesRefreshBtn.disabled = false;
+    }
+});
 
 const darkSchemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 let currentThemeMode = "mesh";
 let contextRetryTimer = null;
 let isTaskRunning = false;
 let isTaskPaused = false;
-let lastAppliedClassJournal = null;
+let currentIsClassJournal = false;
+let pendingSkillsStart = null;
 
-function openReportPage() {
-    chrome.tabs.create({ url: chrome.runtime.getURL("report.html") });
+function openReportPage(reportId = null) {
+    const baseUrl = chrome.runtime.getURL("report.html");
+    const url = reportId ? `${baseUrl}?id=${encodeURIComponent(String(reportId))}` : baseUrl;
+    chrome.tabs.create({ url });
 }
 
 async function refreshLastReportLink() {
-    const section = document.getElementById("lastReportSection");
-    const meta = document.getElementById("lastReportMeta");
-    if (!section || !meta) return;
-
     const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
-    const last = reportHistory[0];
-    if (!last) {
-        section.hidden = true;
-        return;
+    const reports = Array.isArray(reportHistory) ? reportHistory.slice(0, 9) : [];
+
+    const countMeta = document.getElementById("reportsCountMeta");
+    if (countMeta) {
+        if (!reports.length) {
+            countMeta.textContent = "Нет сохранённых отчётов";
+        } else {
+            const last = reports[0];
+            const time = new Date(last.createdAt).toLocaleString("ru-RU", {
+                day: "2-digit",
+                month: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit"
+            });
+            countMeta.textContent = `Сохранено: ${reports.length} · посл. ${time}`;
+        }
     }
 
-    const time = new Date(last.createdAt).toLocaleString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
-    const classes = last.summary?.classes ?? 0;
-    const disputed = last.summary?.disputed ?? 0;
-    meta.textContent = `${time} · классов: ${classes}${disputed ? ` · спорных: ${disputed}` : ""}`;
-    section.hidden = false;
+    if (typeof renderReportsGrid === "function") {
+        renderReportsGrid(reports);
+    }
 }
 
 async function refreshSchoolRulesUI(rulesOverride = null) {
@@ -259,6 +297,8 @@ const skillsCard = typeof createAssistantCard === "function"
         },
         onStop: () => {
             isTaskPaused = false;
+            pendingSkillsStart = null;
+            scheduleStoppedStatusRemoval("skills", 2000);
             sendMessageToBackground({
                 target: "content",
                 payload: { action: "stop" }
@@ -270,9 +310,36 @@ const skillsCard = typeof createAssistantCard === "function"
             skillsCard.hideRunPanel();
             sendMessageToBackground({ action: "reload_active_tab" });
         },
-        onOpenReport: openReportPage
+        onOpenReport: openReportPage,
+        onDismiss: () => {
+            clearStatusRemovalTimer("skills");
+            statusEntriesByAssistant.delete("skills");
+            renderAssistantsStatusBlock();
+        }
     })
     : null;
+
+function getAssistantCardSortTitle(el) {
+    const triggerSpan = el.querySelector(".accordion-trigger > span:first-child");
+    return (triggerSpan?.textContent || el.textContent || "").trim();
+}
+
+function sortAccordionAlphabetically(container) {
+    if (!container) return;
+    const items = Array.from(container.children);
+    if (items.length <= 1) return;
+
+    const sorted = [...items].sort((a, b) =>
+        getAssistantCardSortTitle(a).localeCompare(getAssistantCardSortTitle(b), "ru", {
+            sensitivity: "base"
+        })
+    );
+
+    const isAlreadyOrdered = items.every((item, idx) => item === sorted[idx]);
+    if (isAlreadyOrdered) return;
+
+    sorted.forEach(item => container.appendChild(item));
+}
 
 if (assistantsAccordion && skillsCard) {
     assistantsAccordion.appendChild(skillsCard.element);
@@ -281,86 +348,126 @@ if (assistantsAccordion && skillsCard) {
     }
 }
 
-async function getActiveTabUrl() {
+sortAccordionAlphabetically(assistantsAccordion);
+sortAccordionAlphabetically(homeroomAccordion);
+
+async function getActiveTabInfo() {
     try {
         const windowId = currentWindowId ?? await currentWindowIdPromise;
-        const [tab] = await chrome.tabs.query({ active: true, windowId });
-        return tab?.url || "";
+        const meshTabs = await chrome.tabs.query({ url: ["https://school.mos.ru/*"] });
+        if (Array.isArray(meshTabs) && meshTabs.length > 0) {
+            const preferred =
+                meshTabs.find(t => t.windowId === windowId && t.active) ||
+                meshTabs.find(t => t.windowId === windowId) ||
+                meshTabs.find(t => t.active) ||
+                meshTabs[0];
+            return { url: preferred?.url || "" };
+        }
+        return { url: "" };
     } catch {
-        return "";
+        return { url: "" };
     }
 }
 
+function isSchoolMosUrl(url = "") {
+    return /^https:\/\/school\.mos\.ru\//.test(url);
+}
+
 async function applyPageAssistantsState({ isClassJournal, tabUrl = "" }) {
-    const normalizedJournal = Boolean(isClassJournal);
-    lastAppliedClassJournal = normalizedJournal;
+    const resolvedUrl = tabUrl || (await getActiveTabInfo()).url;
+    const isSchoolMos = Boolean(isClassJournal) || isSchoolMosUrl(resolvedUrl);
+    currentIsClassJournal = isSchoolMos;
 
-    const resolvedUrl = tabUrl || await getActiveTabUrl();
-    const isMesh = normalizedJournal || (window.MeshMetricsUI?.isMeshUrl?.(resolvedUrl) ?? false);
-    const assistantsCount = isMesh ? (normalizedJournal ? 3 : 2) : 0;
+    const assistantsCount = isSchoolMos ? 3 : 0;
 
+    const dashboardRoot = document.getElementById("dashboardRoot");
+    if (dashboardRoot) {
+        dashboardRoot.style.display = isSchoolMos ? "flex" : "none";
+    }
     if (assistantsSectionLabel) {
-        assistantsSectionLabel.style.display = isMesh ? "block" : "none";
+        assistantsSectionLabel.style.display = isSchoolMos ? "block" : "none";
     }
-
     if (assistantsAccordion) {
-        assistantsAccordion.style.display = isMesh ? "block" : "none";
+        assistantsAccordion.style.display = isSchoolMos ? "block" : "none";
     }
 
-    window.MeshLessonsUI?.setVisible?.(isMesh);
+    const hasHomeroomCards = Boolean(homeroomAccordion && homeroomAccordion.children.length > 0);
+    if (homeroomSectionLabel) {
+        homeroomSectionLabel.style.display = isSchoolMos && hasHomeroomCards ? "block" : "none";
+    }
+    if (homeroomAccordion) {
+        homeroomAccordion.style.display = isSchoolMos && hasHomeroomCards ? "block" : "none";
+    }
 
+    window.MeshLessonsUI?.setVisible?.(isSchoolMos);
+
+    // Все ассистенты доступны на любой странице school.mos.ru
     if (skillsCard) {
-        skillsCard.element.style.display = normalizedJournal ? "" : "none";
+        skillsCard.element.style.display = isSchoolMos ? "" : "none";
     }
 
-    if (normalizedJournal) {
-        if (notClassJournalHint) notClassJournalHint.style.display = "none";
-        if (!isTaskRunning) {
-            skillsCard?.setOpen(false);
+    if (notClassJournalHint) {
+        notClassJournalHint.style.display = isSchoolMos ? "none" : "block";
+    }
+
+    if (!isSchoolMos) {
+        if (typeof closeAssistantModal === "function") {
+            closeAssistantModal();
         }
-    } else {
         if (!isTaskRunning) {
             skillsCard?.hideRunPanel();
-        }
-        if (notClassJournalHint) {
-            notClassJournalHint.style.display = isMesh ? "none" : "block";
+            skillsCard?.setOpen(false);
         }
     }
 
     window.MeshMetricsUI?.setPageContext?.({
         url: resolvedUrl,
-        isMesh,
+        isMesh: isSchoolMos,
         assistantsCount,
         forceSync: false
     });
+
+    sortAccordionAlphabetically(assistantsAccordion);
+    sortAccordionAlphabetically(homeroomAccordion);
+
+    if (isSchoolMos && !skillsClassesLoaded && !skillsClassesLoading) {
+        loadSkillsClasses(false);
+    }
 }
 
-function requestPageContextWithRetry(retriesLeft = 3, knownUrl = "") {
+function requestPageContextFast(retriesLeft = 2, knownUrl = "") {
     clearTimeout(contextRetryTimer);
 
     sendMessageToBackground({
         target: "content",
         payload: { action: "check_context" }
     }).then((res) => {
+        const resolvedUrl = res?.url || knownUrl || "";
         if (res && typeof res.isClassJournal === "boolean") {
             applyPageAssistantsState({
                 isClassJournal: res.isClassJournal,
-                tabUrl: res.url || knownUrl
+                tabUrl: resolvedUrl
             });
+            if (!res.isClassJournal && isSchoolMosUrl(resolvedUrl) && retriesLeft > 0) {
+                contextRetryTimer = setTimeout(() => {
+                    requestPageContextFast(retriesLeft - 1, resolvedUrl);
+                }, 450);
+            }
             return;
         }
-        if (retriesLeft > 0) {
+
+        if (isSchoolMosUrl(resolvedUrl) && retriesLeft > 0) {
             contextRetryTimer = setTimeout(() => {
-                requestPageContextWithRetry(retriesLeft - 1, knownUrl);
-            }, 700);
+                requestPageContextFast(retriesLeft - 1, resolvedUrl);
+            }, 450);
         } else {
-            applyPageAssistantsState({ isClassJournal: false, tabUrl: knownUrl });
+            applyPageAssistantsState({ isClassJournal: false, tabUrl: resolvedUrl });
         }
     }).catch(() => {
         if (retriesLeft > 0) {
             contextRetryTimer = setTimeout(() => {
-                requestPageContextWithRetry(retriesLeft - 1, knownUrl);
-            }, 700);
+                requestPageContextFast(retriesLeft - 1, knownUrl);
+            }, 450);
         } else {
             applyPageAssistantsState({ isClassJournal: false, tabUrl: knownUrl });
         }
@@ -413,10 +520,23 @@ async function loadSettingsUI() {
     document.querySelectorAll(".stepper-box").forEach(syncStepperButtons);
 }
 
+// Скрываем секции до мгновенной проверки URL активной вкладки, чтобы не было мигания
+if (assistantsSectionLabel) assistantsSectionLabel.style.display = "none";
+if (assistantsAccordion) assistantsAccordion.style.display = "none";
+if (homeroomSectionLabel) homeroomSectionLabel.style.display = "none";
+if (homeroomAccordion) homeroomAccordion.style.display = "none";
+if (notClassJournalHint) notClassJournalHint.style.display = "none";
+
 loadSettingsUI();
 refreshSchoolRulesUI();
 refreshLastReportLink();
-requestPageContextWithRetry();
+
+getActiveTabInfo().then(({ url }) => {
+    applyPageAssistantsState({ isClassJournal: false, tabUrl: url });
+    if (isSchoolMosUrl(url)) {
+        requestPageContextFast(2, url);
+    }
+});
 
 document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
     const themeMode = document.querySelector('input[name="themeMode"]:checked')?.value || "mesh";
@@ -461,7 +581,6 @@ document.getElementById("resetSettingsBtn")?.addEventListener("click", async () 
 
 const startBtn = document.getElementById("startBtn");
 
-// Реестр активных ассистентов для маршрутизации сообщений
 const activeAssistants = {
     skills: skillsCard,
     lessons: lessonsCard
@@ -474,17 +593,151 @@ function setRunningState(assistantId, running) {
     }
     if (assistantId === "skills" && startBtn) {
         startBtn.style.display = running ? "none" : "";
-        startBtn.disabled = running;
+        if (running) {
+            startBtn.disabled = true;
+        } else {
+            updateSkillsStartButtonState();
+        }
     }
     activeAssistants[assistantId]?.setRunning(running);
 }
 
-startBtn?.addEventListener("click", () => {
-    const mode = document.querySelector('input[name="mode"]:checked')?.value || "background";
-    const forceRecalc = document.getElementById("forceRecalc").checked;
-    const processAll = document.getElementById("processAll").checked;
-    const assistantId = "skills";
+const SKILLS_COMPLETED_STORAGE_KEY = "skillsCompletedClasses";
+const skillsClassesGrid = document.getElementById("skillsClassesGrid");
+const skillsClassesRefreshBtn = document.getElementById("skillsClassesRefreshBtn");
+const processAllCheckbox = document.getElementById("processAll");
 
+let skillsClassesList = [];
+let selectedSkillsClassNames = new Set();
+let completedSkillsClassNames = new Set();
+let skillsClassesLoaded = false;
+let skillsClassesLoading = false;
+
+async function loadCompletedSkillsClasses() {
+    const data = await chrome.storage.local.get({ [SKILLS_COMPLETED_STORAGE_KEY]: [] });
+    const list = Array.isArray(data[SKILLS_COMPLETED_STORAGE_KEY]) ? data[SKILLS_COMPLETED_STORAGE_KEY] : [];
+    completedSkillsClassNames = new Set(list);
+}
+
+async function markSkillsClassCompleted(className) {
+    if (!className) return;
+    completedSkillsClassNames.add(className);
+    await chrome.storage.local.set({
+        [SKILLS_COMPLETED_STORAGE_KEY]: Array.from(completedSkillsClassNames)
+    });
+    renderSkillsClassesGrid();
+}
+
+function updateSkillsStartButtonState() {
+    if (!startBtn || isTaskRunning) return;
+    const allChecked = Boolean(processAllCheckbox?.checked);
+    const hasSelection = allChecked ? skillsClassesList.length > 0 : selectedSkillsClassNames.size > 0;
+    startBtn.disabled = !hasSelection;
+}
+
+function renderSkillsClassesGrid(errorText = "") {
+    if (!skillsClassesGrid) return;
+
+    if (skillsClassesLoading) {
+        skillsClassesGrid.innerHTML = `<div class="skills-classes-empty">Загрузка классов…</div>`;
+        updateSkillsStartButtonState();
+        return;
+    }
+
+    if (errorText) {
+        skillsClassesGrid.innerHTML = `<div class="skills-classes-empty">${errorText}</div>`;
+        updateSkillsStartButtonState();
+        return;
+    }
+
+    if (!skillsClassesList.length) {
+        skillsClassesGrid.innerHTML = `<div class="skills-classes-empty">Классы не найдены. Нажмите ↻ для обновления.</div>`;
+        updateSkillsStartButtonState();
+        return;
+    }
+
+    skillsClassesGrid.innerHTML = "";
+    for (const cls of skillsClassesList) {
+        const tile = document.createElement("button");
+        tile.type = "button";
+        tile.className = "skills-class-tile";
+        if (selectedSkillsClassNames.has(cls.className)) {
+            tile.classList.add("is-selected");
+        }
+        if (completedSkillsClassNames.has(cls.className)) {
+            tile.classList.add("is-done");
+        }
+        tile.innerHTML = `
+            <span class="skills-class-name">${cls.className}</span>
+            <span class="skills-class-sub">класс</span>
+        `;
+        tile.addEventListener("click", () => {
+            if (selectedSkillsClassNames.has(cls.className)) {
+                selectedSkillsClassNames.delete(cls.className);
+            } else {
+                selectedSkillsClassNames.add(cls.className);
+            }
+            if (processAllCheckbox?.checked) {
+                processAllCheckbox.checked = false;
+            }
+            renderSkillsClassesGrid();
+        });
+        skillsClassesGrid.appendChild(tile);
+    }
+
+    updateSkillsStartButtonState();
+}
+
+async function loadSkillsClasses(force = false) {
+    if (skillsClassesLoading) return;
+    if (skillsClassesLoaded && !force) return;
+
+    skillsClassesLoading = true;
+    if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = true;
+    renderSkillsClassesGrid();
+
+    let errorText = "";
+    try {
+        await loadCompletedSkillsClasses();
+        const res = await sendMessageToBackground({
+            target: "content",
+            payload: { action: "fetch_skills_classes" }
+        });
+
+        if (res?.ok && Array.isArray(res.classes)) {
+            skillsClassesList = res.classes;
+            skillsClassesLoaded = true;
+            // Убираем из выбранных те классы, которых больше нет в списке
+            const validNames = new Set(skillsClassesList.map(c => c.className));
+            selectedSkillsClassNames = new Set(
+                Array.from(selectedSkillsClassNames).filter(n => validNames.has(n))
+            );
+        } else {
+            errorText = res?.error || "Не удалось загрузить классы";
+        }
+    } catch {
+        errorText = "Ошибка загрузки списка классов";
+    } finally {
+        skillsClassesLoading = false;
+        if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = false;
+        renderSkillsClassesGrid(errorText);
+    }
+}
+
+skillsClassesRefreshBtn?.addEventListener("click", () => {
+    loadSkillsClasses(true);
+});
+
+processAllCheckbox?.addEventListener("change", () => {
+    if (processAllCheckbox.checked) {
+        selectedSkillsClassNames.clear();
+        renderSkillsClassesGrid();
+    } else {
+        updateSkillsStartButtonState();
+    }
+});
+
+function startSkillsExecution({ assistantId = "skills", forceRecalc, processAll, selectedClasses = [] }) {
     isTaskPaused = false;
     const card = activeAssistants[assistantId];
 
@@ -509,12 +762,154 @@ startBtn?.addEventListener("click", () => {
         payload: {
             action: "start",
             assistantId,
-            mode,
+            mode: "background",
             forceRecalc,
-            processAll
+            processAll,
+            selectedClasses
         }
     });
+}
+
+startBtn?.addEventListener("click", async () => {
+    const { url } = await getActiveTabInfo();
+    if (!isSchoolMosUrl(url)) {
+        applyPageAssistantsState({ isClassJournal: false, tabUrl: url });
+        return;
+    }
+
+    const forceRecalc = document.getElementById("forceRecalc").checked;
+    const processAll = Boolean(processAllCheckbox?.checked);
+    const selectedClasses = processAll
+        ? skillsClassesList
+        : skillsClassesList.filter(c => selectedSkillsClassNames.has(c.className));
+
+    if (!selectedClasses.length) {
+        return;
+    }
+
+    selectedSkillsClassNames.clear();
+    renderSkillsClassesGrid();
+
+    startSkillsExecution({
+        assistantId: "skills",
+        forceRecalc,
+        processAll,
+        selectedClasses
+    });
 });
+
+
+const assistantsStatusBlock = document.getElementById("assistantsStatusBlock");
+const assistantsStatusList = document.getElementById("assistantsStatusList");
+const statusEntriesByAssistant = new Map();
+const statusRemovalTimers = new Map();
+
+function clearStatusRemovalTimer(assistantId) {
+    const timer = statusRemovalTimers.get(assistantId);
+    if (timer) {
+        clearTimeout(timer);
+        statusRemovalTimers.delete(assistantId);
+    }
+}
+
+function scheduleStoppedStatusRemoval(assistantId, delayMs = 2000) {
+    clearStatusRemovalTimer(assistantId);
+    upsertAssistantStatus(assistantId, {
+        title: getAssistantDisplayName(assistantId),
+        detail: "Остановлено",
+        state: "stopped"
+    });
+    const timer = setTimeout(() => {
+        statusRemovalTimers.delete(assistantId);
+        const current = statusEntriesByAssistant.get(assistantId);
+        if (current?.state === "stopped") {
+            statusEntriesByAssistant.delete(assistantId);
+            renderAssistantsStatusBlock();
+        }
+    }, delayMs);
+    statusRemovalTimers.set(assistantId, timer);
+}
+
+function getAssistantDisplayName(assistantId) {
+    if (assistantId === "lessons") return "Запуск уроков";
+    if (assistantId === "metrics") return "Показатели эффективности";
+    return "Учебные умения";
+}
+
+function getStatusIconSvg(state) {
+    if (state === "paused") {
+        return `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><rect x="5" y="4" width="3" height="12" rx="1.2" fill="currentColor"/><rect x="12" y="4" width="3" height="12" rx="1.2" fill="currentColor"/></svg>`;
+    }
+    if (state === "stopped" || state === "error") {
+        return `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></svg>`;
+    }
+    return `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M6.5 4.5L15 10L6.5 15.5V4.5Z" fill="currentColor"/></svg>`;
+}
+
+function renderAssistantsStatusBlock() {
+    if (!assistantsStatusBlock || !assistantsStatusList) return;
+
+    if (statusEntriesByAssistant.size === 0) {
+        assistantsStatusBlock.hidden = true;
+        assistantsStatusList.innerHTML = "";
+        syncShortcutStatusDots();
+        return;
+    }
+
+    assistantsStatusBlock.hidden = false;
+    assistantsStatusList.innerHTML = "";
+
+    for (const [assistantId, entry] of statusEntriesByAssistant.entries()) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "link-btn";
+        btn.dataset.assistantId = assistantId;
+        btn.style.alignItems = "center";
+        btn.style.gap = "0.65rem";
+
+        const iconColor = entry.state === "error"
+            ? "var(--danger)"
+            : (entry.state === "done" ? "var(--success)" : "var(--muted)");
+
+        btn.innerHTML = `
+            <span style="display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: ${iconColor};">${getStatusIconSvg(entry.state)}</span>
+            <span style="flex: 1 1 auto; min-width: 0; text-align: left;">
+                <span class="link-title" style="display: block;">${entry.title}</span>
+                <span class="last-report-meta" style="display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${entry.detail}</span>
+            </span>
+            <span class="link-arrow">→</span>
+        `;
+
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+            document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+            document.querySelector('.tab-btn[data-tab="skills"]')?.classList.add("active");
+            document.getElementById("tab-skills")?.classList.add("active");
+
+            openAssistantModal(assistantId);
+            if (entry.state === "done") {
+                statusEntriesByAssistant.delete(assistantId);
+                renderAssistantsStatusBlock();
+            }
+        });
+
+        assistantsStatusList.appendChild(btn);
+    }
+    syncShortcutStatusDots();
+}
+
+function upsertAssistantStatus(assistantId, patch) {
+    if (patch?.state && patch.state !== "stopped") {
+        clearStatusRemovalTimer(assistantId);
+    }
+    const prev = statusEntriesByAssistant.get(assistantId) || {
+        title: getAssistantDisplayName(assistantId),
+        detail: "Выполняется",
+        state: "running"
+    };
+    statusEntriesByAssistant.set(assistantId, { ...prev, ...patch });
+    renderAssistantsStatusBlock();
+}
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
     if (msg?.target !== "sidepanel") return;
@@ -524,32 +919,25 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         return;
     }
 
-    // 1. Обработка контекста страницы
     if (msg.type === "page_context") {
         clearTimeout(contextRetryTimer);
         const tabUrl = msg.url || sender?.tab?.url || "";
-        if (msg.isClassJournal) {
-            applyPageAssistantsState({ isClassJournal: true, tabUrl });
-        } else if (msg.isJournalPage) {
-            contextRetryTimer = setTimeout(() => {
-                requestPageContextWithRetry(1, tabUrl);
-            }, 800);
-            if (lastAppliedClassJournal === null) {
-                applyPageAssistantsState({ isClassJournal: false, tabUrl });
-            }
-        } else {
-            applyPageAssistantsState({ isClassJournal: false, tabUrl });
-        }
+        applyPageAssistantsState({
+            isClassJournal: Boolean(msg.isClassJournal),
+            tabUrl
+        });
         return;
     }
 
     if (msg.type === "context_changed") {
         clearTimeout(contextRetryTimer);
         const tabUrl = msg.url || sender?.tab?.url || "";
-        if (!msg.isJournal) {
+        if (!isSchoolMosUrl(tabUrl)) {
             applyPageAssistantsState({ isClassJournal: false, tabUrl });
         } else {
-            requestPageContextWithRetry(3, tabUrl);
+            const urlLooksLikeJournal = /(?:\/journal\/|\/grade(?:\/|$)|journal-app)/i.test(tabUrl);
+            applyPageAssistantsState({ isClassJournal: urlLooksLikeJournal, tabUrl });
+            requestPageContextFast(3, tabUrl);
         }
         return;
     }
@@ -558,7 +946,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         return;
     }
 
-    // 2. Обработка состояний робота (пауза, прогресс, финиш)
+    if (msg.type === "skills_class_done" && msg.className) {
+        markSkillsClassCompleted(msg.className);
+        return;
+    }
+
     const assistantId = msg.assistantId || "skills";
     const card = activeAssistants[assistantId];
 
@@ -568,10 +960,26 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
             isTaskPaused,
             isTaskPaused ? "На паузе" : "Обработка..."
         );
+        upsertAssistantStatus(assistantId, {
+            title: getAssistantDisplayName(assistantId),
+            detail: isTaskPaused ? "На паузе" : "Выполняется",
+            state: isTaskPaused ? "paused" : "running"
+        });
         return;
     }
 
     if (msg.type === "progress") {
+        const stepParts = [msg.className, msg.studentName].filter(Boolean);
+        const counterPart = (msg.current !== undefined && msg.total !== undefined)
+            ? `${msg.current} из ${msg.total}`
+            : "";
+        const briefLine = [stepParts.join(" · "), counterPart].filter(Boolean).join(" · ")
+            || (isTaskPaused ? "На паузе" : "Выполняется");
+        upsertAssistantStatus(assistantId, {
+            title: getAssistantDisplayName(assistantId),
+            detail: briefLine,
+            state: isTaskPaused ? "paused" : "running"
+        });
         if (!card) return;
         card.showRunPanel("neutral");
         if (!isTaskPaused) {
@@ -605,6 +1013,18 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         card.refs.summary.classList.add("visible");
         card.refs.actions.classList.add("visible");
         if (card.refs.reportBtn) card.refs.reportBtn.hidden = isErr;
+        if (isStopped) {
+            scheduleStoppedStatusRemoval(assistantId, 2000);
+        } else {
+            const finishDetail = isErr
+                ? (msg.summary || "Ошибка")
+                : "Готово · нажмите для просмотра результата";
+            upsertAssistantStatus(assistantId, {
+                title: getAssistantDisplayName(assistantId),
+                detail: finishDetail,
+                state: isErr ? "error" : "done"
+            });
+        }
     }
 });
 
@@ -631,4 +1051,356 @@ guideDialog?.addEventListener("click", (e) => {
     if (e.target === guideDialog) {
         guideDialog.close();
     }
+});
+
+// ===== Новая навигация: Роли -> Ярлыки 4 в ряд -> Центрированные модалки =====
+const ROLE_CONFIG = {
+    teacher: {
+        title: "Учитель",
+        tools: [
+            { id: "skills", label: "Учебные умения", modalTitle: "Учебные умения" },
+            { id: "lessons", label: "Запуск уроков", modalTitle: "Запуск уроков" },
+            { id: "metrics", label: "Показатели эффективности", modalTitle: "Показатели эффективности" }
+        ]
+    },
+    homeroom: {
+        title: "Классный руководитель",
+        tools: []
+    },
+    headteacher: {
+        title: "Завуч",
+        tools: []
+    },
+    admin: {
+        title: "Администратор",
+        tools: []
+    }
+};
+
+function getAssistantIconSvg(assistantId, size = 22) {
+    if (assistantId === "lessons") {
+        return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+    }
+    if (assistantId === "metrics") {
+        return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><rect x="6" y="11" width="3" height="8" rx="1"/><rect x="11" y="7" width="3" height="12" rx="1"/><rect x="16" y="4" width="3" height="15" rx="1"/></svg>`;
+    }
+    // skills (default)
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`;
+}
+
+const dashScreenHome = document.getElementById("dashScreenHome");
+const dashScreenRole = document.getElementById("dashScreenRole");
+const dashScreenReports = document.getElementById("dashScreenReports");
+const roleScreenTitle = document.getElementById("roleScreenTitle");
+const roleShortcutsGrid = document.getElementById("roleShortcutsGrid");
+const roleEmptyState = document.getElementById("roleEmptyState");
+const reportsGrid = document.getElementById("reportsGrid");
+const reportsEmptyState = document.getElementById("reportsEmptyState");
+const reportsFooter = document.getElementById("reportsFooter");
+const clearReportsBtn = document.getElementById("clearReportsBtn");
+
+const assistantModal = document.getElementById("assistantModal");
+const assistantModalTitle = document.getElementById("assistantModalTitle");
+const assistantModalHost = document.getElementById("assistantModalHost");
+const refreshAssistantModalBtn = document.getElementById("refreshAssistantModalBtn");
+const closeAssistantModalBtn = document.getElementById("closeAssistantModalBtn");
+
+let activeModalAssistantId = null;
+let activeModalNode = null;
+let clearReportsArmed = false;
+let clearReportsTimer = null;
+
+function showDashScreen(screenName) {
+    if (dashScreenHome) dashScreenHome.hidden = screenName !== "home";
+    if (dashScreenRole) dashScreenRole.hidden = screenName !== "role";
+    if (dashScreenReports) dashScreenReports.hidden = screenName !== "reports";
+    resetClearReportsArm();
+}
+
+function syncShortcutStatusDots() {
+    if (!roleShortcutsGrid) return;
+    roleShortcutsGrid.querySelectorAll(".shortcut-dot[data-dot-for]").forEach(dot => {
+        const id = dot.dataset.dotFor;
+        const entry = statusEntriesByAssistant.get(id);
+        dot.className = "shortcut-dot";
+        if (entry?.state) {
+            dot.classList.add(`is-${entry.state}`);
+        }
+    });
+}
+
+function openRoleScreen(roleId) {
+    const cfg = ROLE_CONFIG[roleId] || ROLE_CONFIG.teacher;
+    if (roleScreenTitle) roleScreenTitle.textContent = cfg.title;
+
+    if (roleShortcutsGrid) {
+        roleShortcutsGrid.innerHTML = "";
+        if (cfg.tools.length === 0) {
+            roleShortcutsGrid.hidden = true;
+            if (roleEmptyState) roleEmptyState.hidden = false;
+        } else {
+            roleShortcutsGrid.hidden = false;
+            if (roleEmptyState) roleEmptyState.hidden = true;
+            for (const tool of cfg.tools) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "shortcut-tile";
+                btn.dataset.assistantId = tool.id;
+                btn.innerHTML = `
+                    <span class="shortcut-icon">
+                        ${getAssistantIconSvg(tool.id, 45)}
+                        <span class="shortcut-dot" data-dot-for="${tool.id}"></span>
+                    </span>
+                    <span class="shortcut-label">${tool.label}</span>
+                `;
+                btn.addEventListener("click", () => openAssistantModal(tool.id));
+                roleShortcutsGrid.appendChild(btn);
+            }
+            syncShortcutStatusDots();
+        }
+    }
+
+    showDashScreen("role");
+}
+
+function getAssistantModalNode(assistantId) {
+    if (assistantId === "skills") return skillsCard?.element || null;
+    if (assistantId === "lessons") return lessonsCard?.element || null;
+    if (assistantId === "metrics") return document.getElementById("metricsDashboardSection");
+    return null;
+}
+
+function openAssistantModal(assistantId) {
+    if (!assistantModal || !assistantModalHost) return;
+
+    // Если уже открыто другое окно — вернём его узел на место
+    if (activeModalNode && assistantsAccordion) {
+        assistantsAccordion.appendChild(activeModalNode);
+        activeModalNode = null;
+        activeModalAssistantId = null;
+    }
+
+    const node = getAssistantModalNode(assistantId);
+    if (!node) return;
+
+    activeModalAssistantId = assistantId;
+    activeModalNode = node;
+
+    if (assistantModalTitle) {
+        assistantModalTitle.textContent = getAssistantDisplayName(assistantId);
+    }
+
+    if (refreshAssistantModalBtn) {
+        const refreshTarget = getAssistantRefreshTarget(assistantId);
+        refreshAssistantModalBtn.hidden = !refreshTarget;
+        if (refreshTarget) {
+            const label = refreshTarget.getAttribute("title") || "Обновить";
+            refreshAssistantModalBtn.title = label;
+            refreshAssistantModalBtn.setAttribute("aria-label", label);
+        }
+    }
+
+    if (assistantId === "skills") {
+        skillsCard?.setOpen(true);
+        skillsCard?.setCollapsed(false);
+    } else if (assistantId === "lessons") {
+        lessonsCard?.setOpen?.(true);
+        lessonsCard?.setCollapsed?.(false);
+    } else if (assistantId === "metrics") {
+        const metricsBody = document.getElementById("metricsAccordionBody");
+        metricsBody?.classList.add("is-open");
+    }
+
+    assistantModalHost.innerHTML = "";
+    assistantModalHost.appendChild(node);
+
+    const metricsGrids = assistantId === "metrics"
+        ? Array.from(node.querySelectorAll(".metrics-grid-3x2"))
+        : [];
+    metricsGrids.forEach(grid => grid.classList.add("is-animating"));
+
+    if (roleShortcutsGrid && !roleShortcutsGrid.hidden) {
+        const rect = roleShortcutsGrid.getBoundingClientRect();
+        if (rect.top > 0) {
+            assistantModal.style.setProperty("--modal-top", `${Math.round(rect.top)}px`);
+        }
+    }
+
+    if (!assistantModal.open) {
+        assistantModal.showModal();
+    }
+
+    if (metricsGrids.length > 0) {
+        replayMetricsGaugeAnimation(node, true);
+    }
+}
+
+function restoreModalNodeToStaging() {
+    if (activeModalNode && assistantsAccordion) {
+        assistantsAccordion.appendChild(activeModalNode);
+    }
+    activeModalNode = null;
+    activeModalAssistantId = null;
+}
+
+function closeAssistantModal() {
+    if (assistantModal?.open) {
+        assistantModal.close();
+    } else {
+        restoreModalNodeToStaging();
+    }
+}
+
+function getAssistantRefreshTarget(assistantId) {
+    if (assistantId === "skills") return document.getElementById("skillsClassesRefreshBtn");
+    if (assistantId === "lessons") return document.getElementById("lessonsRefreshBtn");
+    if (assistantId === "metrics") return document.getElementById("metricsRefreshBtn");
+    return null;
+}
+
+let modalRefreshSpinTimer = null;
+refreshAssistantModalBtn?.addEventListener("click", () => {
+    const targetBtn = getAssistantRefreshTarget(activeModalAssistantId);
+    if (!targetBtn || targetBtn.disabled) return;
+    targetBtn.click();
+    refreshAssistantModalBtn.classList.add("is-loading");
+    clearTimeout(modalRefreshSpinTimer);
+    modalRefreshSpinTimer = setTimeout(() => {
+        refreshAssistantModalBtn.classList.remove("is-loading");
+    }, 700);
+});
+
+closeAssistantModalBtn?.addEventListener("click", closeAssistantModal);
+assistantModal?.addEventListener("close", restoreModalNodeToStaging);
+assistantModal?.addEventListener("click", (e) => {
+    if (e.target === assistantModal) {
+        closeAssistantModal();
+    }
+});
+
+document.querySelectorAll("[data-role-open]").forEach(btn => {
+    btn.addEventListener("click", () => {
+        openRoleScreen(btn.dataset.roleOpen);
+    });
+});
+
+document.getElementById("roleBackBtn")?.addEventListener("click", () => {
+    showDashScreen("home");
+});
+
+document.getElementById("openReportsScreenBtn")?.addEventListener("click", () => {
+    refreshLastReportLink();
+    showDashScreen("reports");
+});
+
+document.getElementById("reportsBackBtn")?.addEventListener("click", () => {
+    showDashScreen("home");
+});
+
+async function deleteReportItem(rep) {
+    const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
+    const next = reportHistory.filter(item =>
+        rep.id ? item.id !== rep.id : item.createdAt !== rep.createdAt
+    );
+    await chrome.storage.local.set({ reportHistory: next });
+    await refreshLastReportLink();
+}
+
+function renderReportsGrid(reports = []) {
+    if (!reportsGrid) return;
+    reportsGrid.innerHTML = "";
+
+    const list = Array.isArray(reports) ? reports.slice(0, 9) : [];
+    const hasReports = list.length > 0;
+
+    reportsGrid.hidden = !hasReports;
+    if (reportsEmptyState) reportsEmptyState.hidden = hasReports;
+    if (reportsFooter) reportsFooter.hidden = !hasReports;
+
+    if (!hasReports) return;
+
+    for (const rep of list) {
+        const dt = new Date(rep.createdAt || Date.now());
+        const dateStr = dt.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+        const timeStr = dt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const assistantId = rep.assistantId || "skills";
+        const classes = rep.summary?.classes ?? 0;
+        const infoText = classes ? `Классов обработано: ${classes}` : "Готовый отчёт";
+
+        const wrap = document.createElement("div");
+        wrap.className = "report-row-wrap";
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "link-btn report-row-btn";
+        btn.innerHTML = `
+            <span class="report-row-icon">${getAssistantIconSvg(assistantId, 45)}</span>
+            <span class="report-row-info">
+                <span class="report-row-title">Отчёт: ${getAssistantDisplayName(assistantId)}</span>
+                <span class="report-row-meta">${infoText}</span>
+                <span class="report-row-date">${dateStr} · ${timeStr}</span>
+            </span>
+        `;
+        btn.addEventListener("click", () => {
+            openReportPage(rep.id || null);
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "report-delete-btn";
+        delBtn.title = "Удалить отчёт";
+        delBtn.setAttribute("aria-label", "Удалить отчёт");
+        delBtn.textContent = "✕";
+        delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            deleteReportItem(rep);
+        });
+
+        wrap.append(btn, delBtn);
+        reportsGrid.appendChild(wrap);
+    }
+}
+
+function resetClearReportsArm() {
+    clearReportsArmed = false;
+    clearTimeout(clearReportsTimer);
+    if (clearReportsBtn) {
+        clearReportsBtn.textContent = "Очистить отчёты";
+    }
+}
+
+clearReportsBtn?.addEventListener("click", async () => {
+    if (!clearReportsArmed) {
+        clearReportsArmed = true;
+        clearReportsBtn.textContent = "Нажмите ещё раз для очистки";
+        clearTimeout(clearReportsTimer);
+        clearReportsTimer = setTimeout(resetClearReportsArm, 3500);
+        return;
+    }
+    resetClearReportsArm();
+    await chrome.storage.local.set({ reportHistory: [] });
+    await refreshLastReportLink();
+});
+
+function replayMetricsGaugeAnimation(root = document.getElementById("metricsDashboardSection"), alreadyArmed = false) {
+    if (!root) return;
+    const grids = Array.from(root.querySelectorAll(".metrics-grid-3x2"));
+    if (!grids.length) return;
+
+    if (!alreadyArmed) {
+        grids.forEach(grid => grid.classList.add("is-animating"));
+    }
+
+    requestAnimationFrame(() => {
+        grids.forEach(grid => { void grid.offsetWidth; });
+        requestAnimationFrame(() => {
+            grids.forEach(grid => grid.classList.remove("is-animating"));
+        });
+    });
+}
+
+document.getElementById("metricsPeriodMenu")?.addEventListener("click", (e) => {
+    const option = e.target?.closest?.(".custom-select-option");
+    if (!option) return;
+    replayMetricsGaugeAnimation();
 });

@@ -238,6 +238,18 @@
         }
     }
 
+
+    let isScreenMode = false;
+
+    function setScreenMode(enabled = false) {
+        isScreenMode = Boolean(enabled);
+        if (isScreenMode && isOnMesh) {
+            isOpen = true;
+            const becameOpen = applyAccordionState();
+            renderDashboard(null, { animate: becameOpen });
+        }
+    }
+
     function setPageContext({ url = "", isMesh = undefined, assistantsCount = undefined, forceSync = false } = {}) {
         const prevOnMesh = isOnMesh;
         const prevCount = activeAssistantsCount;
