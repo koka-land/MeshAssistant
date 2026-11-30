@@ -38,6 +38,30 @@ function escapeHtml(str) {
         .replaceAll('"', "&quot;");
 }
 
+function isLessonsReport(report) {
+    return Boolean(report && (report.assistantId === "lessons" || Array.isArray(report.lessons)));
+}
+
+function getAssistantTitle(report) {
+    if (!report) return "";
+    if (report.assistant) return report.assistant;
+    if (isLessonsReport(report)) return "Запуск уроков";
+    return "Учебные умения";
+}
+
+function normalizeLessonStatus(lesson) {
+    const raw = String(lesson?.status || "").toLowerCase();
+    const scenarioAdded = Boolean(lesson?.scenarioAdded) || raw.includes("добавлен сценарий");
+    const isConducted = scenarioAdded || raw.includes("проведен") || raw.includes("проведён");
+    if (scenarioAdded) {
+        return { key: "added", label: "Проведён и добавлен сценарий" };
+    }
+    if (isConducted) {
+        return { key: "conducted", label: "Проведён" };
+    }
+    return { key: "skipped", label: "Пропущен" };
+}
+
 function applyReportStyle(style) {
     const valid = VALID_STYLES.has(style) ? style : "calm";
     document.documentElement.setAttribute("data-style", valid);
@@ -52,19 +76,133 @@ function renderHistorySelect() {
         return;
     }
     select.innerHTML = historyList.map((r, idx) => {
-        const disputedCount = r.summary?.disputed ?? 0;
-        const disputedWord = pluralizeRu(disputedCount, "спорный", "спорных", "спорных");
-        const label = `${formatDate(r.createdAt)} · ${r.assistant}${disputedCount ? ` · ${disputedCount} ${disputedWord}` : ""}`;
+        const title = getAssistantTitle(r);
+        let suffix = "";
+        if (isLessonsReport(r)) {
+            const lessons = Array.isArray(r.lessons) ? r.lessons : [];
+            const conducted = lessons.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
+            const total = r.summaryStats?.total ?? lessons.length;
+            suffix = total ? ` · ${conducted} из ${total} ур.` : "";
+        } else {
+            const disputedCount = r.summary?.disputed ?? 0;
+            const disputedWord = pluralizeRu(disputedCount, "спорный", "спорных", "спорных");
+            suffix = disputedCount ? ` · ${disputedCount} ${disputedWord}` : "";
+        }
+        const label = `${formatDate(r.createdAt)} · ${title}${suffix}`;
         return `<option value="${idx}">${escapeHtml(label)}</option>`;
     }).join("");
+
+    const activeIdx = historyList.indexOf(currentReport);
+    if (activeIdx >= 0) {
+        select.value = String(activeIdx);
+    }
 }
 
 function renderClassFilter() {
     const select = document.getElementById("classFilter");
-    const classes = [...new Set((currentReport?.items || []).map(i => i.className || "Без названия"))];
+    const source = isLessonsReport(currentReport)
+        ? (currentReport?.lessons || [])
+        : (currentReport?.items || []);
+    const classes = [...new Set(source.map(i => i.className || "Без названия"))];
     select.hidden = classes.length <= 1;
     select.innerHTML = `<option value="">Все классы (${classes.length})</option>` +
         classes.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+}
+
+function syncControlsForReportType() {
+    const onlyDisputedToggle = document.getElementById("onlyDisputedToggle");
+    const disputedChip = onlyDisputedToggle?.closest(".filter-chip") || onlyDisputedToggle?.parentElement;
+    if (disputedChip) {
+        disputedChip.hidden = isLessonsReport(currentReport);
+    }
+}
+
+function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
+    const lessons = Array.isArray(currentReport.lessons) ? currentReport.lessons : [];
+    const stopped = Boolean(currentReport.stopped || currentReport.summaryStats?.stopped);
+    const stoppedLabel = stopped ? " · остановлено" : "";
+    metaEl.textContent = `${getAssistantTitle(currentReport)} · Фоновый режим · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
+
+    const totalCount = lessons.length;
+    const addedCount = lessons.filter(l => normalizeLessonStatus(l).key === "added").length;
+    const conductedCount = lessons.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
+    const skippedCount = totalCount - conductedCount;
+
+    const totalLabel = pluralizeRu(totalCount, "Урок", "Урока", "Уроков");
+
+    summaryEl.classList.add("summary-cols-4");
+    summaryEl.innerHTML = `
+        <div class="stat-item"><span class="stat-value">${totalCount}</span><span class="stat-label">${totalLabel}</span></div>
+        <div class="stat-item"><span class="stat-value">${conductedCount}</span><span class="stat-label">Проведено</span></div>
+        <div class="stat-item"><span class="stat-value">${addedCount}</span><span class="stat-label">Добавлен сценарий</span></div>
+        <div class="stat-item${skippedCount > 0 ? " disputed" : ""}"><span class="stat-value">${skippedCount}</span><span class="stat-label">Пропущено</span></div>
+    `;
+
+    const filtered = lessons.filter(item => {
+        if (selectedClass && (item.className || "Без названия") !== selectedClass) return false;
+        return true;
+    });
+
+    if (!filtered.length) {
+        contentEl.innerHTML = `<div class="empty-report">Нет уроков для отображения.</div>`;
+        return;
+    }
+
+    const dayStr = new Date(currentReport.createdAt || Date.now()).toLocaleDateString("ru-RU", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric"
+    });
+    const filteredConducted = filtered.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
+
+    contentEl.innerHTML = `
+        <details class="class-block" open>
+            <summary class="class-header">
+                <span class="class-title">Расписание на ${escapeHtml(dayStr)}</span>
+                <span class="class-meta">
+                    ${filtered.length} ур. · проведено ${filteredConducted}
+                </span>
+            </summary>
+            <div class="class-table-card">
+                <table class="report-table lessons-report-table">
+                    <thead>
+                        <tr>
+                            <th>Время</th>
+                            <th>Класс</th>
+                            <th>Предмет</th>
+                            <th>Событие</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filtered.map(lesson => {
+                            const timeLabel = lesson.startTime && lesson.endTime
+                                ? `${lesson.startTime}–${lesson.endTime}`
+                                : (lesson.startTime || "—");
+                            const st = normalizeLessonStatus(lesson);
+                            const classText = lesson.className || "—";
+                            const subjectText = lesson.subjectName || lesson.displayTitle || "Урок";
+                            const scenarioHint = st.key === "added" && lesson.scenarioTitle
+                                ? `<div class="lesson-scenario-note">${escapeHtml(lesson.scenarioTitle)}</div>`
+                                : "";
+                            return `
+                                <tr class="${st.key === "skipped" ? "row-lesson-skipped" : ""}">
+                                    <td class="lesson-time-cell">${escapeHtml(timeLabel)}</td>
+                                    <td class="student-cell">${escapeHtml(classText)}</td>
+                                    <td>${escapeHtml(subjectText)}${scenarioHint}</td>
+                                    <td class="event-cell">
+                                        <span class="event-badge ev-${st.key}">
+                                            <span class="status-dot st-lesson-${st.key}"></span>
+                                            <span>${escapeHtml(st.label)}</span>
+                                        </span>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join("")}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    `;
 }
 
 function renderReport() {
@@ -74,17 +212,27 @@ function renderReport() {
     const onlyDisputed = document.getElementById("onlyDisputedToggle").checked;
     const selectedClass = document.getElementById("classFilter").value;
 
+    syncControlsForReportType();
+
     if (!currentReport) {
         metaEl.textContent = "";
+        summaryEl.classList.remove("summary-cols-4");
         summaryEl.innerHTML = "";
         contentEl.innerHTML = `<div class="empty-report">Сохранённых отчётов пока нет.</div>`;
         return;
     }
 
+    if (isLessonsReport(currentReport)) {
+        renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass);
+        return;
+    }
+
+    summaryEl.classList.remove("summary-cols-4");
+
     const s = currentReport.summary || {};
     const modeLabel = currentReport.mode === "realtime" ? "В реальном времени" : "Фоновый режим";
     const stoppedLabel = currentReport.stopped ? " · остановлено" : "";
-    metaEl.textContent = `${currentReport.assistant} · ${modeLabel} · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
+    metaEl.textContent = `${getAssistantTitle(currentReport)} · ${modeLabel} · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
 
     const classesCount = s.classes ?? 0;
     const disputedCount = s.disputed ?? 0;
@@ -175,7 +323,14 @@ async function init() {
     applyReportStyle(data.reportStyle || "calm");
 
     historyList = Array.isArray(data.reportHistory) ? data.reportHistory : [];
-    currentReport = historyList[0] || null;
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedId = params.get("id");
+    if (requestedId) {
+        currentReport = historyList.find(r => String(r.id) === String(requestedId)) || historyList[0] || null;
+    } else {
+        currentReport = historyList[0] || null;
+    }
 
     renderHistorySelect();
     renderClassFilter();

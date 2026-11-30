@@ -112,10 +112,20 @@ async function refreshSchoolRulesUI(rulesOverride = null) {
     window.MeshJournalStatic.renderSchoolMarkRulesToDom(rules, schoolRulesElements);
 }
 
+function refreshPaneScroll(pane) {
+    if (!pane) return;
+    const prevTop = pane.scrollTop;
+    pane.style.overflowY = "hidden";
+    void pane.offsetHeight;
+    pane.style.overflowY = "";
+    pane.scrollTop = prevTop;
+}
+
 function setAccordionOpen(btn, body, open) {
     const isOpen = Boolean(open);
     btn?.setAttribute("aria-expanded", String(isOpen));
     body?.classList.toggle("open", isOpen);
+    refreshPaneScroll(body?.closest(".tab-pane"));
 }
 
 themeAccordionBtn?.addEventListener("click", () => {
@@ -275,7 +285,12 @@ const lessonsCard = window.MeshLessonsUI?.init({
     onSendCommand: (payload) => sendMessageToBackground({
         target: "content",
         payload
-    })
+    }),
+    onDismiss: () => {
+        clearStatusRemovalTimer("lessons");
+        statusEntriesByAssistant.delete("lessons");
+        renderAssistantsStatusBlock();
+    }
 }) || null;
 
 const skillsCard = typeof createAssistantCard === "function"
@@ -502,7 +517,11 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
 
         btn.classList.add("active");
         const targetPane = document.getElementById(`tab-${btn.dataset.tab}`);
-        if (targetPane) targetPane.classList.add("active");
+        if (targetPane) {
+            targetPane.classList.add("active");
+            refreshPaneScroll(targetPane);
+            requestAnimationFrame(() => refreshPaneScroll(targetPane));
+        }
     });
 });
 
@@ -871,6 +890,8 @@ function renderAssistantsStatusBlock() {
             ? "var(--danger)"
             : (entry.state === "done" ? "var(--success)" : "var(--muted)");
 
+        const isDismissible = entry.state === "done" || entry.state === "error";
+
         btn.innerHTML = `
             <span style="display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: ${iconColor};">${getStatusIconSvg(entry.state)}</span>
             <span style="flex: 1 1 auto; min-width: 0; text-align: left;">
@@ -887,13 +908,36 @@ function renderAssistantsStatusBlock() {
             document.getElementById("tab-skills")?.classList.add("active");
 
             openAssistantModal(assistantId);
-            if (entry.state === "done") {
+            if (isDismissible) {
+                clearStatusRemovalTimer(assistantId);
                 statusEntriesByAssistant.delete(assistantId);
                 renderAssistantsStatusBlock();
             }
         });
 
-        assistantsStatusList.appendChild(btn);
+        if (isDismissible) {
+            const wrap = document.createElement("div");
+            wrap.className = "report-row-wrap";
+            btn.style.paddingRight = "2.4rem";
+
+            const closeBtn = document.createElement("button");
+            closeBtn.type = "button";
+            closeBtn.className = "report-delete-btn";
+            closeBtn.title = "Скрыть уведомление";
+            closeBtn.setAttribute("aria-label", "Скрыть уведомление");
+            closeBtn.textContent = "✕";
+            closeBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                clearStatusRemovalTimer(assistantId);
+                statusEntriesByAssistant.delete(assistantId);
+                renderAssistantsStatusBlock();
+            });
+
+            wrap.append(btn, closeBtn);
+            assistantsStatusList.appendChild(wrap);
+        } else {
+            assistantsStatusList.appendChild(btn);
+        }
     }
     syncShortcutStatusDots();
 }
@@ -943,6 +987,40 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (window.MeshLessonsUI?.handleMessage?.(msg)) {
+        if (msg.assistantId === "lessons") {
+            if (msg.type === "progress") {
+                const detail = [msg.className, msg.studentName, msg.counterText]
+                    .filter(Boolean)
+                    .join(" · ") || "Выполняется";
+                upsertAssistantStatus("lessons", {
+                    title: getAssistantDisplayName("lessons"),
+                    detail,
+                    state: "running"
+                });
+            } else if (msg.type === "paused") {
+                const detail = [msg.className, msg.studentName, msg.counterText]
+                    .filter(Boolean)
+                    .join(" · ") || (msg.isPaused ? "На паузе" : "Выполняется");
+                upsertAssistantStatus("lessons", {
+                    title: getAssistantDisplayName("lessons"),
+                    detail,
+                    state: msg.isPaused ? "paused" : "running"
+                });
+            } else if (msg.type === "finish" || msg.type === "error") {
+                if (msg.isStopped) {
+                    scheduleStoppedStatusRemoval("lessons", 2000);
+                } else {
+                    const isErr = Boolean(msg.isError || msg.type === "error");
+                    upsertAssistantStatus("lessons", {
+                        title: getAssistantDisplayName("lessons"),
+                        detail: isErr
+                            ? (msg.summary || "Ошибка")
+                            : "Закончен · нажмите для просмотра отчёта",
+                        state: isErr ? "error" : "done"
+                    });
+                }
+            }
+        }
         return;
     }
 
@@ -1117,49 +1195,161 @@ function showDashScreen(screenName) {
     resetClearReportsArm();
 }
 
+const FAVORITE_ASSISTANTS_STORAGE_KEY = "favoriteAssistants";
+const roleFavoritesBlock = document.getElementById("roleFavoritesBlock");
+const roleFavoritesGrid = document.getElementById("roleFavoritesGrid");
+const roleAllLabel = document.getElementById("roleAllLabel");
+const favoriteAssistantModalBtn = document.getElementById("favoriteAssistantModalBtn");
+
+let favoriteAssistantIds = [];
+let currentRoleId = "teacher";
+
+function isAssistantFavorite(assistantId) {
+    return Boolean(assistantId) && favoriteAssistantIds.includes(assistantId);
+}
+
+function syncModalFavoriteButton(assistantId = activeModalAssistantId) {
+    if (!favoriteAssistantModalBtn) return;
+    const isFav = isAssistantFavorite(assistantId);
+    favoriteAssistantModalBtn.disabled = !assistantId;
+    favoriteAssistantModalBtn.classList.toggle("is-favorite", isFav);
+    favoriteAssistantModalBtn.setAttribute("aria-pressed", String(isFav));
+    favoriteAssistantModalBtn.textContent = isFav ? "★" : "☆";
+    const label = isFav ? "Убрать из избранного" : "Добавить в избранное";
+    favoriteAssistantModalBtn.title = label;
+    favoriteAssistantModalBtn.setAttribute("aria-label", label);
+}
+
+async function loadFavoriteAssistants() {
+    try {
+        const data = await chrome.storage.local.get({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: [] });
+        const list = Array.isArray(data[FAVORITE_ASSISTANTS_STORAGE_KEY])
+            ? data[FAVORITE_ASSISTANTS_STORAGE_KEY]
+            : [];
+        favoriteAssistantIds = [...new Set(list.filter(Boolean))];
+    } catch {
+        favoriteAssistantIds = [];
+    }
+    syncModalFavoriteButton();
+    if (dashScreenRole && !dashScreenRole.hidden) {
+        renderRoleShortcuts(currentRoleId);
+    }
+}
+
+async function toggleFavoriteAssistant(assistantId) {
+    if (!assistantId) return;
+    if (favoriteAssistantIds.includes(assistantId)) {
+        favoriteAssistantIds = favoriteAssistantIds.filter(id => id !== assistantId);
+    } else {
+        favoriteAssistantIds = [...favoriteAssistantIds, assistantId];
+    }
+    syncModalFavoriteButton(assistantId);
+    if (dashScreenRole && !dashScreenRole.hidden) {
+        renderRoleShortcuts(currentRoleId);
+    }
+    try {
+        await chrome.storage.local.set({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: favoriteAssistantIds });
+    } catch {}
+}
+
+favoriteAssistantModalBtn?.addEventListener("click", () => {
+    if (activeModalAssistantId) {
+        toggleFavoriteAssistant(activeModalAssistantId);
+    }
+});
+
+loadFavoriteAssistants();
+
+function createShortcutTileElement(tool) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "shortcut-tile";
+    btn.dataset.assistantId = tool.id;
+    btn.innerHTML = `
+        <span class="shortcut-icon">
+            ${getAssistantIconSvg(tool.id, 45)}
+            <span class="shortcut-dot" data-dot-for="${tool.id}"></span>
+        </span>
+        <span class="shortcut-label">${tool.label}</span>
+    `;
+    btn.addEventListener("click", () => openAssistantModal(tool.id));
+    return btn;
+}
+
 function syncShortcutStatusDots() {
-    if (!roleShortcutsGrid) return;
-    roleShortcutsGrid.querySelectorAll(".shortcut-dot[data-dot-for]").forEach(dot => {
-        const id = dot.dataset.dotFor;
-        const entry = statusEntriesByAssistant.get(id);
-        dot.className = "shortcut-dot";
-        if (entry?.state) {
-            dot.classList.add(`is-${entry.state}`);
-        }
+    const grids = [roleShortcutsGrid, roleFavoritesGrid].filter(Boolean);
+    grids.forEach(grid => {
+        grid.querySelectorAll(".shortcut-dot[data-dot-for]").forEach(dot => {
+            const id = dot.dataset.dotFor;
+            const entry = statusEntriesByAssistant.get(id);
+            dot.className = "shortcut-dot";
+            if (entry?.state) {
+                dot.classList.add(`is-${entry.state}`);
+            }
+        });
     });
 }
 
-function openRoleScreen(roleId) {
+function renderRoleShortcuts(roleId = currentRoleId) {
     const cfg = ROLE_CONFIG[roleId] || ROLE_CONFIG.teacher;
     if (roleScreenTitle) roleScreenTitle.textContent = cfg.title;
 
-    if (roleShortcutsGrid) {
-        roleShortcutsGrid.innerHTML = "";
-        if (cfg.tools.length === 0) {
-            roleShortcutsGrid.hidden = true;
-            if (roleEmptyState) roleEmptyState.hidden = false;
-        } else {
-            roleShortcutsGrid.hidden = false;
-            if (roleEmptyState) roleEmptyState.hidden = true;
-            for (const tool of cfg.tools) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "shortcut-tile";
-                btn.dataset.assistantId = tool.id;
-                btn.innerHTML = `
-                    <span class="shortcut-icon">
-                        ${getAssistantIconSvg(tool.id, 45)}
-                        <span class="shortcut-dot" data-dot-for="${tool.id}"></span>
-                    </span>
-                    <span class="shortcut-label">${tool.label}</span>
-                `;
-                btn.addEventListener("click", () => openAssistantModal(tool.id));
-                roleShortcutsGrid.appendChild(btn);
-            }
-            syncShortcutStatusDots();
+    if (!roleShortcutsGrid) return;
+
+    roleShortcutsGrid.innerHTML = "";
+    if (roleFavoritesGrid) roleFavoritesGrid.innerHTML = "";
+
+    if (cfg.tools.length === 0) {
+        roleShortcutsGrid.hidden = true;
+        if (roleFavoritesBlock) roleFavoritesBlock.hidden = true;
+        if (roleAllLabel) roleAllLabel.hidden = true;
+        if (roleEmptyState) roleEmptyState.hidden = false;
+        return;
+    }
+
+    if (roleEmptyState) roleEmptyState.hidden = true;
+
+    const byId = new Map(cfg.tools.map(t => [t.id, t]));
+    const favTools = favoriteAssistantIds
+        .map(id => byId.get(id))
+        .filter(Boolean);
+    const favSet = new Set(favTools.map(t => t.id));
+
+    const remainingTools = cfg.tools
+        .filter(t => !favSet.has(t.id))
+        .sort((a, b) =>
+            String(a.label || "").localeCompare(String(b.label || ""), "ru", { sensitivity: "base" })
+        );
+
+    const hasFavorites = favTools.length > 0 && Boolean(roleFavoritesBlock && roleFavoritesGrid);
+    if (roleFavoritesBlock) {
+        roleFavoritesBlock.hidden = !hasFavorites;
+    }
+    if (hasFavorites) {
+        for (const tool of favTools) {
+            roleFavoritesGrid.appendChild(createShortcutTileElement(tool));
         }
     }
 
+    if (roleAllLabel) {
+        roleAllLabel.hidden = !(hasFavorites && remainingTools.length > 0);
+    }
+
+    if (remainingTools.length > 0) {
+        roleShortcutsGrid.hidden = false;
+        for (const tool of remainingTools) {
+            roleShortcutsGrid.appendChild(createShortcutTileElement(tool));
+        }
+    } else {
+        roleShortcutsGrid.hidden = true;
+    }
+
+    syncShortcutStatusDots();
+}
+
+function openRoleScreen(roleId) {
+    currentRoleId = roleId;
+    renderRoleShortcuts(roleId);
     showDashScreen("role");
 }
 
@@ -1189,6 +1379,7 @@ function openAssistantModal(assistantId) {
     if (assistantModalTitle) {
         assistantModalTitle.textContent = getAssistantDisplayName(assistantId);
     }
+    syncModalFavoriteButton(assistantId);
 
     if (refreshAssistantModalBtn) {
         const refreshTarget = getAssistantRefreshTarget(assistantId);
@@ -1219,12 +1410,7 @@ function openAssistantModal(assistantId) {
         : [];
     metricsGrids.forEach(grid => grid.classList.add("is-animating"));
 
-    if (roleShortcutsGrid && !roleShortcutsGrid.hidden) {
-        const rect = roleShortcutsGrid.getBoundingClientRect();
-        if (rect.top > 0) {
-            assistantModal.style.setProperty("--modal-top", `${Math.round(rect.top)}px`);
-        }
-    }
+
 
     if (!assistantModal.open) {
         assistantModal.showModal();
@@ -1241,6 +1427,7 @@ function restoreModalNodeToStaging() {
     }
     activeModalNode = null;
     activeModalAssistantId = null;
+    syncModalFavoriteButton(null);
 }
 
 function closeAssistantModal() {

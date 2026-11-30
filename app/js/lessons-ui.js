@@ -15,6 +15,53 @@
     let loading = false;
     let isRunning = false;
     let isPaused = false;
+    let lastReportId = null;
+    let cachedLessons = [];
+    let cachedDateKey = "";
+    let lastTimeStateKey = "";
+    let timeRefreshIntervalId = null;
+
+    function getTodayDateKey() {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    }
+
+    function computeLessonsTimeStateKey(lessons = []) {
+        const now = new Date();
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        return lessons.map(lesson => {
+            const startMin = timeToMinutes(lesson.startTime);
+            const endMin = timeToMinutes(lesson.endTime);
+            const isPast = endMin !== null && endMin < nowMin;
+            const isCurrent = startMin !== null && endMin !== null && nowMin >= startMin && nowMin <= endMin;
+            return isPast ? "p" : (isCurrent ? "c" : "u");
+        }).join("");
+    }
+
+    function checkLessonsTimeTransition() {
+        if (!loaded || loading) return;
+        const todayKey = getTodayDateKey();
+        if (cachedDateKey && cachedDateKey !== todayKey) {
+            requestTodaySchedule(true);
+            return;
+        }
+        if (!cachedLessons.length) return;
+        const nextKey = computeLessonsTimeStateKey(cachedLessons);
+        if (nextKey !== lastTimeStateKey) {
+            renderLessons(cachedLessons);
+        }
+    }
+
+    function startTimeRefreshLoop() {
+        if (timeRefreshIntervalId) return;
+        timeRefreshIntervalId = setInterval(checkLessonsTimeTransition, 15000);
+    }
+
+    function openReport(reportId = null) {
+        const baseUrl = chrome.runtime.getURL("report.html");
+        const url = reportId ? `${baseUrl}?id=${encodeURIComponent(String(reportId))}` : baseUrl;
+        chrome.tabs.create({ url });
+    }
 
     function sendBg(message) {
         return new Promise((resolve) => {
@@ -61,6 +108,11 @@
             startBtnEl.disabled = isRunning;
         }
         card?.setRunning(isRunning);
+        if (loaded && cachedLessons.length) {
+            renderLessons(cachedLessons);
+        } else if (isRunning) {
+            setControlsDisabledForFinishedDay(true);
+        }
     }
 
     function ensureOpenScreenButton() {
@@ -100,6 +152,10 @@
         if (card.refs.barFill) {
             const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
             card.refs.barFill.style.width = `${pct}%`;
+        }
+        if (card.refs.reportBtn) {
+            card.refs.reportBtn.hidden = false;
+            card.refs.reportBtn.disabled = true;
         }
         card.refs.actions?.classList.add("visible");
     }
@@ -150,6 +206,18 @@
         return row;
     }
 
+    function setControlsDisabledForFinishedDay(noRemainingLessons) {
+        const disabled = Boolean(noRemainingLessons || isRunning);
+        if (allDayCheckboxEl) {
+            allDayCheckboxEl.disabled = disabled;
+            allDayCheckboxEl.closest(".check-row")?.classList.toggle("is-disabled", disabled);
+        }
+        if (autoAttachCheckboxEl) {
+            autoAttachCheckboxEl.disabled = disabled;
+            autoAttachCheckboxEl.closest(".check-row")?.classList.toggle("is-disabled", disabled);
+        }
+    }
+
     function renderLessons(lessons = [], errorText = "") {
         if (!listEl) return;
 
@@ -164,60 +232,50 @@
         if (errorText) {
             listEl.innerHTML = `<div class="lessons-empty">${escapeHtml(errorText)}</div>`;
             if (startBtnEl && !isRunning) startBtnEl.disabled = true;
+            setControlsDisabledForFinishedDay(true);
             return;
         }
 
         if (!Array.isArray(lessons) || lessons.length === 0) {
+            cachedLessons = [];
+            cachedDateKey = getTodayDateKey();
+            lastTimeStateKey = "";
             listEl.innerHTML = `<div class="lessons-empty">На сегодня уроков не найдено</div>`;
             if (startBtnEl && !isRunning) startBtnEl.disabled = true;
+            setControlsDisabledForFinishedDay(true);
             return;
         }
 
+        cachedLessons = lessons;
+        cachedDateKey = getTodayDateKey();
+        lastTimeStateKey = computeLessonsTimeStateKey(lessons);
+
         const now = new Date();
         const nowMin = now.getHours() * 60 + now.getMinutes();
+        const allowWithoutScenario = Boolean(autoAttachCheckboxEl?.checked);
 
-        const upcoming = [];
-        const past = [];
+        listEl.innerHTML = "";
+        let hasRemainingLessons = false;
+        let hasLaunchable = false;
 
         lessons.forEach(lesson => {
             const startMin = timeToMinutes(lesson.startTime);
             const endMin = timeToMinutes(lesson.endTime);
             const isPast = endMin !== null && endMin < nowMin;
-            const isCurrent = startMin !== null && endMin !== null && nowMin >= startMin && nowMin <= endMin;
+            const isCurrent = !isPast && startMin !== null && endMin !== null && nowMin >= startMin && nowMin <= endMin;
 
-            if (isPast) {
-                past.push(lesson);
-            } else {
-                upcoming.push({ lesson, isCurrent });
+            if (!isPast) {
+                hasRemainingLessons = true;
+                if (lesson.hasScenario || allowWithoutScenario) {
+                    hasLaunchable = true;
+                }
             }
+
+            listEl.appendChild(createLessonRow(lesson, { isPast, isCurrent }));
         });
 
-        listEl.innerHTML = "";
+        setControlsDisabledForFinishedDay(!hasRemainingLessons);
 
-        if (upcoming.length > 0) {
-            if (past.length > 0) {
-                const cap = document.createElement("div");
-                cap.className = "lessons-group-caption";
-                cap.textContent = "Актуальные";
-                listEl.appendChild(cap);
-            }
-            upcoming.forEach(({ lesson, isCurrent }) => {
-                listEl.appendChild(createLessonRow(lesson, { isCurrent }));
-            });
-        }
-
-        if (past.length > 0) {
-            const cap = document.createElement("div");
-            cap.className = "lessons-group-caption is-past-caption";
-            cap.textContent = "Прошедшие";
-            listEl.appendChild(cap);
-
-            past.forEach(lesson => {
-                listEl.appendChild(createLessonRow(lesson, { isPast: true }));
-            });
-        }
-
-        const hasLaunchable = upcoming.some(({ lesson }) => Boolean(lesson.hasScenario));
         if (startBtnEl && !isRunning) {
             startBtnEl.disabled = !hasLaunchable;
         }
@@ -252,6 +310,9 @@
     async function handleStartClick() {
         if (!card || isRunning) return;
 
+        checkLessonsTimeTransition();
+        if (startBtnEl?.disabled) return;
+
         isPaused = false;
         const allRemaining = Boolean(allDayCheckboxEl?.checked);
         const autoAttach = Boolean(autoAttachCheckboxEl?.checked);
@@ -266,7 +327,11 @@
         card.refs.summary.classList.remove("visible");
         card.refs.summary.textContent = "";
         card.refs.actions.classList.remove("visible");
-        if (card.refs.reportBtn) card.refs.reportBtn.hidden = true;
+        lastReportId = null;
+        if (card.refs.reportBtn) {
+            card.refs.reportBtn.hidden = false;
+            card.refs.reportBtn.disabled = true;
+        }
 
         setRunningState(true);
 
@@ -285,10 +350,11 @@
                 summary: res.error,
                 isError: true
             });
+            requestTodaySchedule(true);
         }
     }
 
-    function init({ container, onFetchSchedule, onSendCommand }) {
+    function init({ container, onFetchSchedule, onSendCommand, onDismiss }) {
         requestScheduleFn = onFetchSchedule;
         sendCommandFn = onSendCommand;
 
@@ -317,25 +383,46 @@
                 onStop: () => {
                     isPaused = false;
                     sendBg({ action: "lessons_run:stop" });
-                }
+                },
+                onOpenReport: () => openReport(lastReportId),
+                onDismiss: () => onDismiss?.()
             });
             cardHost.appendChild(card.element);
             if (controls) {
                 card.refs.settingsSlot.appendChild(controls);
             }
             ensureOpenScreenButton();
+            if (card.refs.reloadBtn) card.refs.reloadBtn.hidden = true;
+            if (card.refs.reportBtn) {
+                card.refs.reportBtn.hidden = false;
+                card.refs.reportBtn.disabled = true;
+            }
         }
 
         refreshBtnEl?.addEventListener("click", () => {
             requestTodaySchedule(true);
         });
 
+        autoAttachCheckboxEl?.addEventListener("change", () => {
+            if (loaded && cachedLessons.length) {
+                renderLessons(cachedLessons);
+            }
+        });
+
         startBtnEl?.addEventListener("click", handleStartClick);
 
         window.addEventListener("focus", () => {
             syncActiveRunFromBackground();
+            checkLessonsTimeTransition();
         });
 
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) {
+                checkLessonsTimeTransition();
+            }
+        });
+
+        startTimeRefreshLoop();
         syncActiveRunFromBackground();
 
         return card;
@@ -347,6 +434,7 @@
         }
         if (visible) {
             requestTodaySchedule(false);
+            checkLessonsTimeTransition();
             syncActiveRunFromBackground();
         }
     }
@@ -410,10 +498,18 @@
             );
             if (!isErr && !isStopped) card.refs.barFill.style.width = "100%";
 
+            card.refs.summary.style.whiteSpace = "pre-line";
             card.refs.summary.textContent = msg.summary || "";
             card.refs.summary.classList.add("visible");
             card.refs.actions.classList.add("visible");
-            if (card.refs.reportBtn) card.refs.reportBtn.hidden = true;
+            const isCompleted = !isErr && !isStopped;
+            if (isCompleted && msg.reportId) {
+                lastReportId = msg.reportId;
+            }
+            if (card.refs.reportBtn) {
+                card.refs.reportBtn.hidden = false;
+                card.refs.reportBtn.disabled = !isCompleted;
+            }
             return true;
         }
 

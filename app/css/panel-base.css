@@ -168,35 +168,63 @@ textarea,
     display: none;
     flex: 1;
     min-height: 0;
-    overflow-y: scroll;
-    scrollbar-gutter: stable;
+    overflow-y: auto;
     margin: -0.45rem calc(var(--space-2) * -1);
     padding-top: 1.15rem;
-    padding-bottom: 1.15rem;
+    padding-bottom: 1.45rem;
     padding-left: var(--space-2);
     padding-right: calc(var(--space-2) - 4px);
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 calc(100% - 1.45rem),
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 calc(100% - 1.45rem),
+        transparent 100%
+    );
 }
 
 .tab-pane.active {
     display: block;
 }
 
-.tab-pane::-webkit-scrollbar {
+.tab-pane::-webkit-scrollbar,
+.guide-body::-webkit-scrollbar,
+.lessons-list::-webkit-scrollbar {
     width: 4px;
+    height: 4px;
 }
 
-.tab-pane::-webkit-scrollbar-track {
+.tab-pane::-webkit-scrollbar-track,
+.guide-body::-webkit-scrollbar-track,
+.lessons-list::-webkit-scrollbar-track {
     background: transparent;
 }
 
-.tab-pane::-webkit-scrollbar-thumb {
+.tab-pane::-webkit-scrollbar-thumb,
+.guide-body::-webkit-scrollbar-thumb,
+.lessons-list::-webkit-scrollbar-thumb {
     background: transparent;
     border-radius: var(--radius-pill);
 }
 
 .tab-pane:hover::-webkit-scrollbar-thumb,
-.tab-pane:focus-within::-webkit-scrollbar-thumb {
+.tab-pane:focus-within::-webkit-scrollbar-thumb,
+.guide-body:hover::-webkit-scrollbar-thumb,
+.guide-body:focus-within::-webkit-scrollbar-thumb,
+.lessons-list:hover::-webkit-scrollbar-thumb,
+.lessons-list:focus-within::-webkit-scrollbar-thumb {
     background: var(--border);
+}
+
+.tab-pane::-webkit-scrollbar-button,
+.guide-body::-webkit-scrollbar-button,
+.lessons-list::-webkit-scrollbar-button {
+    display: none;
 }
 
 .section-label {
@@ -392,21 +420,6 @@ textarea,
     flex-shrink: 0;
 }
 
-.panel-footer::before {
-    content: "";
-    position: absolute;
-    left: calc(var(--space-2) * -1);
-    right: calc(var(--space-2) * -1);
-    bottom: 100%;
-    height: 1.45rem;
-    background: linear-gradient(
-        to top,
-        var(--bg) 18%,
-        transparent 100%
-    );
-    pointer-events: none;
-}
-
 .panel-footer-author {
     font-weight: 600;
 }
@@ -589,4 +602,13 @@ textarea,
     font-size: var(--fs-xs);
     color: var(--muted);
     padding: 0 var(--space-1);
+}
+
+.check-row.is-disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.check-row.is-disabled input {
+    cursor: not-allowed;
 }

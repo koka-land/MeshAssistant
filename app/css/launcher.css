@@ -286,20 +286,28 @@
     display: none !important;
 }
 
-/* Модальное окно ассистента с фиксированным отступом сверху */
+/* Модальное окно ассистента: прижато к верху с небольшим отступом снизу */
 .assistant-modal {
-    --modal-top: 10.5rem;
+    --modal-top: 0.75rem;
+    --modal-bottom: 1rem;
     width: calc(100% - 1.5rem);
-    max-width: 24rem;
-    max-height: calc(100vh - var(--modal-top) - 1rem);
-    margin: var(--modal-top) auto 0;
+    max-width: none;
+    height: calc(100vh - var(--modal-top) - var(--modal-bottom));
+    max-height: calc(100vh - var(--modal-top) - var(--modal-bottom));
+    margin: var(--modal-top) auto var(--modal-bottom);
     padding: 0;
     border: var(--border-w) solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--text);
     box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
+}
+
+.assistant-modal:not([open]) {
+    display: none;
 }
 
 .assistant-modal::backdrop {
@@ -368,9 +376,40 @@
 }
 
 .assistant-modal-body {
-    padding: var(--space-3) 1rem;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: var(--space-3) calc(1rem - 4px) var(--space-3) 1rem;
     overflow-y: auto;
-    max-height: calc(100vh - var(--modal-top) - 4.3rem);
+    max-height: none;
+}
+
+.assistant-modal-body::-webkit-scrollbar,
+#assistantModalHost::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+}
+
+.assistant-modal-body::-webkit-scrollbar-track,
+#assistantModalHost::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.assistant-modal-body::-webkit-scrollbar-thumb,
+#assistantModalHost::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: var(--radius-pill);
+}
+
+.assistant-modal-body:hover::-webkit-scrollbar-thumb,
+.assistant-modal-body:focus-within::-webkit-scrollbar-thumb,
+#assistantModalHost:hover::-webkit-scrollbar-thumb,
+#assistantModalHost:focus-within::-webkit-scrollbar-thumb {
+    background: var(--border);
+}
+
+.assistant-modal-body::-webkit-scrollbar-button,
+#assistantModalHost::-webkit-scrollbar-button {
+    display: none;
 }
 
 /* Снимаем внешнюю рамку аккордеона, когда карточка смонтирована в модалку */
@@ -423,4 +462,45 @@
     display: flex !important;
     padding: 0;
     border-top: none;
+}
+
+/* Избранные ассистенты */
+.role-favorites-block[hidden],
+#roleAllLabel[hidden] {
+    display: none !important;
+}
+
+.role-favorites-block {
+    margin-bottom: var(--space-1);
+}
+
+.role-favorites-block .shortcut-grid,
+#roleFavoritesGrid.shortcut-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.8rem 0.65rem;
+    margin-bottom: var(--space-2);
+}
+
+.role-favorites-block .shortcut-icon,
+#roleFavoritesGrid .shortcut-icon {
+    max-width: 5.2rem;
+}
+
+.role-favorites-block .shortcut-label,
+#roleFavoritesGrid .shortcut-label {
+    display: block;
+    overflow: visible;
+    text-overflow: clip;
+    -webkit-line-clamp: unset;
+    overflow-wrap: break-word;
+}
+
+.favorite-modal-btn {
+    font-size: 1.05rem;
+    transition: background-color var(--tr-fast), color var(--tr-fast), transform var(--tr-fast);
+}
+
+.favorite-modal-btn.is-favorite {
+    color: var(--on-primary);
+    background: color-mix(in srgb, var(--on-primary) 20%, transparent);
 }

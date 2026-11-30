@@ -186,6 +186,11 @@
                     <button type="button" id="roleBackBtn" class="icon-btn-sm" title="Назад" aria-label="Назад">←</button>
                     <h2 id="roleScreenTitle" class="dash-screen-title">Учитель</h2>
                 </div>
+                <div id="roleFavoritesBlock" class="role-favorites-block" hidden>
+                    <div class="section-label">Избранное</div>
+                    <div id="roleFavoritesGrid" class="shortcut-grid"></div>
+                </div>
+                <div id="roleAllLabel" class="section-label" hidden>Все ассистенты</div>
                 <div id="roleShortcutsGrid" class="shortcut-grid"></div>
                 <div id="roleEmptyState" class="empty-state" hidden>
                     <strong>Скоро появятся</strong>
@@ -641,6 +646,7 @@
         <div class="assistant-modal-header">
             <span id="assistantModalTitle" class="assistant-modal-title">Ассистент</span>
             <div class="assistant-modal-actions">
+                <button type="button" id="favoriteAssistantModalBtn" class="guide-close-btn favorite-modal-btn" title="Добавить в избранное" aria-label="Добавить в избранное" aria-pressed="false">☆</button>
                 <button type="button" id="refreshAssistantModalBtn" class="guide-close-btn" title="Обновить" aria-label="Обновить" hidden>↻</button>
                 <button type="button" id="closeAssistantModalBtn" class="guide-close-btn" title="Закрыть" aria-label="Закрыть">✕</button>
             </div>
