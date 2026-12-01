@@ -3,6 +3,15 @@ const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";
 const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
 const LESSON_BG_TAB_HOLD_MS = 15000; // 15 сек в фоне, чтобы плеер успел зафиксировать старт
 
+const MOS_SCHOOL_ORIGIN = "https://school.mos.ru";
+const MOS_LIB_ORIGIN = "https://uchebnik.mos.ru";
+const DEFAULT_ACADEMIC_YEAR_ID = "14";
+const DEFAULT_SUBJECT_ID = 33623623;
+const DEFAULT_SUBJECT_PROGRAM_IDS = [
+    31937220, 31937232, 31937340, 31937345, 31937348, 32137091,
+    33004850, 35937759, 35939102, 36220981, 37174603, 37180541
+];
+
 const CONTENT_SCRIPT_FILES = [
     "js/content-core.js",
     "js/teacher-metrics.js",
@@ -14,6 +23,12 @@ const CONTENT_SCRIPT_FILES = [
 ];
 
 const pendingContentInjections = new Map();
+
+const smartPickCache = {
+    plansByGroup: new Map(),
+    materialsByUuid: new Map(),
+    libSearch: new Map()
+};
 
 async function injectContentScripts(tabId) {
     if (!tabId || !chrome.scripting?.executeScript) return false;
@@ -195,7 +210,50 @@ async function ensureLessonsLoopRunning() {
     createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, { periodInMinutes: 1 });
 }
 
-async function finishEntireRun(completedCount) {
+async function saveLessonsReport(state, { completedCount = 0, stopped = false } = {}) {
+    const queue = Array.isArray(state?.queue) ? state.queue : [];
+    const lessons = queue.map((lesson, idx) => {
+        const isDone = idx < completedCount;
+        const scenarioAdded = isDone && Boolean(lesson.pickedBySmartPick);
+        return {
+            startTime: lesson.startTime || "",
+            endTime: lesson.endTime || "",
+            className: lesson.className || "Без названия",
+            subjectName: lesson.subjectName || "",
+            displayTitle: lesson.displayTitle || "",
+            scenarioAdded,
+            scenarioTitle: lesson.scenarioTitle || "",
+            status: !isDone
+                ? "Пропущен"
+                : (scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён")
+        };
+    });
+
+    const report = {
+        id: String(Date.now()),
+        assistantId: "lessons",
+        assistant: "Запуск уроков",
+        createdAt: new Date().toISOString(),
+        stopped: Boolean(stopped),
+        summaryStats: {
+            total: lessons.length,
+            conducted: completedCount,
+            added: lessons.filter(l => l.scenarioAdded).length,
+            skipped: Math.max(0, lessons.length - completedCount),
+            stopped: Boolean(stopped)
+        },
+        lessons
+    };
+
+    const data = await chrome.storage.local.get("reportHistory");
+    const history = Array.isArray(data?.reportHistory) ? data.reportHistory : [];
+    history.unshift(report);
+    await chrome.storage.local.set({ reportHistory: history.slice(0, 50) });
+    return report.id;
+}
+
+async function finishEntireRun(state, completedCount) {
+    const reportId = await saveLessonsReport(state, { completedCount, stopped: false });
     await writeLessonsRunState(null);
     stopLessonsLoopIfIdle(false);
     broadcastLessonsPanelUpdate({
@@ -204,7 +262,8 @@ async function finishEntireRun(completedCount) {
         summary: completedCount > 1
             ? `Все выбранные уроки (${completedCount}) успешно завершены.`
             : "Урок был начат и завершён по 10-минутному таймеру.",
-        isError: false
+        isError: false,
+        reportId
     });
 }
 
@@ -225,7 +284,7 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     }
 
     if (nextIdx >= queue.length) {
-        await finishEntireRun(completedCount);
+        await finishEntireRun(state, completedCount);
         return null;
     }
 
@@ -306,6 +365,407 @@ async function tickLessonsRun({ allowBgTab = true } = {}) {
     } finally {
         lessonsRunTickBusy = false;
     }
+}
+
+// --- Smart Pick: каскад (КТП -> Библиотека МЭШ -> фолбэк по модулю КТП) ---
+
+async function getSmartPickCookie(url, name) {
+    if (!globalThis.chrome?.cookies?.get) return "";
+    return new Promise((resolve) => {
+        chrome.cookies.get({ url, name }, (cookie) => {
+            resolve(cookie?.value ? decodeURIComponent(cookie.value) : "");
+        });
+    });
+}
+
+async function getSmartPickSchoolHeaders(includeJson = false) {
+    const [token, profileId, aid, subsystemId] = await Promise.all([
+        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "aupd_token"),
+        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "profile_id"),
+        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "aid"),
+        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "subsystem_id")
+    ]);
+    const sub = subsystemId || "9";
+    return {
+        "Accept": "application/json",
+        ...(includeJson ? { "Content-Type": "application/json" } : {}),
+        "x-mes-subsystem": "teacherweb",
+        ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+        ...(profileId ? { "profile-id": String(profileId) } : {}),
+        "aid": String(aid || DEFAULT_ACADEMIC_YEAR_ID),
+        "x-mes-hostid": String(sub),
+        "x-mes-roleid": String(sub)
+    };
+}
+
+function parseSmartPickScripts(rawScripts) {
+    if (!rawScripts) return [];
+    let arr = rawScripts;
+    if (typeof rawScripts === "string") {
+        try { arr = JSON.parse(rawScripts); } catch { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .map((s) => ({
+            uuid: s?.uuid || s?.material_uuid || "",
+            forLesson: Boolean(s?.learningTargets?.forLesson ?? true),
+            hidden: Boolean(s?.isHiddenFromStudents)
+        }))
+        .filter((s) => s.uuid);
+}
+
+function normalizeDidacticIds(raw) {
+    if (!Array.isArray(raw)) return [];
+    return [...new Set(
+        raw
+            .map((d) => (typeof d === "object" ? (d?.integration_id ?? d?.id ?? d?.theme_frame_id) : d))
+            .map((v) => Number(v))
+            .filter((n) => Number.isFinite(n) && n > 0)
+    )];
+}
+
+function buildScenarioLaunchUrl(mat, context = {}) {
+    const id = mat?.id ?? mat?.material_id;
+    if (!id) {
+        return mat?.urls?.launch_url || mat?.url || "";
+    }
+    const url = new URL(`${MOS_LIB_ORIGIN}/composer3/lesson/${encodeURIComponent(String(id))}/management`);
+    if (context.groupId) url.searchParams.set("group_id", String(context.groupId));
+    if (context.subjectId) url.searchParams.set("subject_id", String(context.subjectId));
+    if (context.teacherId) url.searchParams.set("teacher_id", String(context.teacherId));
+    return url.toString();
+}
+
+function formatSmartScenario(mat, extra = {}, urlContext = {}) {
+    if (!mat) return null;
+    return {
+        id: String(mat.id ?? ""),
+        uuid: String(mat.uuid ?? ""),
+        name: String(mat.name || mat.title || "").replace(/\s+/g, " ").trim(),
+        type: mat.type || "LessonTemplate",
+        rating: typeof mat.rating === "number" ? mat.rating : null,
+        wilsonScore: typeof mat.wilson_score === "number" ? mat.wilson_score : 0,
+        stageCount: mat.stage_count ?? null,
+        launchUrl: buildScenarioLaunchUrl(mat, urlContext),
+        ...extra
+    };
+}
+
+async function fetchKtpLessonPlans(groupId, academicYearId = DEFAULT_ACADEMIC_YEAR_ID) {
+    const key = `${academicYearId}:${groupId}`;
+    if (smartPickCache.plansByGroup.has(key)) return smartPickCache.plansByGroup.get(key);
+
+    const url = `${MOS_SCHOOL_ORIGIN}/api/ej/plan/teacher/v1/lesson_plans?academic_year_id=${encodeURIComponent(academicYearId)}&group_id=${encodeURIComponent(groupId)}&with_modules=true&with_topics=true&status=for_calendar_plan`;
+    const res = await fetch(url, {
+        credentials: "include",
+        headers: await getSmartPickSchoolHeaders(false)
+    });
+    if (!res.ok) throw new Error(`lesson_plans HTTP ${res.status}`);
+    const data = await res.json();
+    const plans = Array.isArray(data) ? data : [];
+    smartPickCache.plansByGroup.set(key, plans);
+    return plans;
+}
+
+async function resolveKtpMaterialsByUuids(uuids = []) {
+    const unique = [...new Set(uuids.filter(Boolean))];
+    const missing = unique.filter((u) => !smartPickCache.materialsByUuid.has(u));
+
+    if (missing.length) {
+        const res = await fetch(`${MOS_SCHOOL_ORIGIN}/api/materials/v3/materials/bulk/uuids`, {
+            method: "POST",
+            credentials: "include",
+            headers: await getSmartPickSchoolHeaders(true),
+            body: JSON.stringify(missing)
+        });
+        if (res.ok) {
+            const list = await res.json();
+            const items = Array.isArray(list) ? list : (list?.items || list?.data || []);
+            for (const m of items) {
+                if (m?.uuid) smartPickCache.materialsByUuid.set(m.uuid, m);
+            }
+        }
+    }
+
+    return unique.map((u) => smartPickCache.materialsByUuid.get(u)).filter(Boolean);
+}
+
+function flattenKtpLessons(plans = []) {
+    const flat = [];
+    for (const pl of plans) {
+        for (const m of (pl.modules || [])) {
+            for (const t of (m.topics || [])) {
+                for (const l of (t.lessons || [])) {
+                    flat.push({
+                        planId: pl.id,
+                        moduleId: m.id,
+                        moduleName: m.name || "",
+                        topicId: t.id,
+                        topicName: t.name || "",
+                        lessonId: l.id,
+                        ordinal: Number(l.ordinal) || 0,
+                        lessonName: l.name || "",
+                        didacticIds: normalizeDidacticIds(l.didactic_units || l.theme_frame_ids),
+                        scripts: parseSmartPickScripts(l.scripts)
+                    });
+                }
+            }
+        }
+    }
+    return flat;
+}
+
+function scoreKtpCandidate(mat, isDirect, ordDiff = 0, meta = {}) {
+    if (!mat || mat.type !== "LessonTemplate") return null;
+    const isThematic = String(mat.business_types || "").includes("thematic");
+    let score = isDirect ? 200 : 100;
+    score += isThematic ? 0 : 40;
+    if (mat.from_ktp === true) score += 20;
+    if (meta.forLesson) score += 15;
+    if (meta.hidden) score -= 40;
+    score -= Math.min(30, Math.abs(ordDiff) * 5);
+    return { score, isThematic };
+}
+
+function createScenarioTitleMatcher(lessonName = "") {
+    const stem = (w) => (w.length > 5 ? w.slice(0, -2) : w);
+    const tokenize = (s) =>
+        String(s || "")
+            .toLowerCase()
+            .replace(/[^а-яёa-z0-9]+/gi, " ")
+            .split(/\s+/)
+            .filter((w) => w.length >= 3);
+
+    const queryTokens = tokenize(lessonName);
+    const latinTokens = queryTokens.filter((w) => /[a-z]/i.test(w));
+    const cyrTokens = queryTokens.filter((w) => /[а-яё]/i.test(w));
+
+    return function matchScore(item) {
+        if (!queryTokens.length) return 1;
+        const title = String(item?.name || "").toLowerCase();
+        const matched = queryTokens.filter((t) => title.includes(stem(t))).length;
+        const latinMatched = latinTokens.filter((t) => title.includes(t)).length;
+        const cyrMatched = cyrTokens.filter((t) => title.includes(stem(t))).length;
+
+        return {
+            ratio: matched / queryTokens.length,
+            hasLatinOk: !latinTokens.length || latinMatched > 0,
+            hasCyrOk: !cyrTokens.length || cyrMatched > 0,
+            anyOk: matched > 0
+        };
+    };
+}
+
+async function queryLibraryCatalog({
+    search = "",
+    themeFrameIds = [],
+    classLevels = [],
+    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS
+}) {
+    const cacheKey = JSON.stringify({ search, themeFrameIds, classLevels, subjectProgramIds });
+    if (smartPickCache.libSearch.has(cacheKey)) return smartPickCache.libSearch.get(cacheKey);
+
+    const filter = {
+        ...(classLevels.length ? { class_level_ids: classLevels } : {}),
+        ...(subjectProgramIds.length ? { subject_program_ids: subjectProgramIds } : {}),
+        ...(themeFrameIds.length ? { theme_frame_ids: themeFrameIds } : {})
+    };
+
+    const res = await fetch(`${MOS_LIB_ORIGIN}/search/api/v3/materials`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Accept": "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({
+            query: {
+                aliases: [{
+                    code: "scenario",
+                    title: "Сценарии",
+                    children: [{ code: "lesson", title: "Сценарии урока", children: [] }]
+                }],
+                search,
+                filter
+            },
+            sort: { field: "score", order: "desc" },
+            scope: "catalogue",
+            page: 1,
+            per_page: 15
+        })
+    });
+
+    if (!res.ok) return [];
+    const json = await res.json();
+    const items = (json?.data || []).filter((m) => m && m.type === "LessonTemplate");
+    smartPickCache.libSearch.set(cacheKey, items);
+    return items;
+}
+
+async function searchLibraryCascade({
+    lessonName = "",
+    didacticIds = [],
+    classLevel = null,
+    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS,
+    urlContext = {}
+}) {
+    const lvl = Number(classLevel) || null;
+    const own = lvl ? [lvl] : [];
+    const higher = lvl ? [lvl + 1, lvl + 2].filter((c) => c <= 11) : [];
+
+    const gradeTiers = [
+        ...(own.length ? [{ label: `class=${own.join(",")}`, levels: own }] : []),
+        ...(higher.length ? [{ label: `class=${higher.join(",")}`, levels: higher }] : []),
+        { label: "class=any", levels: [] }
+    ];
+
+    const queryModes = [
+        ...(didacticIds.length && lessonName ? [{ name: "de+text", search: lessonName, de: didacticIds, checkTitle: false }] : []),
+        ...(didacticIds.length ? [{ name: "de_only", search: "", de: didacticIds, checkTitle: false }] : []),
+        ...(lessonName ? [{ name: "text_only", search: lessonName, de: [], checkTitle: true }] : [])
+    ];
+
+    const matcher = createScenarioTitleMatcher(lessonName);
+    const softPool = [];
+
+    for (const tier of gradeTiers) {
+        for (const qm of queryModes) {
+            const found = await queryLibraryCatalog({
+                search: qm.search,
+                themeFrameIds: qm.de,
+                classLevels: tier.levels,
+                subjectProgramIds
+            });
+            if (!found.length) continue;
+
+            if (!qm.checkTitle) {
+                const best = [...found].sort((a, b) => (b.wilson_score || 0) - (a.wilson_score || 0))[0];
+                return formatSmartScenario(best, { step: `${tier.label} | ${qm.name}` }, urlContext);
+            }
+
+            const strictMatches = found.filter((m) => {
+                const res = matcher(m);
+                return res.hasLatinOk && res.hasCyrOk && res.ratio >= 0.5;
+            });
+
+            if (strictMatches.length) {
+                const best = [...strictMatches]
+                    .sort((a, b) => (matcher(b).ratio * 2 + (b.wilson_score || 0)) - (matcher(a).ratio * 2 + (a.wilson_score || 0)))[0];
+                return formatSmartScenario(best, { step: `${tier.label} | ${qm.name}` }, urlContext);
+            }
+
+            for (const m of found) {
+                const res = matcher(m);
+                softPool.push({
+                    mat: m,
+                    softScore: (res.anyOk ? 1 : 0) + (res.hasLatinOk ? 0.5 : 0) + (m.wilson_score || 0)
+                });
+            }
+        }
+    }
+
+    if (softPool.length) {
+        softPool.sort((a, b) => b.softScore - a.softScore);
+        return formatSmartScenario(softPool[0].mat, { step: "library_soft_fallback" }, urlContext);
+    }
+
+    return null;
+}
+
+async function pickScenarioForLesson({
+    groupId,
+    lessonId = null,
+    lessonName = "",
+    classLevel = null,
+    didacticIds = [],
+    academicYearId = DEFAULT_ACADEMIC_YEAR_ID,
+    subjectId = DEFAULT_SUBJECT_ID,
+    teacherId = null,
+    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS
+}) {
+    const urlContext = { groupId, subjectId, teacherId };
+    const plans = groupId ? await fetchKtpLessonPlans(groupId, academicYearId) : [];
+    const flatLessons = flattenKtpLessons(plans);
+    const targetLesson = flatLessons.find((l) => lessonId && String(l.lessonId) === String(lessonId)) || null;
+
+    const effectiveName = (lessonName || targetLesson?.lessonName || "").trim();
+    const effectiveClassLevel = classLevel || plans[0]?.class_level_id || null;
+    const effectiveDidacticIds = didacticIds.length
+        ? normalizeDidacticIds(didacticIds)
+        : (targetLesson?.didacticIds || []);
+
+    const allUuids = flatLessons.flatMap((l) => l.scripts.map((s) => s.uuid));
+    await resolveKtpMaterialsByUuids(allUuids);
+
+    // 1. Прямой обычный сценарий из самого урока в КТП
+    if (targetLesson) {
+        const directCandidates = [];
+        for (const s of targetLesson.scripts) {
+            const m = smartPickCache.materialsByUuid.get(s.uuid);
+            const info = scoreKtpCandidate(m, true, 0, { forLesson: s.forLesson, hidden: s.hidden });
+            if (info && !info.isThematic) {
+                directCandidates.push({ score: info.score, mat: m });
+            }
+        }
+        if (directCandidates.length) {
+            directCandidates.sort((a, b) => b.score - a.score);
+            return {
+                ok: true,
+                source: "ktp_direct",
+                scenario: formatSmartScenario(directCandidates[0].mat, {}, urlContext)
+            };
+        }
+    }
+
+    // 2. Поиск по Библиотеке МЭШ (ДЕ -> текст, классы: свой -> +1,+2 -> любой)
+    if (effectiveName || effectiveDidacticIds.length) {
+        const libScenario = await searchLibraryCascade({
+            lessonName: effectiveName,
+            didacticIds: effectiveDidacticIds,
+            classLevel: effectiveClassLevel,
+            subjectProgramIds,
+            urlContext
+        });
+        if (libScenario) {
+            return {
+                ok: true,
+                source: "library",
+                scenario: libScenario
+            };
+        }
+    }
+
+    // 3. Фолбэк на КТП: тематический сценарий урока или соседний сценарий в том же модуле
+    if (targetLesson) {
+        const ktpFallback = [];
+        for (const s of targetLesson.scripts) {
+            const m = smartPickCache.materialsByUuid.get(s.uuid);
+            const info = scoreKtpCandidate(m, true, 0, { forLesson: s.forLesson, hidden: s.hidden });
+            if (info) ktpFallback.push({ score: info.score, mat: m });
+        }
+        for (const other of flatLessons) {
+            if (other.lessonId === targetLesson.lessonId) continue;
+            if (targetLesson.moduleId && other.moduleId !== targetLesson.moduleId) continue;
+            const ordDiff = other.ordinal - targetLesson.ordinal;
+            for (const s of other.scripts) {
+                const m = smartPickCache.materialsByUuid.get(s.uuid);
+                const info = scoreKtpCandidate(m, false, ordDiff, { forLesson: s.forLesson, hidden: s.hidden });
+                if (info) ktpFallback.push({ score: info.score, mat: m });
+            }
+        }
+        if (ktpFallback.length) {
+            ktpFallback.sort((a, b) => b.score - a.score);
+            return {
+                ok: true,
+                source: "ktp_fallback",
+                scenario: formatSmartScenario(ktpFallback[0].mat, {}, urlContext)
+            };
+        }
+    }
+
+    return {
+        ok: false,
+        source: "none",
+        reason: "NO_SCENARIO_FOUND",
+        scenario: null
+    };
 }
 
 readLessonsRunState().then((state) => {
@@ -397,6 +857,19 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const action = msg?.action;
+
+    if (action === "smart_pick:lesson" || msg?.type === "PICK_SCENARIO_FOR_LESSON") {
+        (async () => {
+            try {
+                const payload = msg.payload || msg;
+                const result = await pickScenarioForLesson(payload);
+                sendResponse?.({ ok: true, result });
+            } catch (err) {
+                sendResponse?.({ ok: false, error: err?.message || String(err) });
+            }
+        })();
+        return true;
+    }
 
     if (action && action.startsWith("lessons_run:")) {
         (async () => {
@@ -519,6 +992,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const state = await readLessonsRunState();
                 const completed = Number(state?.completedCount) || 0;
                 const total = Array.isArray(state?.queue) ? state.queue.length : 0;
+                const reportId = state ? await saveLessonsReport(state, { completedCount: completed, stopped: true }) : null;
                 await writeLessonsRunState(null);
                 stopLessonsLoopIfIdle(false);
                 broadcastLessonsPanelUpdate({
@@ -526,7 +1000,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     title: "Остановлено пользователем",
                     summary: `Завершено уроков: ${completed} из ${total}`,
                     isError: false,
-                    isStopped: true
+                    isStopped: true,
+                    reportId
                 });
                 sendResponse?.({ ok: true });
                 return;

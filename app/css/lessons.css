@@ -126,6 +126,11 @@
     color: var(--success);
 }
 
+.lesson-tag.has-scenario.is-smart-pick {
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
 .lesson-tag.no-scenario {
     background: var(--danger-soft);
     color: var(--danger);

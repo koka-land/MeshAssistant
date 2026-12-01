@@ -8,7 +8,8 @@
     "storage",
     "alarms",
     "scripting",
-    "tabs"
+    "tabs",
+    "cookies"
   ],
   "icons": {
     "16": "img/icon-16.png",
@@ -26,7 +27,8 @@
     }
   },
   "host_permissions": [
-    "https://school.mos.ru/*"
+    "https://school.mos.ru/*",
+    "https://uchebnik.mos.ru/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -34,9 +36,11 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-    "content_scripts": [
+  "content_scripts": [
     {
-      "matches": ["https://school.mos.ru/*"],
+      "matches": [
+        "https://school.mos.ru/*"
+      ],
       "js": [
         "js/content-core.js",
         "js/teacher-metrics.js",
@@ -45,7 +49,7 @@
         "js/assistants/metrics.js",
         "js/assistants/lessons.js",
         "content.js"
-],
+      ],
       "run_at": "document_idle"
     }
   ]

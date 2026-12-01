@@ -117,6 +117,21 @@
         const subjectName = item.subject_name || "Урок";
         const displayTitle = `${className} · ${subjectName}`;
 
+        const classMatch = String(className || "").match(/(\d{1,2})/);
+        const classLevel = item.class_level_id
+            ? Number(item.class_level_id)
+            : (classMatch ? Number(classMatch[1]) : null);
+
+        const rawDidactic = Array.isArray(item.didactic_units)
+            ? item.didactic_units
+            : (item.theme_frame_ids || []);
+        const didacticIds = [...new Set(
+            rawDidactic
+                .map(d => (typeof d === "object" ? (d?.integration_id ?? d?.id ?? d?.theme_frame_id) : d))
+                .map(Number)
+                .filter(n => Number.isFinite(n) && n > 0)
+        )];
+
         const scripts = extractScripts(item);
         const lessonScripts = scripts.filter(s => s?.learningTargets?.forLesson !== false);
         const hasScenario = lessonScripts.length > 0;
@@ -131,6 +146,8 @@
             id: item.id,
             groupId: item.group_id || null,
             subjectId: item.subject_id || null,
+            classLevel,
+            didacticIds,
             lessonNumber,
             startTime,
             endTime,
@@ -142,6 +159,8 @@
             lessonName: item.lesson_name || "",
             isReplaced: Boolean(item.replaced),
             hasScenario,
+            pickedBySmartPick: false,
+            pickedSource: null,
             scriptItems,
             scriptUuids: scriptItems.map(s => s.originalUuid || s.uuid)
         };
@@ -236,7 +255,7 @@
         return url.toString();
     }
 
-    function pickLessonsToLaunch(lessons = [], { allRemaining = false } = {}) {
+    function pickLessonsToLaunch(lessons = [], { allRemaining = false, autoAttach = false } = {}) {
         const now = new Date();
         const nowMin = now.getHours() * 60 + now.getMinutes();
 
@@ -247,10 +266,10 @@
             return true;
         });
 
-        const withScenario = upcoming.filter(item => item.hasScenario);
-        if (!withScenario.length) return [];
+        const launchable = upcoming.filter(item => item.hasScenario || autoAttach);
+        if (!launchable.length) return [];
 
-        return allRemaining ? withScenario : [withScenario[0]];
+        return allRemaining ? launchable : [launchable[0]];
     }
 
     async function syncTodaySchedule() {
@@ -284,12 +303,46 @@
         });
     }
 
+    async function resolveSmartPickUrl(lesson, ctx) {
+        const picked = await sendBg({
+            action: "smart_pick:lesson",
+            payload: {
+                groupId: lesson.groupId,
+                lessonId: lesson.id,
+                lessonName: lesson.lessonName || lesson.subjectName || "",
+                classLevel: lesson.classLevel,
+                didacticIds: lesson.didacticIds || [],
+                academicYearId: ctx.academicYearId,
+                subjectId: lesson.subjectId,
+                teacherId: ctx.teacherId
+            }
+        });
+
+        const scenario = picked?.result?.scenario;
+        if (!picked?.ok || !picked?.result?.ok || !scenario) {
+            return null;
+        }
+
+        const url = scenario.id
+            ? buildLessonManagementUrl(lesson, scenario.id, ctx.teacherId)
+            : (scenario.launchUrl || "");
+        if (!url) return null;
+
+        return {
+            launchUrl: url,
+            materialId: scenario.id || scenario.uuid || "",
+            source: picked.result.source || "library",
+            scenarioName: scenario.name || ""
+        };
+    }
+
     async function prepareAndStartLessons(options = {}) {
         try {
             const ctx = await resolveTeacherContext();
             const allLessons = await fetchTodaySchedule(ctx);
             const selected = pickLessonsToLaunch(allLessons, {
-                allRemaining: Boolean(options.allRemaining)
+                allRemaining: Boolean(options.allRemaining),
+                autoAttach: Boolean(options.autoAttach)
             });
 
             if (!selected.length) {
@@ -298,13 +351,37 @@
 
             const queue = [];
             for (const lesson of selected) {
-                const materialId = await resolveLessonTemplateUuid(lesson, ctx);
-                const launchUrl = buildLessonManagementUrl(lesson, materialId, ctx.teacherId);
+                let launchUrl = "";
+                let materialId = "";
+                let pickedBySmartPick = false;
+                let pickedSource = null;
+                let scenarioTitle = "";
+
+                if (lesson.hasScenario) {
+                    materialId = await resolveLessonTemplateUuid(lesson, ctx);
+                    launchUrl = buildLessonManagementUrl(lesson, materialId, ctx.teacherId);
+                }
+
+                if (!launchUrl && options.autoAttach) {
+                    const smart = await resolveSmartPickUrl(lesson, ctx);
+                    if (smart?.launchUrl) {
+                        launchUrl = smart.launchUrl;
+                        materialId = smart.materialId;
+                        pickedBySmartPick = true;
+                        pickedSource = smart.source;
+                        scenarioTitle = smart.scenarioName || "";
+                    }
+                }
+
                 if (launchUrl) {
                     queue.push({
                         ...lesson,
                         materialId,
-                        launchUrl
+                        launchUrl,
+                        hasScenario: true,
+                        pickedBySmartPick,
+                        pickedSource,
+                        scenarioTitle
                     });
                 }
             }

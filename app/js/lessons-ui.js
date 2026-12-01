@@ -191,8 +191,13 @@
             ? `<div class="lesson-meta">${numHtml}${metaText}${replacedHtml}</div>`
             : "";
 
-        const tagClass = lesson.hasScenario ? "has-scenario" : "no-scenario";
-        const tagText = lesson.hasScenario ? "Сценарий" : "Нет сценария";
+        const isSmart = Boolean(lesson.pickedBySmartPick);
+        const tagClass = isSmart
+            ? "has-scenario is-smart-pick"
+            : (lesson.hasScenario ? "has-scenario" : "no-scenario");
+        const tagText = isSmart
+            ? "Автоподбор"
+            : (lesson.hasScenario ? "Сценарий" : "Нет сценария");
         const title = escapeHtml(lesson.displayTitle || `${lesson.className} · ${lesson.subjectName}`);
         const tooltip = escapeHtml(lesson.lessonName ? `${lesson.displayTitle} — ${lesson.lessonName}` : lesson.displayTitle);
 
@@ -207,12 +212,15 @@
     }
 
     function setControlsDisabledForFinishedDay(noRemainingLessons) {
+        const shouldReset = Boolean(noRemainingLessons && !isRunning);
         const disabled = Boolean(noRemainingLessons || isRunning);
         if (allDayCheckboxEl) {
+            if (shouldReset) allDayCheckboxEl.checked = false;
             allDayCheckboxEl.disabled = disabled;
             allDayCheckboxEl.closest(".check-row")?.classList.toggle("is-disabled", disabled);
         }
         if (autoAttachCheckboxEl) {
+            if (shouldReset) autoAttachCheckboxEl.checked = false;
             autoAttachCheckboxEl.disabled = disabled;
             autoAttachCheckboxEl.closest(".check-row")?.classList.toggle("is-disabled", disabled);
         }
@@ -496,8 +504,11 @@
             card.refs.status.textContent = msg.title || (
                 isStopped ? "Остановлено" : (isErr ? "Ошибка" : "Урок был завершён")
             );
-            if (!isErr && !isStopped) card.refs.barFill.style.width = "100%";
-
+            if (!isErr && !isStopped) {
+                card.refs.barFill.style.width = "100%";
+                if (card.refs.counter) card.refs.counter.textContent = "Таймер: 00:00";
+                if (card.refs.studentName) card.refs.studentName.textContent = "Урок был завершён";
+            }
             card.refs.summary.style.whiteSpace = "pre-line";
             card.refs.summary.textContent = msg.summary || "";
             card.refs.summary.classList.add("visible");
