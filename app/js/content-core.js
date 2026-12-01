@@ -199,7 +199,11 @@
             const ctx = detectJournalContext();
             sendPanelUpdate({ type: "page_context", ...ctx });
 
-            if (window.location.hostname === "school.mos.ru" && window.MeshJournalStatic?.syncSchoolMarkRules) {
+            if (
+                window.location.hostname === "school.mos.ru" &&
+                window.MeshJournalStatic?.syncSchoolMarkRules &&
+                window.MeshJournalStatic?.isAccountOverviewPage?.()
+            ) {
                 window.MeshJournalStatic.syncSchoolMarkRules(false);
             }
         };

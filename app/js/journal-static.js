@@ -3,6 +3,7 @@
 
     const STORAGE_KEY = "schoolMarkRules";
     const CACHE_TTL_MS = 15 * 60 * 1000;
+    const FORBIDDEN_TTL_MS = 12 * 60 * 60 * 1000;
 
     // Технический резерв исключительно для расчётов в роботах (не показывается в UI как реальные данные)
     const DEFAULT_SCHOOL_MARK_RULES = {
@@ -20,6 +21,13 @@
         organizationId: 573,
         updatedAt: null
     };
+
+    let loggedForbiddenKey = "";
+
+    function isAccountOverviewPage() {
+        const p = window.location.pathname || "";
+        return p.includes("/teacher/account/schedule") || p.includes("/teacher/account/desktop");
+    }
 
     function parseThreshold(val) {
         if (val === undefined || val === null || val === "") return null;
@@ -203,11 +211,19 @@
                 return existing;
             }
 
+            const sameContext =
+                existing?.academicYearId === params.academicYearId &&
+                existing?.organizationId === params.organizationId;
+
+            if (!force && existing?.forbiddenAt && sameContext) {
+                const forbiddenAgeMs = Date.now() - new Date(existing.forbiddenAt).getTime();
+                if (forbiddenAgeMs < FORBIDDEN_TTL_MS) {
+                    return existing;
+                }
+            }
+
             if (!force && existing?.updatedAt && !existing?.lastError) {
                 const ageMs = Date.now() - new Date(existing.updatedAt).getTime();
-                const sameContext =
-                    existing.academicYearId === params.academicYearId &&
-                    existing.organizationId === params.organizationId;
                 const hasNewSchemaFields =
                     "currentMarkDays" in existing &&
                     "testMarkDays" in existing &&
@@ -218,16 +234,33 @@
                 }
             }
 
-            return await fetchSchoolMarkRulesByParams(params);
+            const normalized = await fetchSchoolMarkRulesByParams(params);
+            loggedForbiddenKey = "";
+            return normalized;
         } catch (err) {
             const msg = String(err?.message || "");
-            if (msg.includes("403") && params.organizationId !== DEFAULT_SCHOOL_MARK_RULES.organizationId) {
-                try {
-                    return await fetchSchoolMarkRulesByParams({
-                        ...params,
-                        organizationId: DEFAULT_SCHOOL_MARK_RULES.organizationId
-                    });
-                } catch {}
+            const isForbidden = /\b403\b/.test(msg);
+
+            if (isForbidden) {
+                const key = `${params.academicYearId}:${params.organizationId}`;
+                if (loggedForbiddenKey !== key) {
+                    loggedForbiddenKey = key;
+                    console.info("[МЭШ Ассистент] Правила школы недоступны для этой страницы/роли (403) — пропускаем повторные запросы");
+                }
+                const forbiddenState = {
+                    ...(existing || {}),
+                    academicYearId: params.academicYearId,
+                    organizationId: params.organizationId,
+                    updatedAt: existing?.updatedAt || null,
+                    forbiddenAt: new Date().toISOString(),
+                    lastError: existing?.updatedAt
+                        ? "Обновление недоступно на этой странице (403)"
+                        : "Недоступно для текущего пользователя в этом разделе (403)"
+                };
+                if (chrome?.storage?.local) {
+                    await chrome.storage.local.set({ [STORAGE_KEY]: forbiddenState }).catch(() => {});
+                }
+                return forbiddenState;
             }
 
             console.warn("[МЭШ Ассистент] Не удалось синхронизировать правила школы:", err);
@@ -313,6 +346,7 @@
     window.MeshJournalStatic = {
         STORAGE_KEY,
         DEFAULT_SCHOOL_MARK_RULES,
+        isAccountOverviewPage,
         resolveJournalContextParams,
         normalizeSchoolMarkRules,
         getSchoolMarkRules,

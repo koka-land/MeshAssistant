@@ -1,7 +1,7 @@
 const LESSONS_RUN_STORAGE_KEY = "meshLessonsRunState";
 const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";
 const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
-const LESSON_REDIRECT_WAIT_MS = 25000; // до 25 сек на SSO-редирект school.mos.ru -> uchebnik.mos.ru
+const LESSON_BG_TAB_HOLD_MS = 15000; // 15 сек в фоне, чтобы плеер успел зафиксировать старт
 
 const CONTENT_SCRIPT_FILES = [
     "js/content-core.js",
@@ -57,22 +57,9 @@ const lastTabUrlMap = new Map();
 
 function formatLessonsCountdown(sec) {
     const safe = Math.max(0, Math.floor(sec));
-    const hh = Math.floor(safe / 3600);
-    const mm = Math.floor((safe % 3600) / 60);
+    const mm = Math.floor(safe / 60);
     const ss = safe % 60;
-    if (hh > 0) {
-        return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
-    }
     return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
-}
-
-function getLessonStartTimestamp(lesson, now = Date.now()) {
-    if (Number.isFinite(lesson?.startMin)) {
-        const dayStart = new Date(now);
-        dayStart.setHours(0, 0, 0, 0);
-        return dayStart.getTime() + lesson.startMin * 60 * 1000;
-    }
-    return now;
 }
 
 function createLessonsAlarmSafe(name, alarmInfo) {
@@ -117,7 +104,7 @@ function broadcastLessonsPanelUpdate(payload) {
 
 function computeRemainingSeconds(state, now = Date.now()) {
     const durationSec = Number(state?.durationSec) || LESSON_TIMER_SECONDS;
-    if (!state || state.phase === "launching") return durationSec;
+    if (!state) return durationSec;
 
     if (state.paused) {
         return Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
@@ -143,45 +130,8 @@ function buildLessonsSnapshot(state, now = Date.now()) {
     const idx = Math.max(0, Math.min(total - 1, Number(state.currentIndex) || 0));
     const current = queue[idx] || null;
     const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-    const isWaiting = state.phase === "waiting" && Number(state.waitUntil) > now;
-
-    if (isWaiting) {
-        const waitSec = Math.max(0, Math.ceil((Number(state.waitUntil) - now) / 1000));
-        const startLabel = current?.startTime || "";
-        return {
-            active: state.status === "running",
-            state: {
-                ...state,
-                currentIndex: idx,
-                total,
-                remainingSec: durationSec,
-                counterText: `До начала: ${formatLessonsCountdown(waitSec)}`,
-                percent: 0,
-                classLabel: current ? `${current.displayTitle} (${idx + 1}/${total})` : "",
-                stageLabel: state.paused
-                    ? `На паузе · ожидание ${startLabel}`.trim()
-                    : (startLabel ? `Ожидание начала в ${startLabel}` : "Ожидание начала урока")
-            }
-        };
-    }
-
-    if (state.phase === "launching") {
-        return {
-            active: state.status === "running",
-            state: {
-                ...state,
-                currentIndex: idx,
-                total,
-                remainingSec: durationSec,
-                counterText: "Подготовка...",
-                percent: 0,
-                classLabel: current ? `${current.displayTitle} (${idx + 1}/${total})` : "",
-                stageLabel: "Открытие сценария в МЭШ..."
-            }
-        };
-    }
-
     const remainingSec = computeRemainingSeconds(state, now);
+
     const elapsed = Math.max(0, durationSec - remainingSec);
     const percent = current
         ? (remainingSec === 0 ? 100 : Math.min(99, Math.round((elapsed / durationSec) * 100)))
@@ -204,59 +154,24 @@ function buildLessonsSnapshot(state, now = Date.now()) {
     };
 }
 
-function waitForTabUrlMatch(tabId, pattern, timeoutMs = LESSON_REDIRECT_WAIT_MS) {
+async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS } = {}) {
     return new Promise((resolve) => {
-        if (!tabId) {
+        if (!url) {
             resolve(null);
             return;
         }
-        const deadline = Date.now() + timeoutMs;
-        const timer = setInterval(() => {
-            chrome.tabs.get(tabId, (tab) => {
-                if (chrome.runtime.lastError || !tab) {
-                    clearInterval(timer);
-                    resolve(null);
-                    return;
-                }
-                const currentUrl = tab.url || "";
-                if (pattern.test(currentUrl) || Date.now() >= deadline) {
-                    clearInterval(timer);
-                    resolve(tab);
-                }
-            });
-        }, 500);
-    });
-}
-
-async function openLessonTab(url, { active = false, waitForRedirect = true } = {}) {
-    if (!url) return null;
-    const tab = await new Promise((resolve) => {
-        chrome.tabs.create({ url, active: Boolean(active) }, (created) => {
-            if (chrome.runtime.lastError || !created?.id) {
+        chrome.tabs.create({ url, active: Boolean(active) }, (tab) => {
+            if (chrome.runtime.lastError || !tab?.id) {
                 resolve(null);
                 return;
             }
-            resolve(created);
-        });
-    });
-
-    if (!tab?.id) return null;
-
-    if (waitForRedirect) {
-        await waitForTabUrlMatch(tab.id, /uchebnik\.mos\.ru/, LESSON_REDIRECT_WAIT_MS);
-    }
-
-    return tab.id;
-}
-
-async function closeActiveLessonTab(state, { force = false } = {}) {
-    const tabId = state?.activeTabId;
-    if (!tabId) return;
-    if (!force && state?.keepTabOpen) return;
-    await new Promise((resolve) => {
-        chrome.tabs.remove(tabId, () => {
-            void chrome.runtime.lastError;
-            resolve();
+            const tabId = tab.id;
+            if (!active && holdMs > 0) {
+                setTimeout(() => {
+                    chrome.tabs.remove(tabId, () => void chrome.runtime.lastError);
+                }, holdMs);
+            }
+            resolve(tabId);
         });
     });
 }
@@ -271,232 +186,83 @@ function stopLessonsLoopIfIdle(keepAlarm = false) {
     }
 }
 
-async function ensureLessonsLoopRunning(wakeAt = null) {
+async function ensureLessonsLoopRunning() {
     if (!lessonsRunIntervalId) {
         lessonsRunIntervalId = setInterval(() => {
             tickLessonsRun().catch(() => {});
         }, 1000);
     }
-    const alarmInfo = { periodInMinutes: 1 };
-    if (Number.isFinite(wakeAt) && wakeAt > Date.now()) {
-        alarmInfo.when = wakeAt;
-    }
-    createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, alarmInfo);
+    createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, { periodInMinutes: 1 });
 }
 
-function formatLessonsMiniReport(queue = []) {
-    if (!Array.isArray(queue) || !queue.length) return "";
-    return queue.map((item) => {
-        const timePart = item.startTime ? `${item.startTime} · ` : "";
-        const titlePart = item.displayTitle || `${item.className || ""} · ${item.subjectName || ""}`.trim();
-        const statusPart = item.runStatus || "пропущен";
-        return `${timePart}${titlePart} — ${statusPart}`;
-    }).join("\n");
-}
-
-async function saveLessonsReportToHistory(state, { stopped = false, completedCount = 0 } = {}) {
-    try {
-        const queue = Array.isArray(state?.queue) ? state.queue : [];
-        if (!queue.length) return null;
-        const miniReport = formatLessonsMiniReport(queue);
-        const headline = stopped
-            ? `Остановлено (${completedCount}/${queue.length})`
-            : `Завершено уроков: ${completedCount} из ${queue.length}`;
-        const summary = miniReport ? `${headline}\n${miniReport}` : headline;
-
-        const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
-        const list = Array.isArray(reportHistory) ? reportHistory : [];
-        const entry = {
-            id: `lessons_${Date.now()}`,
-            assistantId: "lessons",
-            createdAt: Date.now(),
-            title: "Отчёт: Запуск уроков",
-            summary,
-            lessons: queue.map((item) => ({
-                id: item.id ?? null,
-                startTime: item.startTime || "",
-                endTime: item.endTime || "",
-                displayTitle: item.displayTitle || "",
-                className: item.className || "",
-                subjectName: item.subjectName || "",
-                status: item.runStatus || "пропущен",
-                scenarioAdded: Boolean(item.scenarioAdded)
-            })),
-            summaryStats: {
-                total: queue.length,
-                completed: completedCount,
-                stopped: Boolean(stopped)
-            }
-        };
-        await chrome.storage.local.set({ reportHistory: [entry, ...list].slice(0, 9) });
-        return entry.id;
-    } catch {
-        return null;
-    }
-}
-
-function markQueueItemStatus(queue = [], idx = 0, status = "проведен", extra = {}) {
-    return queue.map((item, i) => (i === idx ? { ...item, runStatus: status, ...extra } : item));
-}
-
-async function finishEntireRun(completedCount, state = null) {
-    let reportId = null;
-    if (state) {
-        await closeActiveLessonTab(state);
-        reportId = await saveLessonsReportToHistory(state, { stopped: false, completedCount });
-    }
-    const miniReport = formatLessonsMiniReport(state?.queue || []);
-    const headline = completedCount > 1
-        ? `Все выбранные уроки (${completedCount}) успешно завершены.`
-        : "Урок был начат и завершён по 10-минутному таймеру.";
+async function finishEntireRun(completedCount) {
     await writeLessonsRunState(null);
     stopLessonsLoopIfIdle(false);
     broadcastLessonsPanelUpdate({
         type: "finish",
         title: "Урок был завершён",
-        summary: miniReport ? `${headline}\n${miniReport}` : headline,
-        reportId,
+        summary: completedCount > 1
+            ? `Все выбранные уроки (${completedCount}) успешно завершены.`
+            : "Урок был начат и завершён по 10-минутному таймеру.",
         isError: false
     });
-}
-
-async function activateCurrentLesson(state, now = Date.now(), { allowBgTab = true } = {}) {
-    const queue = Array.isArray(state.queue) ? state.queue : [];
-    const idx = Math.max(0, Math.min(queue.length - 1, Number(state.currentIndex) || 0));
-    const currentLesson = queue[idx];
-    const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-    const scenarioAdded = Boolean(currentLesson?.scenarioAdded || (currentLesson?.autoAttached && state.autoAttach));
-    const updatedQueue = markQueueItemStatus(
-        queue,
-        idx,
-        scenarioAdded ? "проведен и добавлен сценарий" : "проведен",
-        { scenarioAdded }
-    );
-
-    if (state.activeTabId) {
-        await closeActiveLessonTab(state);
-    }
-
-    const shouldOpenTab = Boolean(allowBgTab && currentLesson?.launchUrl && state.bgTabOpenedForIndex !== idx);
-
-    const launchingState = {
-        ...state,
-        queue: updatedQueue,
-        phase: shouldOpenTab ? "launching" : "active",
-        waitUntil: null,
-        paused: false,
-        activeTabId: null,
-        keepTabOpen: false,
-        bgTabOpenedForIndex: shouldOpenTab ? idx : state.bgTabOpenedForIndex,
-        remainingSec: durationSec,
-        lessonStartedAt: shouldOpenTab ? null : now,
-        lessonEndsAt: shouldOpenTab ? null : now + durationSec * 1000
-    };
-    await writeLessonsRunState(launchingState);
-    await ensureLessonsLoopRunning();
-
-    if (shouldOpenTab) {
-        const launchSnap = buildLessonsSnapshot(launchingState, now);
-        broadcastLessonsPanelUpdate({
-            type: "progress",
-            className: launchSnap.state.classLabel,
-            studentName: launchSnap.state.stageLabel,
-            counterText: launchSnap.state.counterText,
-            percent: 0
-        });
-
-        const tabId = await openLessonTab(currentLesson.launchUrl, {
-            active: false,
-            waitForRedirect: true
-        });
-
-        const latest = await readLessonsRunState();
-        if (!latest || latest.status !== "running" || Number(latest.currentIndex) !== idx) {
-            if (tabId) {
-                await closeActiveLessonTab({ activeTabId: tabId });
-            }
-            return null;
-        }
-
-        const startedAt = Date.now();
-        const activeState = {
-            ...latest,
-            phase: "active",
-            activeTabId: tabId,
-            lessonStartedAt: startedAt,
-            lessonEndsAt: startedAt + durationSec * 1000
-        };
-        await writeLessonsRunState(activeState);
-        return activeState;
-    }
-
-    return launchingState;
 }
 
 async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true } = {}) {
     const queue = Array.isArray(state.queue) ? state.queue : [];
     const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-    const nextIdx = (Number(state.currentIndex) || 0) + 1;
-    const completedCount = (Number(state.completedCount) || 0) + 1;
+    let nextIdx = (Number(state.currentIndex) || 0) + 1;
+    let completedCount = (Number(state.completedCount) || 0) + 1;
+
+    while (nextIdx < queue.length) {
+        const slotEndAt = Number(state.lessonEndsAt || now) + (nextIdx - (Number(state.currentIndex) || 0)) * durationSec * 1000;
+        if (now >= slotEndAt) {
+            nextIdx += 1;
+            completedCount += 1;
+        } else {
+            break;
+        }
+    }
 
     if (nextIdx >= queue.length) {
-        await finishEntireRun(completedCount, state);
+        await finishEntireRun(completedCount);
         return null;
     }
 
-    if (state.activeTabId) {
-        await closeActiveLessonTab(state);
-    }
-
+    const slotStartAt = (Number(state.lessonEndsAt) || now) + (nextIdx - (Number(state.currentIndex) || 0) - 1) * durationSec * 1000;
+    const effectiveStart = Math.min(now, slotStartAt);
+    const effectiveEnd = effectiveStart + durationSec * 1000;
     const nextLesson = queue[nextIdx];
-    const startAt = getLessonStartTimestamp(nextLesson, now);
 
-    if (startAt > now) {
-        const waitingState = {
-            ...state,
-            currentIndex: nextIdx,
-            completedCount,
-            phase: "waiting",
-            waitUntil: startAt,
-            activeTabId: null,
-            keepTabOpen: false,
-            paused: false,
-            remainingSec: durationSec,
-            lessonStartedAt: null,
-            lessonEndsAt: null
-        };
-        await writeLessonsRunState(waitingState);
-        await ensureLessonsLoopRunning(startAt);
+    const nextState = {
+        ...state,
+        currentIndex: nextIdx,
+        completedCount,
+        paused: false,
+        remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
+        lessonStartedAt: effectiveStart,
+        lessonEndsAt: effectiveEnd
+    };
+    await writeLessonsRunState(nextState);
 
-        const snap = buildLessonsSnapshot(waitingState, now);
-        broadcastLessonsPanelUpdate({
-            type: "progress",
-            className: snap.state.classLabel,
-            studentName: snap.state.stageLabel,
-            counterText: snap.state.counterText,
-            percent: snap.state.percent
+    if (allowBgTab && nextLesson?.launchUrl && nextState.bgTabOpenedForIndex !== nextIdx) {
+        nextState.bgTabOpenedForIndex = nextIdx;
+        await writeLessonsRunState(nextState);
+        await openLessonTab(nextLesson.launchUrl, {
+            active: false,
+            holdMs: LESSON_BG_TAB_HOLD_MS
         });
-        return waitingState;
     }
 
-    const activeState = await activateCurrentLesson({
-        ...state,
-        activeTabId: null,
-        currentIndex: nextIdx,
-        completedCount
-    }, now, { allowBgTab });
-
-    if (!activeState) return null;
-
-    const snap = buildLessonsSnapshot(activeState, Date.now());
+    const snap = buildLessonsSnapshot(nextState, now);
     broadcastLessonsPanelUpdate({
         type: "progress",
         className: snap.state.classLabel,
-        studentName: snap.state.stageLabel,
+        studentName: "Урок был начат",
         counterText: snap.state.counterText,
         percent: snap.state.percent
     });
-    return activeState;
+    return nextState;
 }
 
 async function tickLessonsRun({ allowBgTab = true } = {}) {
@@ -506,10 +272,6 @@ async function tickLessonsRun({ allowBgTab = true } = {}) {
         let state = await readLessonsRunState();
         if (!state || state.status !== "running") {
             stopLessonsLoopIfIdle(false);
-            return;
-        }
-
-        if (state.phase === "launching") {
             return;
         }
 
@@ -528,28 +290,12 @@ async function tickLessonsRun({ allowBgTab = true } = {}) {
             return;
         }
 
-        if (state.phase === "waiting") {
-            if (now >= Number(state.waitUntil || 0)) {
-                state = await activateCurrentLesson(state, now, { allowBgTab });
-                if (!state) return;
-            } else {
-                broadcastLessonsPanelUpdate({
-                    type: "progress",
-                    className: snap.state.classLabel,
-                    studentName: snap.state.stageLabel,
-                    counterText: snap.state.counterText,
-                    percent: snap.state.percent
-                });
-                return;
-            }
-        }
-
-        while (state && state.status === "running" && state.phase === "active" && computeRemainingSeconds(state, Date.now()) <= 0) {
-            state = await advanceLessonsQueue(state, Date.now(), { allowBgTab });
+        while (state && state.status === "running" && computeRemainingSeconds(state, now) <= 0) {
+            state = await advanceLessonsQueue(state, now, { allowBgTab });
             if (!state) return;
         }
 
-        snap = buildLessonsSnapshot(state, Date.now());
+        snap = buildLessonsSnapshot(state, now);
         broadcastLessonsPanelUpdate({
             type: "progress",
             className: snap.state.classLabel,
@@ -631,11 +377,6 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
         if (!chrome.runtime.lastError && tab) {
             lastTabUrlMap.set(tabId, tab.url || "");
         }
-        readLessonsRunState().then((state) => {
-            if (state && state.activeTabId === tabId && !state.keepTabOpen) {
-                writeLessonsRunState({ ...state, keepTabOpen: true }).catch(() => {});
-            }
-        }).catch(() => {});
         broadcastSchoolMosAvailability(windowId).catch(() => {});
     });
 });
@@ -651,11 +392,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
     lastTabUrlMap.delete(tabId);
-    readLessonsRunState().then((state) => {
-        if (state && state.activeTabId === tabId) {
-            writeLessonsRunState({ ...state, activeTabId: null, keepTabOpen: false }).catch(() => {});
-        }
-    }).catch(() => {});
     broadcastSchoolMosAvailability().catch(() => {});
 });
 
@@ -670,66 +406,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     sendResponse?.({ ok: false, error: "Очередь уроков пуста" });
                     return;
                 }
-                const prevState = await readLessonsRunState();
-                if (prevState?.activeTabId) {
-                    await closeActiveLessonTab(prevState);
-                }
-
                 const now = Date.now();
                 const first = queue[0];
-                const startAt = getLessonStartTimestamp(first, now);
-                const shouldWait = startAt > now;
-
-                const preparedQueue = queue.map((item, i) => {
-                    const scenarioAdded = Boolean(item?.scenarioAdded || (item?.autoAttached && msg.autoAttach));
-                    if (i === 0 && !shouldWait) {
-                        return {
-                            ...item,
-                            scenarioAdded,
-                            runStatus: scenarioAdded ? "проведен и добавлен сценарий" : "проведен"
-                        };
-                    }
-                    return {
-                        ...item,
-                        scenarioAdded,
-                        runStatus: item?.runStatus || "пропущен"
-                    };
-                });
-
-                const initialState = {
+                const state = {
                     status: "running",
-                    phase: shouldWait ? "waiting" : "active",
-                    waitUntil: shouldWait ? startAt : null,
                     paused: false,
-                    activeTabId: null,
-                    keepTabOpen: false,
                     completedCount: 0,
                     currentIndex: 0,
                     durationSec: LESSON_TIMER_SECONDS,
                     remainingSec: LESSON_TIMER_SECONDS,
-                    lessonStartedAt: null,
-                    lessonEndsAt: null,
-                    bgTabOpenedForIndex: -1,
+                    lessonStartedAt: now,
+                    lessonEndsAt: now + LESSON_TIMER_SECONDS * 1000,
+                    bgTabOpenedForIndex: 0,
                     allRemaining: Boolean(msg.allRemaining),
                     autoAttach: Boolean(msg.autoAttach),
-                    queue: preparedQueue
+                    queue
                 };
+                await writeLessonsRunState(state);
+                await ensureLessonsLoopRunning();
 
-                let finalState = initialState;
-                if (shouldWait) {
-                    await writeLessonsRunState(initialState);
-                    await ensureLessonsLoopRunning(startAt);
-                } else {
-                    finalState = (await activateCurrentLesson(initialState, now, { allowBgTab: true })) || initialState;
+                if (first?.launchUrl) {
+                    await openLessonTab(first.launchUrl, {
+                        active: false,
+                        holdMs: LESSON_BG_TAB_HOLD_MS
+                    });
                 }
 
-                const snap = buildLessonsSnapshot(finalState, Date.now());
+                const snap = buildLessonsSnapshot(state, now);
                 broadcastLessonsPanelUpdate({
                     type: "progress",
                     className: snap.state.classLabel,
-                    studentName: snap.state.stageLabel,
+                    studentName: "Урок был начат",
                     counterText: snap.state.counterText,
-                    percent: shouldWait ? 0 : Math.max(1, snap.state.percent)
+                    percent: 2
                 });
                 sendResponse?.({ ok: true, ...snap });
                 return;
@@ -781,25 +490,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     sendResponse?.({ ok: false });
                     return;
                 }
-                const now = Date.now();
-                if (state.phase === "waiting") {
-                    const next = { ...state, paused: false };
-                    await writeLessonsRunState(next);
-                    await ensureLessonsLoopRunning(next.waitUntil);
-                    const snap = buildLessonsSnapshot(next, now);
-                    broadcastLessonsPanelUpdate({
-                        type: "paused",
-                        isPaused: false,
-                        className: snap.state.classLabel,
-                        studentName: snap.state.stageLabel,
-                        counterText: snap.state.counterText,
-                        percent: snap.state.percent
-                    });
-                    sendResponse?.({ ok: true, ...snap });
-                    return;
-                }
                 const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
                 const rem = Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
+                const now = Date.now();
                 const next = {
                     ...state,
                     paused: false,
@@ -814,7 +507,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     type: "paused",
                     isPaused: false,
                     className: snap.state.classLabel,
-                    studentName: snap.state.stageLabel,
+                    studentName: "Урок был начат",
                     counterText: snap.state.counterText,
                     percent: snap.state.percent
                 });
@@ -826,18 +519,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const state = await readLessonsRunState();
                 const completed = Number(state?.completedCount) || 0;
                 const total = Array.isArray(state?.queue) ? state.queue.length : 0;
-                if (state) {
-                    await closeActiveLessonTab(state);
-                    await saveLessonsReportToHistory(state, { stopped: true, completedCount: completed });
-                }
-                const miniReport = formatLessonsMiniReport(state?.queue || []);
-                const headline = `Завершено уроков: ${completed} из ${total}`;
                 await writeLessonsRunState(null);
                 stopLessonsLoopIfIdle(false);
                 broadcastLessonsPanelUpdate({
                     type: "finish",
                     title: "Остановлено пользователем",
-                    summary: miniReport ? `${headline}\n${miniReport}` : headline,
+                    summary: `Завершено уроков: ${completed} из ${total}`,
                     isError: false,
                     isStopped: true
                 });
@@ -849,39 +536,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const state = await readLessonsRunState();
                 const queue = Array.isArray(state?.queue) ? state.queue : [];
                 const idx = Math.max(0, Math.min(queue.length - 1, Number(state?.currentIndex) || 0));
-
-                if (state?.activeTabId) {
-                    const existingTab = await new Promise((resolve) => {
-                        chrome.tabs.get(state.activeTabId, (tab) => {
-                            if (chrome.runtime.lastError || !tab?.id) {
-                                resolve(null);
-                                return;
-                            }
-                            resolve(tab);
-                        });
-                    });
-                    if (existingTab?.id) {
-                        if (state && !state.keepTabOpen) {
-                            await writeLessonsRunState({ ...state, keepTabOpen: true });
-                        }
-                        await chrome.tabs.update(existingTab.id, { active: true });
-                        if (existingTab.windowId !== undefined) {
-                            await chrome.windows.update(existingTab.windowId, { focused: true });
-                        }
-                        sendResponse?.({ ok: true });
-                        return;
-                    }
-                }
-
                 const url = msg.url || queue[idx]?.launchUrl || "";
                 if (!url) {
                     sendResponse?.({ ok: false, error: "Нет ссылки для открытия на экране" });
                     return;
                 }
-                const openedTabId = await openLessonTab(url, { active: true, waitForRedirect: false });
-                if (state && openedTabId) {
-                    await writeLessonsRunState({ ...state, activeTabId: openedTabId, keepTabOpen: true });
-                }
+                await openLessonTab(url, { active: true, holdMs: 0 });
                 sendResponse?.({ ok: true });
             }
         })();
