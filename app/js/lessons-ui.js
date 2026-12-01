@@ -13,6 +13,7 @@
     let sendCommandFn = null;
     let loaded = false;
     let loading = false;
+    let isStarting = false;
     let isRunning = false;
     let isPaused = false;
     let lastReportId = null;
@@ -105,12 +106,12 @@
         }
         if (startBtnEl) {
             startBtnEl.style.display = isRunning ? "none" : "";
-            startBtnEl.disabled = isRunning;
+            startBtnEl.disabled = isRunning || isStarting;
         }
         card?.setRunning(isRunning);
         if (loaded && cachedLessons.length) {
             renderLessons(cachedLessons);
-        } else if (isRunning) {
+        } else if (isRunning || isStarting) {
             setControlsDisabledForFinishedDay(true);
         }
     }
@@ -212,8 +213,9 @@
     }
 
     function setControlsDisabledForFinishedDay(noRemainingLessons) {
-        const shouldReset = Boolean(noRemainingLessons && !isRunning);
-        const disabled = Boolean(noRemainingLessons || isRunning);
+        const busy = isRunning || isStarting;
+        const shouldReset = Boolean(noRemainingLessons && !busy);
+        const disabled = Boolean(noRemainingLessons || busy);
         if (allDayCheckboxEl) {
             if (shouldReset) allDayCheckboxEl.checked = false;
             allDayCheckboxEl.disabled = disabled;
@@ -285,7 +287,7 @@
         setControlsDisabledForFinishedDay(!hasRemainingLessons);
 
         if (startBtnEl && !isRunning) {
-            startBtnEl.disabled = !hasLaunchable;
+            startBtnEl.disabled = isStarting || !hasLaunchable;
         }
     }
 
@@ -316,12 +318,15 @@
     }
 
     async function handleStartClick() {
-        if (!card || isRunning) return;
+        if (!card || isRunning || isStarting) return;
 
         checkLessonsTimeTransition();
         if (startBtnEl?.disabled) return;
 
+        isStarting = true;
         isPaused = false;
+        if (startBtnEl) startBtnEl.disabled = true;
+
         const allRemaining = Boolean(allDayCheckboxEl?.checked);
         const autoAttach = Boolean(autoAttachCheckboxEl?.checked);
 
@@ -343,22 +348,49 @@
 
         setRunningState(true);
 
-        const res = await sendCommandFn?.({
-            action: "start_lessons",
-            allRemaining,
-            autoAttach
-        });
-        if (res?.ok && res.state) {
-            applySnapshot(res);
-        } else if (res && res.ok === false && res.error) {
+        try {
+            const res = await sendCommandFn?.({
+                action: "start_lessons",
+                allRemaining,
+                autoAttach
+            });
+            if (res?.ok && res.state) {
+                applySnapshot(res);
+            } else if (res?.code === "RUN_ALREADY_ACTIVE") {
+                await syncActiveRunFromBackground();
+            } else if (res && res.ok === false && res.error) {
+                handleMessage({
+                    assistantId: "lessons",
+                    type: "error",
+                    title: "Ошибка запуска урока",
+                    summary: res.error,
+                    isError: true
+                });
+                requestTodaySchedule(true);
+            } else if (!res?.ok) {
+                handleMessage({
+                    assistantId: "lessons",
+                    type: "error",
+                    title: "Ошибка запуска урока",
+                    summary: "Не удалось запустить урок. Попробуйте ещё раз.",
+                    isError: true
+                });
+                requestTodaySchedule(true);
+            }
+        } catch (err) {
             handleMessage({
                 assistantId: "lessons",
                 type: "error",
                 title: "Ошибка запуска урока",
-                summary: res.error,
+                summary: err?.message || "Не удалось связаться со страницей МЭШ.",
                 isError: true
             });
             requestTodaySchedule(true);
+        } finally {
+            isStarting = false;
+            if (startBtnEl && !isRunning) {
+                renderLessons(cachedLessons);
+            }
         }
     }
 

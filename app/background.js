@@ -68,7 +68,30 @@ function sendMessageToTabOnce(tabId, payload) {
 
 let lessonsRunIntervalId = null;
 let lessonsRunTickBusy = false;
+let runStateLockChain = Promise.resolve();
 const lastTabUrlMap = new Map();
+
+function withRunStateLock(fn) {
+    const next = runStateLockChain.then(fn, fn);
+    runStateLockChain = next.catch(() => {});
+    return next;
+}
+
+function generateRunId(now = Date.now()) {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `run_${now}_${crypto.randomUUID().slice(0, 8)}`;
+    }
+    return `run_${now}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nextRevision(state) {
+    return (Number(state?.revision) || 0) + 1;
+}
+
+function isRunStateActive(state) {
+    if (!state) return false;
+    return state.status === "running" || state.status === "paused" || state.status === "awaiting_resume";
+}
 
 function formatLessonsCountdown(sec) {
     const safe = Math.max(0, Math.floor(sec));
@@ -153,7 +176,7 @@ function buildLessonsSnapshot(state, now = Date.now()) {
         : 0;
 
     return {
-        active: state.status === "running",
+        active: isRunStateActive(state),
         state: {
             ...state,
             currentIndex: idx,
@@ -210,8 +233,11 @@ async function ensureLessonsLoopRunning() {
     createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, { periodInMinutes: 1 });
 }
 
-async function saveLessonsReport(state, { completedCount = 0, stopped = false } = {}) {
+async function saveLessonsReport(state, { completedCount = 0, stopped = false, finalized = true } = {}) {
     const queue = Array.isArray(state?.queue) ? state.queue : [];
+    const runId = state?.runId || null;
+    const incomingRevision = Number(state?.revision) || 0;
+
     const lessons = queue.map((lesson, idx) => {
         const isDone = idx < completedCount;
         const scenarioAdded = isDone && Boolean(lesson.pickedBySmartPick);
@@ -231,6 +257,9 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false } 
 
     const report = {
         id: String(Date.now()),
+        runId,
+        revision: incomingRevision,
+        finalized: Boolean(finalized),
         assistantId: "lessons",
         assistant: "Запуск уроков",
         createdAt: new Date().toISOString(),
@@ -247,13 +276,43 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false } 
 
     const data = await chrome.storage.local.get("reportHistory");
     const history = Array.isArray(data?.reportHistory) ? data.reportHistory : [];
+
+    if (runId) {
+        const existingIdx = history.findIndex(r => r && r.runId === runId);
+        if (existingIdx >= 0) {
+            const existing = history[existingIdx];
+            const existingRevision = Number(existing?.revision) || 0;
+            // Защита окончательного отчёта и идемпотентность по runId:
+            // не дублируем запись и не перезаписываем финализированный или более свежий отчёт устаревшим состоянием.
+            if (existing?.finalized === true || incomingRevision <= existingRevision) {
+                return existing.id;
+            }
+            const updated = {
+                ...report,
+                id: existing.id
+            };
+            history[existingIdx] = updated;
+            await chrome.storage.local.set({ reportHistory: history.slice(0, 50) });
+            return updated.id;
+        }
+    }
+
     history.unshift(report);
     await chrome.storage.local.set({ reportHistory: history.slice(0, 50) });
     return report.id;
 }
 
 async function finishEntireRun(state, completedCount) {
-    const reportId = await saveLessonsReport(state, { completedCount, stopped: false });
+    const finalState = {
+        ...state,
+        revision: nextRevision(state),
+        updatedAt: Date.now()
+    };
+    const reportId = await saveLessonsReport(finalState, {
+        completedCount,
+        stopped: false,
+        finalized: true
+    });
     await writeLessonsRunState(null);
     stopLessonsLoopIfIdle(false);
     broadcastLessonsPanelUpdate({
@@ -292,21 +351,23 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     const effectiveStart = Math.min(now, slotStartAt);
     const effectiveEnd = effectiveStart + durationSec * 1000;
     const nextLesson = queue[nextIdx];
+    const shouldOpenBgTab = Boolean(allowBgTab && nextLesson?.launchUrl && state.bgTabOpenedForIndex !== nextIdx);
 
     const nextState = {
         ...state,
+        revision: nextRevision(state),
+        updatedAt: now,
         currentIndex: nextIdx,
         completedCount,
         paused: false,
         remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
         lessonStartedAt: effectiveStart,
-        lessonEndsAt: effectiveEnd
+        lessonEndsAt: effectiveEnd,
+        ...(shouldOpenBgTab ? { bgTabOpenedForIndex: nextIdx } : {})
     };
     await writeLessonsRunState(nextState);
 
-    if (allowBgTab && nextLesson?.launchUrl && nextState.bgTabOpenedForIndex !== nextIdx) {
-        nextState.bgTabOpenedForIndex = nextIdx;
-        await writeLessonsRunState(nextState);
+    if (shouldOpenBgTab) {
         await openLessonTab(nextLesson.launchUrl, {
             active: false,
             holdMs: LESSON_BG_TAB_HOLD_MS
@@ -324,44 +385,48 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     return nextState;
 }
 
-async function tickLessonsRun({ allowBgTab = true } = {}) {
-    if (lessonsRunTickBusy) return;
-    lessonsRunTickBusy = true;
-    try {
-        let state = await readLessonsRunState();
-        if (!state || state.status !== "running") {
-            stopLessonsLoopIfIdle(false);
-            return;
-        }
+async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
+    let state = await readLessonsRunState();
+    if (!state || state.status !== "running") {
+        stopLessonsLoopIfIdle(false);
+        return;
+    }
 
-        const now = Date.now();
-        let snap = buildLessonsSnapshot(state, now);
+    const now = Date.now();
+    let snap = buildLessonsSnapshot(state, now);
 
-        if (state.paused) {
-            broadcastLessonsPanelUpdate({
-                type: "paused",
-                isPaused: true,
-                className: snap.state.classLabel,
-                studentName: snap.state.stageLabel,
-                counterText: snap.state.counterText,
-                percent: snap.state.percent
-            });
-            return;
-        }
-
-        while (state && state.status === "running" && computeRemainingSeconds(state, now) <= 0) {
-            state = await advanceLessonsQueue(state, now, { allowBgTab });
-            if (!state) return;
-        }
-
-        snap = buildLessonsSnapshot(state, now);
+    if (state.paused) {
         broadcastLessonsPanelUpdate({
-            type: "progress",
+            type: "paused",
+            isPaused: true,
             className: snap.state.classLabel,
             studentName: snap.state.stageLabel,
             counterText: snap.state.counterText,
             percent: snap.state.percent
         });
+        return;
+    }
+
+    while (state && state.status === "running" && computeRemainingSeconds(state, now) <= 0) {
+        state = await advanceLessonsQueue(state, now, { allowBgTab });
+        if (!state) return;
+    }
+
+    snap = buildLessonsSnapshot(state, now);
+    broadcastLessonsPanelUpdate({
+        type: "progress",
+        className: snap.state.classLabel,
+        studentName: snap.state.stageLabel,
+        counterText: snap.state.counterText,
+        percent: snap.state.percent
+    });
+}
+
+async function tickLessonsRun({ allowBgTab = true } = {}) {
+    if (lessonsRunTickBusy) return;
+    lessonsRunTickBusy = true;
+    try {
+        await withRunStateLock(() => tickLessonsRunUnlocked({ allowBgTab }));
     } finally {
         lessonsRunTickBusy = false;
     }
@@ -768,10 +833,11 @@ async function pickScenarioForLesson({
     };
 }
 
-readLessonsRunState().then((state) => {
+withRunStateLock(async () => {
+    const state = await readLessonsRunState();
     if (state && state.status === "running") {
-        ensureLessonsLoopRunning();
-        tickLessonsRun({ allowBgTab: false }).catch(() => {});
+        await ensureLessonsLoopRunning();
+        await tickLessonsRunUnlocked({ allowBgTab: false });
     }
 }).catch(() => {});
 
@@ -874,144 +940,183 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (action && action.startsWith("lessons_run:")) {
         (async () => {
             if (action === "lessons_run:start") {
-                const queue = Array.isArray(msg.queue) ? msg.queue : [];
-                if (!queue.length) {
-                    sendResponse?.({ ok: false, error: "Очередь уроков пуста" });
-                    return;
-                }
-                const now = Date.now();
-                const first = queue[0];
-                const state = {
-                    status: "running",
-                    paused: false,
-                    completedCount: 0,
-                    currentIndex: 0,
-                    durationSec: LESSON_TIMER_SECONDS,
-                    remainingSec: LESSON_TIMER_SECONDS,
-                    lessonStartedAt: now,
-                    lessonEndsAt: now + LESSON_TIMER_SECONDS * 1000,
-                    bgTabOpenedForIndex: 0,
-                    allRemaining: Boolean(msg.allRemaining),
-                    autoAttach: Boolean(msg.autoAttach),
-                    queue
-                };
-                await writeLessonsRunState(state);
-                await ensureLessonsLoopRunning();
+                await withRunStateLock(async () => {
+                    const existing = await readLessonsRunState();
+                    if (isRunStateActive(existing)) {
+                        sendResponse?.({
+                            ok: false,
+                            code: "RUN_ALREADY_ACTIVE",
+                            error: "Запуск уроков уже активен. Сначала остановите текущий проход.",
+                            activeRunId: existing.runId || null,
+                            revision: Number(existing.revision) || 0
+                        });
+                        return;
+                    }
 
-                if (first?.launchUrl) {
-                    await openLessonTab(first.launchUrl, {
-                        active: false,
-                        holdMs: LESSON_BG_TAB_HOLD_MS
+                    const queue = Array.isArray(msg.queue) ? msg.queue : [];
+                    if (!queue.length) {
+                        sendResponse?.({ ok: false, error: "Очередь уроков пуста" });
+                        return;
+                    }
+
+                    const now = Date.now();
+                    const first = queue[0];
+                    const state = {
+                        runId: generateRunId(now),
+                        revision: 1,
+                        createdAt: now,
+                        updatedAt: now,
+                        status: "running",
+                        paused: false,
+                        completedCount: 0,
+                        currentIndex: 0,
+                        durationSec: LESSON_TIMER_SECONDS,
+                        remainingSec: LESSON_TIMER_SECONDS,
+                        lessonStartedAt: now,
+                        lessonEndsAt: now + LESSON_TIMER_SECONDS * 1000,
+                        bgTabOpenedForIndex: 0,
+                        allRemaining: Boolean(msg.allRemaining),
+                        autoAttach: Boolean(msg.autoAttach),
+                        queue
+                    };
+                    await writeLessonsRunState(state);
+                    await ensureLessonsLoopRunning();
+
+                    if (first?.launchUrl) {
+                        await openLessonTab(first.launchUrl, {
+                            active: false,
+                            holdMs: LESSON_BG_TAB_HOLD_MS
+                        });
+                    }
+
+                    const snap = buildLessonsSnapshot(state, now);
+                    broadcastLessonsPanelUpdate({
+                        type: "progress",
+                        className: snap.state.classLabel,
+                        studentName: "Урок был начат",
+                        counterText: snap.state.counterText,
+                        percent: 2
                     });
-                }
-
-                const snap = buildLessonsSnapshot(state, now);
-                broadcastLessonsPanelUpdate({
-                    type: "progress",
-                    className: snap.state.classLabel,
-                    studentName: "Урок был начат",
-                    counterText: snap.state.counterText,
-                    percent: 2
+                    sendResponse?.({ ok: true, ...snap });
                 });
-                sendResponse?.({ ok: true, ...snap });
                 return;
             }
 
             if (action === "lessons_run:state") {
-                const state = await readLessonsRunState();
-                if (state && state.status === "running") {
-                    await ensureLessonsLoopRunning();
-                    await tickLessonsRun({ allowBgTab: false });
-                    const fresh = await readLessonsRunState();
-                    sendResponse?.({ ok: true, ...buildLessonsSnapshot(fresh) });
-                    return;
-                }
-                sendResponse?.({ ok: true, ...buildLessonsSnapshot(state) });
+                await withRunStateLock(async () => {
+                    const state = await readLessonsRunState();
+                    if (state && state.status === "running") {
+                        await ensureLessonsLoopRunning();
+                        await tickLessonsRunUnlocked({ allowBgTab: false });
+                        const fresh = await readLessonsRunState();
+                        sendResponse?.({ ok: true, ...buildLessonsSnapshot(fresh) });
+                        return;
+                    }
+                    sendResponse?.({ ok: true, ...buildLessonsSnapshot(state) });
+                });
                 return;
             }
 
             if (action === "lessons_run:pause") {
-                const state = await readLessonsRunState();
-                if (!state || state.status !== "running") {
-                    sendResponse?.({ ok: false });
-                    return;
-                }
-                const rem = computeRemainingSeconds(state);
-                const next = {
-                    ...state,
-                    paused: true,
-                    remainingSec: rem,
-                    lessonEndsAt: null
-                };
-                await writeLessonsRunState(next);
-                const snap = buildLessonsSnapshot(next);
-                broadcastLessonsPanelUpdate({
-                    type: "paused",
-                    isPaused: true,
-                    className: snap.state.classLabel,
-                    studentName: "На паузе · урок начат",
-                    counterText: snap.state.counterText,
-                    percent: snap.state.percent
+                await withRunStateLock(async () => {
+                    const state = await readLessonsRunState();
+                    if (!state || state.status !== "running") {
+                        sendResponse?.({ ok: false });
+                        return;
+                    }
+                    const now = Date.now();
+                    const rem = computeRemainingSeconds(state, now);
+                    const next = {
+                        ...state,
+                        revision: nextRevision(state),
+                        updatedAt: now,
+                        paused: true,
+                        remainingSec: rem,
+                        lessonEndsAt: null
+                    };
+                    await writeLessonsRunState(next);
+                    const snap = buildLessonsSnapshot(next, now);
+                    broadcastLessonsPanelUpdate({
+                        type: "paused",
+                        isPaused: true,
+                        className: snap.state.classLabel,
+                        studentName: "На паузе · урок начат",
+                        counterText: snap.state.counterText,
+                        percent: snap.state.percent
+                    });
+                    sendResponse?.({ ok: true, ...snap });
                 });
-                sendResponse?.({ ok: true, ...snap });
                 return;
             }
 
             if (action === "lessons_run:resume") {
-                const state = await readLessonsRunState();
-                if (!state || state.status !== "running") {
-                    sendResponse?.({ ok: false });
-                    return;
-                }
-                const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-                const rem = Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
-                const now = Date.now();
-                const next = {
-                    ...state,
-                    paused: false,
-                    remainingSec: rem,
-                    lessonStartedAt: now - (durationSec - rem) * 1000,
-                    lessonEndsAt: now + rem * 1000
-                };
-                await writeLessonsRunState(next);
-                await ensureLessonsLoopRunning();
-                const snap = buildLessonsSnapshot(next, now);
-                broadcastLessonsPanelUpdate({
-                    type: "paused",
-                    isPaused: false,
-                    className: snap.state.classLabel,
-                    studentName: "Урок был начат",
-                    counterText: snap.state.counterText,
-                    percent: snap.state.percent
+                await withRunStateLock(async () => {
+                    const state = await readLessonsRunState();
+                    if (!state || state.status !== "running") {
+                        sendResponse?.({ ok: false });
+                        return;
+                    }
+                    const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
+                    const rem = Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
+                    const now = Date.now();
+                    const next = {
+                        ...state,
+                        revision: nextRevision(state),
+                        updatedAt: now,
+                        paused: false,
+                        remainingSec: rem,
+                        lessonStartedAt: now - (durationSec - rem) * 1000,
+                        lessonEndsAt: now + rem * 1000
+                    };
+                    await writeLessonsRunState(next);
+                    await ensureLessonsLoopRunning();
+                    const snap = buildLessonsSnapshot(next, now);
+                    broadcastLessonsPanelUpdate({
+                        type: "paused",
+                        isPaused: false,
+                        className: snap.state.classLabel,
+                        studentName: "Урок был начат",
+                        counterText: snap.state.counterText,
+                        percent: snap.state.percent
+                    });
+                    sendResponse?.({ ok: true, ...snap });
                 });
-                sendResponse?.({ ok: true, ...snap });
                 return;
             }
 
             if (action === "lessons_run:stop") {
-                const state = await readLessonsRunState();
-                const completed = Number(state?.completedCount) || 0;
-                const total = Array.isArray(state?.queue) ? state.queue.length : 0;
-                const reportId = state ? await saveLessonsReport(state, { completedCount: completed, stopped: true }) : null;
-                await writeLessonsRunState(null);
-                stopLessonsLoopIfIdle(false);
-                broadcastLessonsPanelUpdate({
-                    type: "finish",
-                    title: "Остановлено пользователем",
-                    summary: `Завершено уроков: ${completed} из ${total}`,
-                    isError: false,
-                    isStopped: true,
-                    reportId
+                await withRunStateLock(async () => {
+                    const state = await readLessonsRunState();
+                    const completed = Number(state?.completedCount) || 0;
+                    const total = Array.isArray(state?.queue) ? state.queue.length : 0;
+                    const reportId = state
+                        ? await saveLessonsReport(
+                            { ...state, revision: nextRevision(state), updatedAt: Date.now() },
+                            { completedCount: completed, stopped: true, finalized: true }
+                        )
+                        : null;
+                    await writeLessonsRunState(null);
+                    stopLessonsLoopIfIdle(false);
+                    broadcastLessonsPanelUpdate({
+                        type: "finish",
+                        title: "Остановлено пользователем",
+                        summary: `Завершено уроков: ${completed} из ${total}`,
+                        isError: false,
+                        isStopped: true,
+                        reportId
+                    });
+                    sendResponse?.({ ok: true, reportId });
                 });
-                sendResponse?.({ ok: true });
                 return;
             }
 
             if (action === "lessons_run:open_screen") {
-                const state = await readLessonsRunState();
-                const queue = Array.isArray(state?.queue) ? state.queue : [];
-                const idx = Math.max(0, Math.min(queue.length - 1, Number(state?.currentIndex) || 0));
-                const url = msg.url || queue[idx]?.launchUrl || "";
+                const url = await withRunStateLock(async () => {
+                    const state = await readLessonsRunState();
+                    const queue = Array.isArray(state?.queue) ? state.queue : [];
+                    const idx = Math.max(0, Math.min(queue.length - 1, Number(state?.currentIndex) || 0));
+                    return msg.url || queue[idx]?.launchUrl || "";
+                });
                 if (!url) {
                     sendResponse?.({ ok: false, error: "Нет ссылки для открытия на экране" });
                     return;
