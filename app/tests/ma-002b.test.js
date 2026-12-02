@@ -15,8 +15,12 @@ function createMockChrome({
     initialLocal = null,
     initialSession = null,
     initialTabs = null,
-    createTabError = null
+    createTabError = null,
+    removeTabError = null,
+    sessionDelayMs = 0
 } = {}) {
+    const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+    let sessionSetCalls = 0;
     const localStore = new Map();
     if (initialLocal && typeof initialLocal === "object") {
         for (const [k, v] of Object.entries(initialLocal)) {
@@ -88,6 +92,7 @@ function createMockChrome({
             },
             session: {
                 get: async (keys) => {
+                    await delay(sessionDelayMs);
                     if (typeof keys === "string") {
                         return sessionStore.has(keys) ? { [keys]: structuredClone(sessionStore.get(keys)) } : {};
                     }
@@ -99,6 +104,8 @@ function createMockChrome({
                     return out;
                 },
                 set: async (obj) => {
+                    await delay(sessionDelayMs);
+                    sessionSetCalls += 1;
                     for (const [k, v] of Object.entries(obj)) {
                         sessionStore.set(k, structuredClone(v));
                     }
@@ -135,6 +142,13 @@ function createMockChrome({
                 cb?.(structuredClone(tab));
             },
             remove: (tabId, cb) => {
+                const err = typeof removeTabError === "function" ? removeTabError(tabId) : removeTabError;
+                if (err) {
+                    chrome.runtime.lastError = { message: String(err) };
+                    cb?.();
+                    chrome.runtime.lastError = null;
+                    return;
+                }
                 removedTabs.push(tabId);
                 tabsMap.delete(tabId);
                 cb?.();
@@ -162,7 +176,8 @@ function createMockChrome({
         createdAlarms,
         clearedAlarms,
         sentMessages,
-        listeners
+        listeners,
+        getSessionSetCalls: () => sessionSetCalls
     };
 }
 
@@ -444,6 +459,183 @@ async function main() {
             assert.equal(ctx.env.createdTabs.length, 1);
             assert.equal(ctx.env.createdTabs[0].active, true);
             assert.equal(ctx.env.localStore.has("meshLessonsPendingCloseTabs"), false);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // Тест 8 (R-014): Смешанные результаты в итоговом отчёте (openFailed не получает статус «Проведён»)
+    await runTest("8. R-014: итоговый отчёт при смешанных результатах не присваивает openFailed успешный статус", async () => {
+        const ctx = loadBackground({
+            createTabError: (opts) => (opts.url.includes("/3333/") ? "TAB_CREATE_FAILED" : null)
+        });
+        try {
+            const startRes = await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: [
+                    {
+                        id: "l1",
+                        className: "8-А",
+                        displayTitle: "8-А · Информатика",
+                        launchUrl: "https://evil.example/composer3/lesson/1111/management"
+                    },
+                    {
+                        id: "l2",
+                        className: "8-Б",
+                        displayTitle: "8-Б · Информатика",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/2222/management",
+                        pickedBySmartPick: true,
+                        scenarioTitle: "Сценарий 2"
+                    },
+                    {
+                        id: "l3",
+                        className: "8-В",
+                        displayTitle: "8-В · Информатика",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/3333/management"
+                    },
+                    {
+                        id: "l4",
+                        className: "8-Г",
+                        displayTitle: "8-Г · Информатика",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/4444/management"
+                    }
+                ]
+            });
+            assert.equal(startRes.ok, true);
+            assert.equal(startRes.state.currentIndex, 1);
+
+            // Имитируем завершение 10-минутного таймера урока l2 -> переход пропускает l3 (TAB_CREATE_FAILED) и стартует l4
+            const st = ctx.env.localStore.get("meshLessonsRunState");
+            st.lessonEndsAt = Date.now() - 1000;
+            ctx.env.localStore.set("meshLessonsRunState", st);
+            await ctx.sandbox.tickLessonsRun({ allowBgTab: true });
+
+            const midState = ctx.env.localStore.get("meshLessonsRunState");
+            assert.equal(midState.currentIndex, 3);
+            assert.equal(midState.completedCount, 1);
+
+            // Останавливаем очередь до завершения l4
+            const stopRes = await ctx.dispatchMessage({ action: "lessons_run:stop" });
+            assert.equal(stopRes.ok, true);
+
+            const history = ctx.env.localStore.get("reportHistory");
+            assert.equal(history.length, 1);
+            const rep = history[0];
+            assert.equal(rep.summaryStats.total, 4);
+            assert.equal(rep.summaryStats.conducted, 1);
+            assert.equal(rep.summaryStats.failed, 2);
+            assert.equal(rep.summaryStats.skipped, 1);
+            assert.equal(rep.summaryStats.added, 1);
+
+            assert.equal(rep.lessons[0].openFailed, true);
+            assert.equal(rep.lessons[0].errorReason, "DISALLOWED_ORIGIN");
+            assert.ok(rep.lessons[0].status.startsWith("Ошибка открытия"));
+            assert.equal(rep.lessons[0].scenarioAdded, false);
+
+            assert.equal(rep.lessons[1].status, "Проведён и добавлен сценарий");
+            assert.equal(rep.lessons[1].scenarioAdded, true);
+
+            assert.equal(rep.lessons[2].openFailed, true);
+            assert.equal(rep.lessons[2].errorReason, "TAB_CREATE_FAILED");
+            assert.ok(rep.lessons[2].status.startsWith("Ошибка открытия"));
+
+            assert.equal(rep.lessons[3].status, "Пропущен");
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // Тест 9 (R-015): Ошибка chrome.tabs.remove не удаляет запись из реестра, а планирует повтор
+    await runTest("9. R-015: при ошибке removeTabSafe запись остаётся в реестре на ретрай, при успехе удаляется", async () => {
+        const now = Date.now();
+        const sessionId = "sess_retry_test";
+        let failRemove = true;
+        const ctx = loadBackground({
+            initialSession: { meshBrowserSessionId: sessionId },
+            initialTabs: [
+                { id: 91, active: false, url: "https://uchebnik.mos.ru/composer3/lesson/7777/management" }
+            ],
+            initialLocal: {
+                meshLessonsPendingCloseTabs: [
+                    {
+                        tabId: 91,
+                        browserSessionId: sessionId,
+                        expectedOrigin: "https://uchebnik.mos.ru",
+                        expectedPathPrefix: "/composer3/lesson/",
+                        expectedMaterialSegment: "7777",
+                        closeAt: now - 1000,
+                        retryCount: 0
+                    }
+                ]
+            },
+            removeTabError: () => (failRemove ? "Tabs cannot be edited right now" : null)
+        });
+        try {
+            await ctx.sandbox.cleanupDueBackgroundTabs({ now });
+            assert.equal(ctx.env.removedTabs.length, 0);
+            const afterFail = ctx.env.localStore.get("meshLessonsPendingCloseTabs");
+            assert.equal(afterFail.length, 1);
+            assert.equal(afterFail[0].retryCount, 1);
+            assert.ok(afterFail[0].closeAt > now);
+            assert.equal(afterFail[0].lastRemoveError, "Tabs cannot be edited right now");
+
+            // Повторная попытка после снятия ошибки -> вкладка успешно закрывается и удаляется из реестра
+            failRemove = false;
+            await ctx.sandbox.cleanupDueBackgroundTabs({ now: afterFail[0].closeAt + 100 });
+            assert.deepEqual(ctx.env.removedTabs, [91]);
+            assert.equal(ctx.env.localStore.has("meshLessonsPendingCloseTabs"), false);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // Тест 10 (R-016): Конкурентная инициализация browserSessionId сериализуется
+    await runTest("10. R-016: конкурентные вызовы getOrCreateBrowserSessionId возвращают один ID и пишут в session один раз", async () => {
+        const ctx = loadBackground({ sessionDelayMs: 15 });
+        try {
+            const [s1, s2, s3] = await Promise.all([
+                ctx.sandbox.getOrCreateBrowserSessionId(),
+                ctx.sandbox.getOrCreateBrowserSessionId(),
+                ctx.sandbox.getOrCreateBrowserSessionId()
+            ]);
+            assert.ok(s1 && s1.startsWith("sess_"));
+            assert.equal(s2, s1);
+            assert.equal(s3, s1);
+            assert.equal(ctx.env.getSessionSetCalls(), 1);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // Тест 11 (R-017): Регистрация более поздней вкладки не перезаписывает ранний будильник
+    await runTest("11. R-017: реестр с несколькими вкладками планирует будильник по самому раннему closeAt", async () => {
+        const ctx = loadBackground({
+            initialSession: { meshBrowserSessionId: "sess_multi" },
+            initialTabs: [
+                { id: 301, active: false, url: "https://uchebnik.mos.ru/composer3/lesson/1001/management" },
+                { id: 302, active: false, url: "https://uchebnik.mos.ru/composer3/lesson/1002/management" }
+            ]
+        });
+        try {
+            const v1 = ctx.sandbox.validateScenarioLaunchUrl("https://uchebnik.mos.ru/composer3/lesson/1001/management");
+            const v2 = ctx.sandbox.validateScenarioLaunchUrl("https://uchebnik.mos.ru/composer3/lesson/1002/management");
+
+            await ctx.sandbox.registerPendingCloseTab({ tabId: 301, runId: "r1", validation: v1, holdMs: 5000 });
+            const firstAlarm = ctx.env.createdAlarms[ctx.env.createdAlarms.length - 1];
+
+            await ctx.sandbox.registerPendingCloseTab({ tabId: 302, runId: "r1", validation: v2, holdMs: 30000 });
+            const secondAlarm = ctx.env.createdAlarms[ctx.env.createdAlarms.length - 1];
+
+            // Второй аларм не должен сдвигать срок позже первого (раннего) closeAt
+            assert.equal(secondAlarm.name, "meshLessonsCloseTabs");
+            assert.ok(secondAlarm.info.when <= firstAlarm.info.when + 50);
+
+            // В момент времени после первого closeAt, но до второго -> закрывается только 301, 302 остаётся
+            await ctx.sandbox.cleanupDueBackgroundTabs({ now: firstAlarm.info.when + 1000 });
+            assert.deepEqual(ctx.env.removedTabs, [301]);
+            const remaining = ctx.env.localStore.get("meshLessonsPendingCloseTabs");
+            assert.equal(remaining.length, 1);
+            assert.equal(remaining[0].tabId, 302);
         } finally {
             ctx.cleanup();
         }

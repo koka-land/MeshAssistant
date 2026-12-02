@@ -5,6 +5,8 @@ const LESSONS_CLOSE_TABS_ALARM_NAME = "meshLessonsCloseTabs";
 const BROWSER_SESSION_STORAGE_KEY = "meshBrowserSessionId";
 const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
 const LESSON_BG_TAB_HOLD_MS = 15000; // 15 сек в фоне, чтобы плеер успел зафиксировать старт
+const TAB_CLOSE_RETRY_DELAY_MS = 5000;
+const MAX_TAB_CLOSE_RETRIES = 3;
 
 const ALLOWED_SCENARIO_ORIGINS = new Set(["https://uchebnik.mos.ru"]);
 const ALLOWED_SCENARIO_PATH_PREFIX = "/composer3/lesson/";
@@ -217,6 +219,7 @@ function buildLessonsSnapshot(state, now = Date.now()) {
 }
 
 let fallbackBrowserSessionId = null;
+let browserSessionIdPromise = null;
 let pendingCloseTabsLockChain = Promise.resolve();
 
 function withPendingCloseTabsLock(fn) {
@@ -232,7 +235,7 @@ function generateSessionId(now = Date.now()) {
     return `sess_${now}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function getOrCreateBrowserSessionId() {
+async function initBrowserSessionIdOnce() {
     try {
         if (typeof chrome !== "undefined" && chrome.storage?.session?.get && chrome.storage?.session?.set) {
             const data = await chrome.storage.session.get(BROWSER_SESSION_STORAGE_KEY);
@@ -248,6 +251,16 @@ async function getOrCreateBrowserSessionId() {
         fallbackBrowserSessionId = generateSessionId();
     }
     return fallbackBrowserSessionId;
+}
+
+function getOrCreateBrowserSessionId() {
+    if (!browserSessionIdPromise) {
+        browserSessionIdPromise = initBrowserSessionIdOnce().catch((err) => {
+            browserSessionIdPromise = null;
+            throw err;
+        });
+    }
+    return browserSessionIdPromise;
 }
 
 function extractScenarioMaterialSegment(pathname) {
@@ -330,11 +343,20 @@ function getTabSafe(tabId) {
 function removeTabSafe(tabId) {
     return new Promise((resolve) => {
         if (!tabId || !chrome.tabs?.remove) {
-            resolve(false);
+            resolve({ status: "missing" });
             return;
         }
         chrome.tabs.remove(tabId, () => {
-            resolve(!chrome.runtime.lastError);
+            if (!chrome.runtime.lastError) {
+                resolve({ status: "removed" });
+                return;
+            }
+            const msg = String(chrome.runtime.lastError.message || "");
+            if (/no tab with id/i.test(msg)) {
+                resolve({ status: "missing", error: msg });
+                return;
+            }
+            resolve({ status: "error", error: msg || "TABS_REMOVE_ERROR" });
         });
     });
 }
@@ -352,6 +374,15 @@ function isTabStillOwnedByEntry(tab, entry) {
     return true;
 }
 
+function scheduleNextCloseTabsAlarm(entries, now = Date.now()) {
+    if (!Array.isArray(entries) || !entries.length) {
+        clearLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME);
+        return;
+    }
+    const earliestCloseAt = Math.min(...entries.map((e) => Number(e.closeAt) || (now + LESSON_BG_TAB_HOLD_MS)));
+    createLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME, { when: Math.max(now + 1000, earliestCloseAt) });
+}
+
 async function untrackPendingCloseTab(tabId) {
     if (tabId === undefined || tabId === null) return;
     await withPendingCloseTabsLock(async () => {
@@ -359,6 +390,7 @@ async function untrackPendingCloseTab(tabId) {
         const filtered = list.filter((e) => e && e.tabId !== tabId);
         if (filtered.length !== list.length) {
             await writePendingCloseTabs(filtered);
+            scheduleNextCloseTabsAlarm(filtered);
         }
     });
 }
@@ -391,17 +423,30 @@ async function cleanupDueBackgroundTabs({ forceRunId = null, now = Date.now() } 
                 continue;
             }
 
-            if (isTabStillOwnedByEntry(tab, entry)) {
-                await removeTabSafe(entry.tabId);
+            // Вмешательство пользователя (вкладка активна или URL изменён) -> снимаем с автозакрытия
+            if (!isTabStillOwnedByEntry(tab, entry)) {
+                continue;
             }
-            // В любом случае (закрыли или пользователь вмешался/ушёл на другой URL) запись из реестра убираем
+
+            // R-015: различаем успешное удаление, отсутствие вкладки и неопределённую ошибку Chrome
+            const removeRes = await removeTabSafe(entry.tabId);
+            if (removeRes.status === "removed" || removeRes.status === "missing") {
+                continue;
+            }
+
+            const nextRetryCount = (Number(entry.retryCount) || 0) + 1;
+            if (nextRetryCount <= MAX_TAB_CLOSE_RETRIES) {
+                remaining.push({
+                    ...entry,
+                    retryCount: nextRetryCount,
+                    lastRemoveError: removeRes.error || "TABS_REMOVE_ERROR",
+                    closeAt: now + TAB_CLOSE_RETRY_DELAY_MS
+                });
+            }
         }
 
         await writePendingCloseTabs(remaining);
-        if (remaining.length) {
-            const nextCloseAt = Math.min(...remaining.map((e) => Number(e.closeAt) || (now + LESSON_BG_TAB_HOLD_MS)));
-            createLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME, { when: Math.max(now + 1000, nextCloseAt) });
-        }
+        scheduleNextCloseTabsAlarm(remaining, now);
     });
 }
 
@@ -418,7 +463,8 @@ async function registerPendingCloseTab({ tabId, runId = null, lessonId = null, v
         expectedPathPrefix: ALLOWED_SCENARIO_PATH_PREFIX,
         expectedMaterialSegment: validation.materialSegment,
         openedAt: now,
-        closeAt
+        closeAt,
+        retryCount: 0
     };
 
     await withPendingCloseTabsLock(async () => {
@@ -426,9 +472,10 @@ async function registerPendingCloseTab({ tabId, runId = null, lessonId = null, v
         const filtered = list.filter((e) => e && e.tabId !== tabId);
         filtered.push(entry);
         await writePendingCloseTabs(filtered);
+        // R-017: планируем будильник по самому раннему closeAt среди всех записей
+        scheduleNextCloseTabsAlarm(filtered, now);
     });
 
-    createLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME, { when: closeAt });
     setTimeout(() => {
         cleanupDueBackgroundTabs().catch(() => {});
     }, holdMs);
@@ -495,22 +542,42 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
     const runId = state?.runId || null;
     const incomingRevision = Number(state?.revision) || 0;
 
-    const lessons = queue.map((lesson, idx) => {
-        const isDone = idx < completedCount;
-        const scenarioAdded = isDone && Boolean(lesson.pickedBySmartPick);
+    const hasExplicitCompletedFlags = queue.some((l) => l && l.completed === true);
+    let legacyCompletedRemaining = Math.max(0, Number(completedCount) || 0);
+
+    const lessons = queue.map((lesson) => {
+        const isOpenFailed = Boolean(lesson?.openFailed);
+        let isDone = false;
+        if (!isOpenFailed) {
+            if (hasExplicitCompletedFlags) {
+                isDone = Boolean(lesson?.completed);
+            } else if (legacyCompletedRemaining > 0) {
+                isDone = true;
+                legacyCompletedRemaining -= 1;
+            }
+        }
+        const scenarioAdded = isDone && Boolean(lesson?.pickedBySmartPick);
+        const errorReason = isOpenFailed ? (lesson?.errorReason || "OPEN_TAB_FAILED") : "";
         return {
-            startTime: lesson.startTime || "",
-            endTime: lesson.endTime || "",
-            className: lesson.className || "Без названия",
-            subjectName: lesson.subjectName || "",
-            displayTitle: lesson.displayTitle || "",
+            startTime: lesson?.startTime || "",
+            endTime: lesson?.endTime || "",
+            className: lesson?.className || "Без названия",
+            subjectName: lesson?.subjectName || "",
+            displayTitle: lesson?.displayTitle || "",
             scenarioAdded,
-            scenarioTitle: lesson.scenarioTitle || "",
-            status: !isDone
-                ? "Пропущен"
-                : (scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён")
+            scenarioTitle: lesson?.scenarioTitle || "",
+            ...(isOpenFailed ? { openFailed: true, errorReason } : {}),
+            status: isOpenFailed
+                ? `Ошибка открытия (${errorReason})`
+                : (!isDone
+                    ? "Пропущен"
+                    : (scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён"))
         };
     });
+
+    const actualConducted = lessons.filter((l) => !l.openFailed && l.status !== "Пропущен").length;
+    const actualFailed = lessons.filter((l) => l.openFailed).length;
+    const actualSkipped = Math.max(0, lessons.length - actualConducted - actualFailed);
 
     const report = {
         id: String(Date.now()),
@@ -523,9 +590,10 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
         stopped: Boolean(stopped),
         summaryStats: {
             total: lessons.length,
-            conducted: completedCount,
+            conducted: actualConducted,
             added: lessons.filter(l => l.scenarioAdded).length,
-            skipped: Math.max(0, lessons.length - completedCount),
+            failed: actualFailed,
+            skipped: actualSkipped,
             stopped: Boolean(stopped)
         },
         lessons
@@ -586,14 +654,22 @@ async function finishEntireRun(state, completedCount) {
 async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true } = {}) {
     const queue = Array.isArray(state.queue) ? state.queue : [];
     const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-    let nextIdx = (Number(state.currentIndex) || 0) + 1;
-    let completedCount = (Number(state.completedCount) || 0) + 1;
+    const prevIdx = Number(state.currentIndex) || 0;
+    let completedCount = Number(state.completedCount) || 0;
+    if (queue[prevIdx] && !queue[prevIdx].openFailed) {
+        queue[prevIdx].completed = true;
+        completedCount += 1;
+    }
+    let nextIdx = prevIdx + 1;
 
     while (nextIdx < queue.length) {
-        const slotEndAt = Number(state.lessonEndsAt || now) + (nextIdx - (Number(state.currentIndex) || 0)) * durationSec * 1000;
+        const slotEndAt = Number(state.lessonEndsAt || now) + (nextIdx - prevIdx) * durationSec * 1000;
         if (now >= slotEndAt) {
+            if (queue[nextIdx] && !queue[nextIdx].openFailed) {
+                queue[nextIdx].completed = true;
+                completedCount += 1;
+            }
             nextIdx += 1;
-            completedCount += 1;
         } else {
             break;
         }
