@@ -7,6 +7,28 @@ const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
 const LESSON_BG_TAB_HOLD_MS = 15000; // 15 сек в фоне, чтобы плеер успел зафиксировать старт
 const TAB_CLOSE_RETRY_DELAY_MS = 5000;
 const MAX_TAB_CLOSE_RETRIES = 3;
+const LONG_ABSENCE_THRESHOLD_MS = 30 * 60 * 1000; // 30 минут — длительное отсутствие браузера/ПК
+
+const LESSON_ITEM_STATES = Object.freeze({
+    PENDING: "pending",
+    OPENING: "opening",
+    RUNNING: "running",
+    PAUSED: "paused",
+    TIMER_COMPLETED: "timer_completed",
+    OPEN_FAILED: "open_failed",
+    SKIPPED: "skipped",
+    STOPPED: "stopped",
+    INTERRUPTED_UNKNOWN: "interrupted_unknown"
+});
+
+const RUN_STATUSES = Object.freeze({
+    RUNNING: "running",
+    PAUSED: "paused",
+    AWAITING_RESUME: "awaiting_resume",
+    STOPPED: "stopped",
+    FAILED: "failed",
+    COMPLETED: "completed"
+});
 
 const ALLOWED_SCENARIO_ORIGINS = new Set(["https://uchebnik.mos.ru"]);
 const ALLOWED_SCENARIO_PATH_PREFIX = "/composer3/lesson/";
@@ -98,7 +120,11 @@ function nextRevision(state) {
 
 function isRunStateActive(state) {
     if (!state) return false;
-    return state.status === "running" || state.status === "paused" || state.status === "awaiting_resume";
+    return (
+        state.status === RUN_STATUSES.RUNNING ||
+        state.status === RUN_STATUSES.PAUSED ||
+        state.status === RUN_STATUSES.AWAITING_RESUME
+    );
 }
 
 function formatLessonsCountdown(sec) {
@@ -124,9 +150,104 @@ function clearLessonsAlarmSafe(name) {
     } catch {}
 }
 
+function normalizeQueueItem(rawItem = {}, { hasLegacyCompleted = false } = {}) {
+    const item = rawItem && typeof rawItem === "object" ? { ...rawItem } : {};
+    const hasExplicitLaunch = typeof item.launchOpened === "boolean";
+    const hasExplicitTimer = typeof item.timerCompleted === "boolean";
+
+    let launchOpened = hasExplicitLaunch ? item.launchOpened : false;
+    let timerCompleted = hasExplicitTimer ? item.timerCompleted : false;
+    let state = item.state;
+
+    if (item.openFailed === true) {
+        launchOpened = false;
+        timerCompleted = false;
+        state = LESSON_ITEM_STATES.OPEN_FAILED;
+    } else if (!hasExplicitLaunch && !hasExplicitTimer) {
+        // Безопасная миграция старого состояния без выдумывания достоверных фактов запуска
+        if (hasLegacyCompleted || item.completed === true) {
+            launchOpened = true;
+            timerCompleted = true;
+            state = LESSON_ITEM_STATES.TIMER_COMPLETED;
+        } else {
+            launchOpened = false;
+            timerCompleted = false;
+            state = LESSON_ITEM_STATES.PENDING;
+        }
+    } else {
+        if (timerCompleted && !launchOpened) {
+            // Завершение таймера без подтверждённого открытия вкладки недопустимо
+            timerCompleted = false;
+        }
+        if (!state || !Object.values(LESSON_ITEM_STATES).includes(state)) {
+            if (timerCompleted) {
+                state = LESSON_ITEM_STATES.TIMER_COMPLETED;
+            } else if (launchOpened) {
+                state = LESSON_ITEM_STATES.RUNNING;
+            } else {
+                state = LESSON_ITEM_STATES.PENDING;
+            }
+        }
+    }
+
+    const openFailed = state === LESSON_ITEM_STATES.OPEN_FAILED || Boolean(item.openFailed);
+    const errorReason = openFailed ? (item.errorReason || "OPEN_TAB_FAILED") : "";
+
+    return {
+        ...item,
+        state,
+        launchOpened,
+        timerCompleted,
+        completed: timerCompleted,
+        openFailed,
+        ...(openFailed ? { errorReason } : {})
+    };
+}
+
+function migrateLessonsRunState(rawState) {
+    if (!rawState || typeof rawState !== "object") return null;
+    const rawQueue = Array.isArray(rawState.queue) ? rawState.queue : [];
+    const legacyCompletedCount = Math.max(0, Number(rawState.completedCount) || 0);
+    const hasExplicitItemFlags = rawQueue.some(
+        (q) => q && (typeof q.launchOpened === "boolean" || typeof q.timerCompleted === "boolean")
+    );
+
+    let legacyRemaining = hasExplicitItemFlags ? 0 : legacyCompletedCount;
+    const queue = rawQueue.map((item) => {
+        const allowLegacyDone = legacyRemaining > 0 && !item?.openFailed;
+        const normalized = normalizeQueueItem(item, { hasLegacyCompleted: allowLegacyDone });
+        if (allowLegacyDone) {
+            legacyRemaining -= 1;
+        }
+        return normalized;
+    });
+
+    const completedCount = typeof rawState.completedCount === "number" && hasExplicitItemFlags
+        ? rawState.completedCount
+        : queue.filter((q) => q.timerCompleted === true && q.launchOpened === true).length;
+    const isPausedFlag = Boolean(rawState.paused) || rawState.status === RUN_STATUSES.PAUSED;
+
+    let status = rawState.status;
+    if (!status || !Object.values(RUN_STATUSES).includes(status)) {
+        status = isPausedFlag ? RUN_STATUSES.PAUSED : RUN_STATUSES.RUNNING;
+    }
+
+    return {
+        ...rawState,
+        status,
+        paused: status === RUN_STATUSES.PAUSED || Boolean(rawState.paused),
+        completedCount,
+        currentIndex: Math.max(0, Math.min(Math.max(0, queue.length - 1), Number(rawState.currentIndex) || 0)),
+        durationSec: Number(rawState.durationSec) || LESSON_TIMER_SECONDS,
+        revision: Number(rawState.revision) || 1,
+        queue
+    };
+}
+
 async function readLessonsRunState() {
     const data = await chrome.storage.local.get(LESSONS_RUN_STORAGE_KEY);
-    return data?.[LESSONS_RUN_STORAGE_KEY] || null;
+    const raw = data?.[LESSONS_RUN_STORAGE_KEY] || null;
+    return migrateLessonsRunState(raw);
 }
 
 async function writeLessonsRunState(state) {
@@ -134,8 +255,9 @@ async function writeLessonsRunState(state) {
         await chrome.storage.local.remove(LESSONS_RUN_STORAGE_KEY);
         return null;
     }
-    await chrome.storage.local.set({ [LESSONS_RUN_STORAGE_KEY]: state });
-    return state;
+    const normalized = migrateLessonsRunState(state);
+    await chrome.storage.local.set({ [LESSONS_RUN_STORAGE_KEY]: normalized });
+    return normalized;
 }
 
 async function hasFinalizedReportForRun(runId) {
@@ -170,7 +292,7 @@ function computeRemainingSeconds(state, now = Date.now()) {
     const durationSec = Number(state?.durationSec) || LESSON_TIMER_SECONDS;
     if (!state) return durationSec;
 
-    if (state.paused) {
+    if (state.paused || state.status === RUN_STATUSES.PAUSED || state.status === RUN_STATUSES.AWAITING_RESUME) {
         return Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
     }
 
@@ -201,6 +323,15 @@ function buildLessonsSnapshot(state, now = Date.now()) {
         ? (remainingSec === 0 ? 100 : Math.min(99, Math.round((elapsed / durationSec) * 100)))
         : 0;
 
+    let stageLabel = "Урок был начат";
+    if (state.status === RUN_STATUSES.AWAITING_RESUME) {
+        stageLabel = "Ожидает возобновления после перезапуска";
+    } else if (state.paused || state.status === RUN_STATUSES.PAUSED) {
+        stageLabel = "На паузе · урок начат";
+    } else if (remainingSec === 0) {
+        stageLabel = "Урок был завершён";
+    }
+
     return {
         active: isRunStateActive(state),
         state: {
@@ -211,9 +342,7 @@ function buildLessonsSnapshot(state, now = Date.now()) {
             counterText: `Таймер: ${formatLessonsCountdown(remainingSec)}`,
             percent,
             classLabel: current ? `${current.displayTitle} (${idx + 1}/${total})` : "",
-            stageLabel: state.paused
-                ? "На паузе · урок начат"
-                : (remainingSec === 0 ? "Урок был завершён" : "Урок был начат")
+            stageLabel
         }
     };
 }
@@ -268,7 +397,6 @@ function extractScenarioMaterialSegment(pathname) {
         return "";
     }
     const segments = pathname.split("/").filter(Boolean);
-    // /composer3/lesson/<materialId>/... -> segments: ["composer3", "lesson", "<materialId>", ...]
     return segments[0] === "composer3" && segments[1] === "lesson" && segments[2]
         ? segments[2]
         : "";
@@ -442,6 +570,14 @@ async function cleanupDueBackgroundTabs({ forceRunId = null, now = Date.now() } 
                     lastRemoveError: removeRes.error || "TABS_REMOVE_ERROR",
                     closeAt: now + TAB_CLOSE_RETRY_DELAY_MS
                 });
+            } else if (typeof console !== "undefined" && typeof console.warn === "function") {
+                console.warn("[MeshAssistant][MA-002C] Exhausted background tab close retries", {
+                    tabId: entry.tabId,
+                    runId: entry.runId || null,
+                    lessonId: entry.lessonId ?? null,
+                    retries: Number(entry.retryCount) || 0,
+                    errorCode: "TAB_CLOSE_RETRIES_EXHAUSTED"
+                });
             }
         }
 
@@ -472,7 +608,6 @@ async function registerPendingCloseTab({ tabId, runId = null, lessonId = null, v
         const filtered = list.filter((e) => e && e.tabId !== tabId);
         filtered.push(entry);
         await writePendingCloseTabs(filtered);
-        // R-017: планируем будильник по самому раннему closeAt среди всех записей
         scheduleNextCloseTabsAlarm(filtered, now);
     });
 
@@ -537,45 +672,57 @@ async function ensureLessonsLoopRunning() {
     createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, { periodInMinutes: 1 });
 }
 
-async function saveLessonsReport(state, { completedCount = 0, stopped = false, finalized = true } = {}) {
-    const queue = Array.isArray(state?.queue) ? state.queue : [];
-    const runId = state?.runId || null;
-    const incomingRevision = Number(state?.revision) || 0;
+function isLessonConducted(lesson) {
+    if (!lesson || typeof lesson !== "object") return false;
+    if (lesson.openFailed === true || lesson.state === LESSON_ITEM_STATES.OPEN_FAILED) return false;
+    return lesson.launchOpened === true && lesson.timerCompleted === true;
+}
 
-    const hasExplicitCompletedFlags = queue.some((l) => l && l.completed === true);
-    let legacyCompletedRemaining = Math.max(0, Number(completedCount) || 0);
+async function saveLessonsReport(state, { completedCount = 0, stopped = false, finalized = true } = {}) {
+    const rawQueue = Array.isArray(state?.queue) ? state.queue : [];
+    const hasExplicitItemFlags = rawQueue.some(
+        (q) => q && (typeof q.launchOpened === "boolean" || typeof q.timerCompleted === "boolean")
+    );
+    const stateForMigration = (!hasExplicitItemFlags && state && typeof state === "object")
+        ? { ...state, completedCount: Number(completedCount) || Number(state.completedCount) || 0 }
+        : state;
+    const normalizedState = migrateLessonsRunState(stateForMigration) || {};
+    const queue = Array.isArray(normalizedState.queue) ? normalizedState.queue : [];
+    const runId = normalizedState.runId || null;
+    const incomingRevision = Number(normalizedState.revision) || 0;
 
     const lessons = queue.map((lesson) => {
-        const isOpenFailed = Boolean(lesson?.openFailed);
-        let isDone = false;
-        if (!isOpenFailed) {
-            if (hasExplicitCompletedFlags) {
-                isDone = Boolean(lesson?.completed);
-            } else if (legacyCompletedRemaining > 0) {
-                isDone = true;
-                legacyCompletedRemaining -= 1;
-            }
-        }
+        const isOpenFailed = Boolean(lesson?.openFailed || lesson?.state === LESSON_ITEM_STATES.OPEN_FAILED);
+        const isDone = isLessonConducted(lesson);
         const scenarioAdded = isDone && Boolean(lesson?.pickedBySmartPick);
         const errorReason = isOpenFailed ? (lesson?.errorReason || "OPEN_TAB_FAILED") : "";
+
+        let status = "Пропущен";
+        if (isOpenFailed) {
+            status = `Ошибка открытия (${errorReason})`;
+        } else if (lesson?.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
+            status = "Прервано (состояние неизвестно)";
+        } else if (isDone) {
+            status = scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён";
+        }
+
         return {
             startTime: lesson?.startTime || "",
             endTime: lesson?.endTime || "",
             className: lesson?.className || "Без названия",
             subjectName: lesson?.subjectName || "",
             displayTitle: lesson?.displayTitle || "",
+            state: lesson?.state || LESSON_ITEM_STATES.PENDING,
+            launchOpened: Boolean(lesson?.launchOpened),
+            timerCompleted: Boolean(lesson?.timerCompleted),
             scenarioAdded,
             scenarioTitle: lesson?.scenarioTitle || "",
             ...(isOpenFailed ? { openFailed: true, errorReason } : {}),
-            status: isOpenFailed
-                ? `Ошибка открытия (${errorReason})`
-                : (!isDone
-                    ? "Пропущен"
-                    : (scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён"))
+            status
         };
     });
 
-    const actualConducted = lessons.filter((l) => !l.openFailed && l.status !== "Пропущен").length;
+    const actualConducted = lessons.filter((l) => l.launchOpened && l.timerCompleted && !l.openFailed).length;
     const actualFailed = lessons.filter((l) => l.openFailed).length;
     const actualSkipped = Math.max(0, lessons.length - actualConducted - actualFailed);
 
@@ -607,8 +754,6 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
         if (existingIdx >= 0) {
             const existing = history[existingIdx];
             const existingRevision = Number(existing?.revision) || 0;
-            // Защита окончательного отчёта и идемпотентность по runId:
-            // не дублируем запись и не перезаписываем финализированный или более свежий отчёт устаревшим состоянием.
             if (existing?.finalized === true || incomingRevision <= existingRevision) {
                 return existing.id;
             }
@@ -628,13 +773,21 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
 }
 
 async function finishEntireRun(state, completedCount) {
+    const normalized = migrateLessonsRunState(state);
+    const actualCompleted = normalized.queue.filter(isLessonConducted).length;
+    const finalCompleted = normalized.queue.some((q) => typeof q.launchOpened === "boolean")
+        ? actualCompleted
+        : (Number(completedCount) || 0);
+
     const finalState = {
-        ...state,
-        revision: nextRevision(state),
+        ...normalized,
+        status: RUN_STATUSES.COMPLETED,
+        completedCount: finalCompleted,
+        revision: nextRevision(normalized),
         updatedAt: Date.now()
     };
     const reportId = await saveLessonsReport(finalState, {
-        completedCount,
+        completedCount: finalCompleted,
         stopped: false,
         finalized: true
     });
@@ -643,103 +796,250 @@ async function finishEntireRun(state, completedCount) {
     broadcastLessonsPanelUpdate({
         type: "finish",
         title: "Урок был завершён",
-        summary: completedCount > 1
-            ? `Все выбранные уроки (${completedCount}) успешно завершены.`
+        summary: finalCompleted > 1
+            ? `Все выбранные уроки (${finalCompleted}) успешно завершены.`
             : "Урок был начат и завершён по 10-минутному таймеру.",
         isError: false,
         reportId
     });
 }
 
-async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true } = {}) {
-    const queue = Array.isArray(state.queue) ? state.queue : [];
-    const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-    const prevIdx = Number(state.currentIndex) || 0;
-    let completedCount = Number(state.completedCount) || 0;
-    if (queue[prevIdx] && !queue[prevIdx].openFailed) {
-        queue[prevIdx].completed = true;
-        completedCount += 1;
-    }
-    let nextIdx = prevIdx + 1;
-
-    while (nextIdx < queue.length) {
-        const slotEndAt = Number(state.lessonEndsAt || now) + (nextIdx - prevIdx) * durationSec * 1000;
-        if (now >= slotEndAt) {
-            if (queue[nextIdx] && !queue[nextIdx].openFailed) {
-                queue[nextIdx].completed = true;
-                completedCount += 1;
-            }
-            nextIdx += 1;
-        } else {
-            break;
+async function findNextOpenableLessonIndex(queue, fromIndex, runId, allowBgTab, bgTabOpenedForIndex) {
+    let idx = fromIndex;
+    while (idx < queue.length) {
+        const item = queue[idx];
+        if (!item) {
+            idx += 1;
+            continue;
         }
+        if (item.openFailed || item.state === LESSON_ITEM_STATES.OPEN_FAILED) {
+            idx += 1;
+            continue;
+        }
+        if (item.launchOpened === true && item.timerCompleted === true) {
+            idx += 1;
+            continue;
+        }
+        if (item.launchOpened === true && (item.state === LESSON_ITEM_STATES.RUNNING || item.state === LESSON_ITEM_STATES.PAUSED)) {
+            return { index: idx, openedNow: false };
+        }
+        if (!allowBgTab) {
+            return { index: -1, openedNow: false, waitingForBgTab: true };
+        }
+
+        const shouldOpenBgTab = bgTabOpenedForIndex !== idx || item.launchOpened !== true;
+        item.state = LESSON_ITEM_STATES.OPENING;
+
+        const openRes = shouldOpenBgTab
+            ? await openLessonTab(item.launchUrl, {
+                active: false,
+                holdMs: LESSON_BG_TAB_HOLD_MS,
+                runId,
+                lessonId: item.id ?? null
+            })
+            : { ok: true, tabId: item.openedTabId ?? null };
+
+        if (!openRes.ok) {
+            item.launchOpened = false;
+            item.timerCompleted = false;
+            item.completed = false;
+            item.openFailed = true;
+            item.errorReason = openRes.error || "OPEN_TAB_FAILED";
+            item.state = LESSON_ITEM_STATES.OPEN_FAILED;
+            idx += 1;
+            continue;
+        }
+
+        item.launchOpened = true;
+        item.openFailed = false;
+        if (openRes.tabId !== undefined) {
+            item.openedTabId = openRes.tabId;
+        }
+        item.state = LESSON_ITEM_STATES.RUNNING;
+        return { index: idx, openedNow: true };
+    }
+    return { index: -1, openedNow: false };
+}
+
+async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true } = {}) {
+    const normalized = migrateLessonsRunState(state);
+    const queue = normalized.queue;
+    const durationSec = Number(normalized.durationSec) || LESSON_TIMER_SECONDS;
+    const prevIdx = Number(normalized.currentIndex) || 0;
+    const currentItem = queue[prevIdx];
+
+    if (currentItem && currentItem.launchOpened === true && !currentItem.openFailed && currentItem.state !== LESSON_ITEM_STATES.OPEN_FAILED) {
+        currentItem.timerCompleted = true;
+        currentItem.completed = true;
+        currentItem.state = LESSON_ITEM_STATES.TIMER_COMPLETED;
     }
 
-    if (nextIdx >= queue.length) {
-        await finishEntireRun(state, completedCount);
+    const completedCount = queue.filter(isLessonConducted).length;
+    const candidateStartIdx = prevIdx + 1;
+
+    if (candidateStartIdx >= queue.length) {
+        await finishEntireRun({ ...normalized, completedCount }, completedCount);
         return null;
     }
 
-    while (nextIdx < queue.length) {
-        const slotStartAt = (Number(state.lessonEndsAt) || now) + (nextIdx - (Number(state.currentIndex) || 0) - 1) * durationSec * 1000;
-        const effectiveStart = Math.min(now, slotStartAt);
-        const effectiveEnd = effectiveStart + durationSec * 1000;
-        const nextLesson = queue[nextIdx];
-        const shouldOpenBgTab = Boolean(allowBgTab && state.bgTabOpenedForIndex !== nextIdx);
+    const picked = await findNextOpenableLessonIndex(
+        queue,
+        candidateStartIdx,
+        normalized.runId || null,
+        allowBgTab,
+        normalized.bgTabOpenedForIndex
+    );
 
-        if (shouldOpenBgTab) {
-            const openRes = await openLessonTab(nextLesson?.launchUrl, {
-                active: false,
-                holdMs: LESSON_BG_TAB_HOLD_MS,
-                runId: state.runId || null,
-                lessonId: nextLesson?.id ?? null
-            });
-            if (!openRes.ok) {
-                nextLesson.openFailed = true;
-                nextLesson.errorReason = openRes.error;
-                nextIdx += 1;
-                continue;
-            }
-        }
-
-        const nextState = {
-            ...state,
-            revision: nextRevision(state),
-            updatedAt: now,
-            currentIndex: nextIdx,
+    if (picked.waitingForBgTab) {
+        const waitingState = {
+            ...normalized,
             completedCount,
-            paused: false,
-            remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
-            lessonStartedAt: effectiveStart,
-            lessonEndsAt: effectiveEnd,
-            ...(shouldOpenBgTab ? { bgTabOpenedForIndex: nextIdx } : {})
+            remainingSec: 0,
+            revision: nextRevision(normalized),
+            updatedAt: now
         };
-        await writeLessonsRunState(nextState);
-
-        const snap = buildLessonsSnapshot(nextState, now);
-        broadcastLessonsPanelUpdate({
-            type: "progress",
-            className: snap.state.classLabel,
-            studentName: "Урок был начат",
-            counterText: snap.state.counterText,
-            percent: snap.state.percent
-        });
-        return nextState;
+        await writeLessonsRunState(waitingState);
+        return null;
     }
 
-    await finishEntireRun(state, completedCount);
-    return null;
+    if (picked.index < 0) {
+        await finishEntireRun({ ...normalized, completedCount }, completedCount);
+        return null;
+    }
+
+    const nextIdx = picked.index;
+    const slotStartAt = (Number(normalized.lessonEndsAt) || now) + (nextIdx - prevIdx - 1) * durationSec * 1000;
+    const effectiveStart = Math.min(now, slotStartAt);
+    const effectiveEnd = effectiveStart + durationSec * 1000;
+
+    const nextState = {
+        ...normalized,
+        status: RUN_STATUSES.RUNNING,
+        revision: nextRevision(normalized),
+        updatedAt: now,
+        currentIndex: nextIdx,
+        completedCount,
+        paused: false,
+        remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
+        lessonStartedAt: effectiveStart,
+        lessonEndsAt: effectiveEnd,
+        ...(picked.openedNow ? { bgTabOpenedForIndex: nextIdx } : {})
+    };
+    await writeLessonsRunState(nextState);
+
+    const snap = buildLessonsSnapshot(nextState, now);
+    broadcastLessonsPanelUpdate({
+        type: "progress",
+        className: snap.state.classLabel,
+        studentName: "Урок был начат",
+        counterText: snap.state.counterText,
+        percent: snap.state.percent
+    });
+    return nextState;
+}
+
+async function reconcileStateAfterRestart(state, now = Date.now()) {
+    const normalized = migrateLessonsRunState(state);
+    if (!normalized) return null;
+
+    const queue = normalized.queue;
+    const durationSec = Number(normalized.durationSec) || LESSON_TIMER_SECONDS;
+    const idx = Math.max(0, Math.min(Math.max(0, queue.length - 1), Number(normalized.currentIndex) || 0));
+    const currentItem = queue[idx] || null;
+    const lastActivityAt = Number(normalized.updatedAt || normalized.lessonStartedAt || normalized.createdAt || 0);
+    const absenceMs = lastActivityAt > 0 ? Math.max(0, now - lastActivityAt) : 0;
+
+    // Прерванная операция открытия (между созданием/попыткой вкладки и сохранением состояния) -> interrupted_unknown
+    if (currentItem && currentItem.state === LESSON_ITEM_STATES.OPENING && !currentItem.launchOpened) {
+        currentItem.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+        currentItem.interruptedReason = "INTERRUPTED_DURING_OPEN";
+    }
+
+    // Длительное отсутствие браузера/ПК: не воспроизводим уроки задним числом
+    if (normalized.status === RUN_STATUSES.RUNNING && absenceMs >= LONG_ABSENCE_THRESHOLD_MS) {
+        if (currentItem && currentItem.launchOpened === true && !currentItem.openFailed && !currentItem.timerCompleted) {
+            currentItem.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+            currentItem.interruptedReason = "LONG_ABSENCE_DURING_RUN";
+        }
+        for (let i = idx + 1; i < queue.length; i++) {
+            const item = queue[i];
+            if (!item || item.openFailed || item.timerCompleted) continue;
+            if (!item.launchOpened) {
+                item.state = LESSON_ITEM_STATES.SKIPPED;
+                item.skippedReason = "LONG_ABSENCE_EXPIRED";
+            }
+        }
+        const completedCount = queue.filter(isLessonConducted).length;
+        const awaitingState = {
+            ...normalized,
+            status: RUN_STATUSES.AWAITING_RESUME,
+            paused: true,
+            completedCount,
+            remainingSec: Math.max(0, Math.min(durationSec, Number(normalized.remainingSec) ?? durationSec)),
+            lessonEndsAt: null,
+            reconciledAt: now,
+            revision: nextRevision(normalized),
+            updatedAt: now
+        };
+        await writeLessonsRunState(awaitingState);
+        return awaitingState;
+    }
+
+    // Если при перезапуске активный элемент был в состоянии OPENING с неизвестным исходом — переводим в AWAITING_RESUME без старта таймера
+    if (currentItem && currentItem.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
+        const completedCount = queue.filter(isLessonConducted).length;
+        const awaitingState = {
+            ...normalized,
+            status: RUN_STATUSES.AWAITING_RESUME,
+            paused: true,
+            completedCount,
+            remainingSec: Math.max(0, Math.min(durationSec, Number(normalized.remainingSec) ?? durationSec)),
+            lessonEndsAt: null,
+            reconciledAt: now,
+            revision: nextRevision(normalized),
+            updatedAt: now
+        };
+        await writeLessonsRunState(awaitingState);
+        return awaitingState;
+    }
+
+    return normalized;
 }
 
 async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
     await cleanupDueBackgroundTabs().catch(() => {});
     let state = await readActiveLessonsRunState();
-    if (!state || state.status !== "running") {
+    if (!state) {
         stopLessonsLoopIfIdle(false);
         return;
     }
 
     const now = Date.now();
+    state = await reconcileStateAfterRestart(state, now);
+    if (!state) {
+        stopLessonsLoopIfIdle(false);
+        return;
+    }
+
+    if (state.status === RUN_STATUSES.AWAITING_RESUME) {
+        const snap = buildLessonsSnapshot(state, now);
+        broadcastLessonsPanelUpdate({
+            type: "paused",
+            isPaused: true,
+            awaitingResume: true,
+            className: snap.state.classLabel,
+            studentName: snap.state.stageLabel,
+            counterText: snap.state.counterText,
+            percent: snap.state.percent
+        });
+        return;
+    }
+
+    if (state.status !== RUN_STATUSES.RUNNING) {
+        stopLessonsLoopIfIdle(false);
+        return;
+    }
+
     let snap = buildLessonsSnapshot(state, now);
 
     if (state.paused) {
@@ -754,7 +1054,7 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
         return;
     }
 
-    while (state && state.status === "running" && computeRemainingSeconds(state, now) <= 0) {
+    while (state && state.status === RUN_STATUSES.RUNNING && computeRemainingSeconds(state, now) <= 0) {
         state = await advanceLessonsQueue(state, now, { allowBgTab });
         if (!state) return;
     }
@@ -1106,7 +1406,6 @@ async function pickScenarioForLesson({
     const allUuids = flatLessons.flatMap((l) => l.scripts.map((s) => s.uuid));
     await resolveKtpMaterialsByUuids(allUuids);
 
-    // 1. Прямой обычный сценарий из самого урока в КТП
     if (targetLesson) {
         const directCandidates = [];
         for (const s of targetLesson.scripts) {
@@ -1126,7 +1425,6 @@ async function pickScenarioForLesson({
         }
     }
 
-    // 2. Поиск по Библиотеке МЭШ (ДЕ -> текст, классы: свой -> +1,+2 -> любой)
     if (effectiveName || effectiveDidacticIds.length) {
         const libScenario = await searchLibraryCascade({
             lessonName: effectiveName,
@@ -1144,7 +1442,6 @@ async function pickScenarioForLesson({
         }
     }
 
-    // 3. Фолбэк на КТП: тематический сценарий урока или соседний сценарий в том же модуле
     if (targetLesson) {
         const ktpFallback = [];
         for (const s of targetLesson.scripts) {
@@ -1183,9 +1480,12 @@ async function pickScenarioForLesson({
 withRunStateLock(async () => {
     await cleanupDueBackgroundTabs().catch(() => {});
     const state = await readActiveLessonsRunState();
-    if (state && state.status === "running") {
-        await ensureLessonsLoopRunning();
-        await tickLessonsRunUnlocked({ allowBgTab: false });
+    if (state && state.status === RUN_STATUSES.RUNNING) {
+        const reconciled = await reconcileStateAfterRestart(state, Date.now());
+        if (reconciled && reconciled.status === RUN_STATUSES.RUNNING) {
+            await ensureLessonsLoopRunning();
+            await tickLessonsRunUnlocked({ allowBgTab: false });
+        }
     }
 }).catch(() => {});
 
@@ -1307,18 +1607,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    const queue = Array.isArray(msg.queue) ? msg.queue : [];
-                    if (!queue.length) {
+                    const rawQueue = Array.isArray(msg.queue) ? msg.queue : [];
+                    if (!rawQueue.length) {
                         sendResponse?.({ ok: false, error: "Очередь уроков пуста" });
                         return;
                     }
 
+                    const queue = rawQueue.map((item) => ({
+                        ...(item && typeof item === "object" ? item : {}),
+                        state: LESSON_ITEM_STATES.PENDING,
+                        launchOpened: false,
+                        timerCompleted: false,
+                        completed: false,
+                        openFailed: false
+                    }));
+
                     const now = Date.now();
                     const runId = generateRunId(now);
                     let startIdx = -1;
+                    let openedTabId = null;
                     let lastOpenError = "NO_LAUNCH_URL";
 
                     for (let i = 0; i < queue.length; i++) {
+                        queue[i].state = LESSON_ITEM_STATES.OPENING;
                         const openRes = await openLessonTab(queue[i]?.launchUrl, {
                             active: false,
                             holdMs: LESSON_BG_TAB_HOLD_MS,
@@ -1327,10 +1638,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         });
                         if (openRes.ok) {
                             startIdx = i;
+                            openedTabId = openRes.tabId ?? null;
+                            queue[i].launchOpened = true;
+                            queue[i].openedTabId = openedTabId;
+                            queue[i].state = LESSON_ITEM_STATES.RUNNING;
                             break;
                         }
+                        queue[i].launchOpened = false;
+                        queue[i].timerCompleted = false;
+                        queue[i].completed = false;
                         queue[i].openFailed = true;
                         queue[i].errorReason = openRes.error;
+                        queue[i].state = LESSON_ITEM_STATES.OPEN_FAILED;
                         lastOpenError = openRes.error;
                     }
 
@@ -1340,7 +1659,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             revision: 1,
                             createdAt: now,
                             updatedAt: now,
-                            status: "failed",
+                            status: RUN_STATUSES.FAILED,
                             queue
                         };
                         const reportId = await saveLessonsReport(failedState, {
@@ -1369,7 +1688,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         revision: 1,
                         createdAt: now,
                         updatedAt: now,
-                        status: "running",
+                        status: RUN_STATUSES.RUNNING,
                         paused: false,
                         completedCount: 0,
                         currentIndex: startIdx,
@@ -1400,15 +1719,44 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:state") {
                 await withRunStateLock(async () => {
-                    const state = await readActiveLessonsRunState();
-                    if (state && state.status === "running") {
-                        await ensureLessonsLoopRunning();
-                        await tickLessonsRunUnlocked({ allowBgTab: false });
-                        const fresh = await readActiveLessonsRunState();
-                        sendResponse?.({ ok: true, ...buildLessonsSnapshot(fresh) });
+                    const now = Date.now();
+                    let state = await readActiveLessonsRunState();
+                    if (!state) {
+                        sendResponse?.({ ok: true, ...buildLessonsSnapshot(null, now) });
                         return;
                     }
-                    sendResponse?.({ ok: true, ...buildLessonsSnapshot(state) });
+
+                    state = await reconcileStateAfterRestart(state, now);
+
+                    if (state.status === RUN_STATUSES.AWAITING_RESUME) {
+                        sendResponse?.({ ok: true, ...buildLessonsSnapshot(state, now) });
+                        return;
+                    }
+
+                    if (state.status === RUN_STATUSES.RUNNING && !state.paused && computeRemainingSeconds(state, now) <= 0) {
+                        // Отмечаем завершение таймера для открытого элемента, но не засчитываем в completedCount до штатного advanceLessonsQueue
+                        const idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
+                        const cur = state.queue[idx];
+                        if (cur && cur.launchOpened === true && !cur.openFailed && !cur.timerCompleted) {
+                            cur.timerCompleted = true;
+                            cur.completed = true;
+                            cur.state = LESSON_ITEM_STATES.TIMER_COMPLETED;
+                        }
+                        const updated = {
+                            ...state,
+                            remainingSec: 0,
+                            revision: nextRevision(state),
+                            updatedAt: now
+                        };
+                        await writeLessonsRunState(updated);
+                        sendResponse?.({ ok: true, ...buildLessonsSnapshot(updated, now) });
+                        return;
+                    }
+
+                    if (state.status === RUN_STATUSES.RUNNING) {
+                        await ensureLessonsLoopRunning();
+                    }
+                    sendResponse?.({ ok: true, ...buildLessonsSnapshot(state, now) });
                 });
                 return;
             }
@@ -1416,14 +1764,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (action === "lessons_run:pause") {
                 await withRunStateLock(async () => {
                     const state = await readActiveLessonsRunState();
-                    if (!state || state.status !== "running") {
+                    if (!state || state.status !== RUN_STATUSES.RUNNING) {
                         sendResponse?.({ ok: false });
                         return;
                     }
                     const now = Date.now();
                     const rem = computeRemainingSeconds(state, now);
+                    const idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
+                    if (state.queue[idx] && state.queue[idx].state === LESSON_ITEM_STATES.RUNNING) {
+                        state.queue[idx].state = LESSON_ITEM_STATES.PAUSED;
+                    }
                     const next = {
                         ...state,
+                        status: RUN_STATUSES.PAUSED,
                         revision: nextRevision(state),
                         updatedAt: now,
                         paused: true,
@@ -1447,16 +1800,56 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:resume") {
                 await withRunStateLock(async () => {
-                    const state = await readActiveLessonsRunState();
-                    if (!state || state.status !== "running") {
+                    let state = await readActiveLessonsRunState();
+                    if (!state || (state.status !== RUN_STATUSES.RUNNING && state.status !== RUN_STATUSES.PAUSED && state.status !== RUN_STATUSES.AWAITING_RESUME)) {
                         sendResponse?.({ ok: false });
                         return;
                     }
-                    const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
-                    const rem = Math.max(0, Math.min(durationSec, Number(state.remainingSec) ?? durationSec));
+
                     const now = Date.now();
+                    const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
+                    const wasAwaitingResume = state.status === RUN_STATUSES.AWAITING_RESUME;
+                    let idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
+                    let item = state.queue[idx];
+
+                    // Если текущий элемент был прерван с неопределённым статусом или не открыт — ищем следующий открываемый элемент
+                    if (!item || item.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN || item.openFailed || !item.launchOpened || item.timerCompleted) {
+                        if (item && item.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
+                            item.state = LESSON_ITEM_STATES.SKIPPED;
+                        }
+                        const startSearchIdx = item && item.timerCompleted ? idx + 1 : idx;
+                        const picked = await findNextOpenableLessonIndex(
+                            state.queue,
+                            startSearchIdx,
+                            state.runId || null,
+                            true,
+                            state.bgTabOpenedForIndex
+                        );
+                        if (picked.index < 0) {
+                            await finishEntireRun(state, state.queue.filter(isLessonConducted).length);
+                            sendResponse?.({ ok: true, active: false, state: null });
+                            return;
+                        }
+                        idx = picked.index;
+                        item = state.queue[idx];
+                        if (picked.openedNow) {
+                            state.bgTabOpenedForIndex = idx;
+                        }
+                    }
+
+                    if (item && !item.timerCompleted && !item.openFailed && item.launchOpened) {
+                        item.state = LESSON_ITEM_STATES.RUNNING;
+                    }
+
+                    const rem = wasAwaitingResume
+                        ? durationSec
+                        : Math.max(1, Math.min(durationSec, Number(state.remainingSec) || durationSec));
+
                     const next = {
                         ...state,
+                        status: RUN_STATUSES.RUNNING,
+                        currentIndex: idx,
+                        completedCount: state.queue.filter(isLessonConducted).length,
                         revision: nextRevision(state),
                         updatedAt: now,
                         paused: false,
@@ -1483,15 +1876,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (action === "lessons_run:stop") {
                 await withRunStateLock(async () => {
                     const state = await readActiveLessonsRunState();
-                    const completed = Number(state?.completedCount) || 0;
-                    const total = Array.isArray(state?.queue) ? state.queue.length : 0;
-                    const reportId = state
-                        ? await saveLessonsReport(
-                            { ...state, revision: nextRevision(state), updatedAt: Date.now() },
-                            { completedCount: completed, stopped: true, finalized: true }
-                        )
-                        : null;
-                    if (state?.runId) {
+                    if (!state) {
+                        stopLessonsLoopIfIdle(false);
+                        sendResponse?.({ ok: true, alreadyStopped: true, reportId: null });
+                        return;
+                    }
+
+                    const now = Date.now();
+                    for (const item of state.queue) {
+                        if (!item) continue;
+                        if (item.state === LESSON_ITEM_STATES.OPENING) {
+                            item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+                        } else if (
+                            item.state === LESSON_ITEM_STATES.RUNNING ||
+                            item.state === LESSON_ITEM_STATES.PAUSED
+                        ) {
+                            item.state = LESSON_ITEM_STATES.STOPPED;
+                        } else if (item.state === LESSON_ITEM_STATES.PENDING) {
+                            item.state = LESSON_ITEM_STATES.SKIPPED;
+                        }
+                    }
+
+                    const completed = state.queue.filter(isLessonConducted).length;
+                    const total = state.queue.length;
+                    const stoppedState = {
+                        ...state,
+                        status: RUN_STATUSES.STOPPED,
+                        paused: false,
+                        completedCount: completed,
+                        revision: nextRevision(state),
+                        updatedAt: now
+                    };
+
+                    const reportId = await saveLessonsReport(stoppedState, {
+                        completedCount: completed,
+                        stopped: true,
+                        finalized: true
+                    });
+
+                    if (state.runId) {
                         await cleanupDueBackgroundTabs({ forceRunId: state.runId }).catch(() => {});
                     }
                     await writeLessonsRunState(null);

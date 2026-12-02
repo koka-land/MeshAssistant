@@ -1,0 +1,686 @@
+/**
+ * Синтетические тесты этапа MA-002C (конечный автомат и восстановление состояния очереди).
+ * Запуск: node app/tests/ma-002c.test.js
+ */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const crypto = require("node:crypto");
+
+const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
+const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
+
+function createMockChrome({
+    initialLocal = null,
+    initialSession = null,
+    initialTabs = null,
+    createTabError = null,
+    removeTabError = null
+} = {}) {
+    const localStore = new Map();
+    if (initialLocal && typeof initialLocal === "object") {
+        for (const [k, v] of Object.entries(initialLocal)) {
+            localStore.set(k, structuredClone(v));
+        }
+    }
+
+    const sessionStore = new Map();
+    if (initialSession && typeof initialSession === "object") {
+        for (const [k, v] of Object.entries(initialSession)) {
+            sessionStore.set(k, structuredClone(v));
+        }
+    }
+
+    const tabsMap = new Map();
+    if (Array.isArray(initialTabs)) {
+        for (const t of initialTabs) {
+            tabsMap.set(t.id, structuredClone(t));
+        }
+    }
+
+    const createdTabs = [];
+    const removedTabs = [];
+    const createdAlarms = [];
+    const clearedAlarms = [];
+    const sentMessages = [];
+    const listeners = {
+        onMessage: [],
+        onAlarm: [],
+        onInstalled: [],
+        onActivated: [],
+        onUpdated: [],
+        onRemoved: []
+    };
+
+    let nextTabId = 500;
+    const chrome = {
+        runtime: {
+            lastError: null,
+            onMessage: { addListener: (fn) => listeners.onMessage.push(fn) },
+            onInstalled: { addListener: (fn) => listeners.onInstalled.push(fn) },
+            sendMessage: async (msg) => {
+                sentMessages.push(msg);
+                return { ok: true };
+            }
+        },
+        storage: {
+            local: {
+                get: async (keys) => {
+                    if (typeof keys === "string") {
+                        return localStore.has(keys) ? { [keys]: structuredClone(localStore.get(keys)) } : {};
+                    }
+                    const out = {};
+                    const list = Array.isArray(keys) ? keys : Object.keys(keys || {});
+                    for (const k of list) {
+                        if (localStore.has(k)) out[k] = structuredClone(localStore.get(k));
+                    }
+                    return out;
+                },
+                set: async (obj) => {
+                    for (const [k, v] of Object.entries(obj)) {
+                        localStore.set(k, structuredClone(v));
+                    }
+                },
+                remove: async (keys) => {
+                    const list = Array.isArray(keys) ? keys : [keys];
+                    for (const k of list) localStore.delete(k);
+                }
+            },
+            session: {
+                get: async (keys) => {
+                    if (typeof keys === "string") {
+                        return sessionStore.has(keys) ? { [keys]: structuredClone(sessionStore.get(keys)) } : {};
+                    }
+                    const out = {};
+                    const list = Array.isArray(keys) ? keys : Object.keys(keys || {});
+                    for (const k of list) {
+                        if (sessionStore.has(k)) out[k] = structuredClone(sessionStore.get(k));
+                    }
+                    return out;
+                },
+                set: async (obj) => {
+                    for (const [k, v] of Object.entries(obj)) {
+                        sessionStore.set(k, structuredClone(v));
+                    }
+                }
+            }
+        },
+        alarms: {
+            create: (name, info) => createdAlarms.push({ name, info }),
+            clear: (name) => clearedAlarms.push(name),
+            onAlarm: { addListener: (fn) => listeners.onAlarm.push(fn) }
+        },
+        tabs: {
+            create: (opts, cb) => {
+                const err = typeof createTabError === "function" ? createTabError(opts) : createTabError;
+                if (err) {
+                    chrome.runtime.lastError = { message: String(err) };
+                    cb?.(undefined);
+                    chrome.runtime.lastError = null;
+                    return;
+                }
+                const tab = { id: nextTabId++, url: opts.url, active: Boolean(opts.active) };
+                tabsMap.set(tab.id, tab);
+                createdTabs.push(tab);
+                cb?.(tab);
+            },
+            get: (tabId, cb) => {
+                const tab = tabsMap.get(tabId);
+                if (!tab) {
+                    chrome.runtime.lastError = { message: `No tab with id: ${tabId}` };
+                    cb?.(undefined);
+                    chrome.runtime.lastError = null;
+                    return;
+                }
+                cb?.(structuredClone(tab));
+            },
+            remove: (tabId, cb) => {
+                const err = typeof removeTabError === "function" ? removeTabError(tabId) : removeTabError;
+                if (err) {
+                    chrome.runtime.lastError = { message: String(err) };
+                    cb?.();
+                    chrome.runtime.lastError = null;
+                    return;
+                }
+                removedTabs.push(tabId);
+                tabsMap.delete(tabId);
+                cb?.();
+            },
+            query: async () => [...tabsMap.values()],
+            onActivated: { addListener: (fn) => listeners.onActivated.push(fn) },
+            onUpdated: { addListener: (fn) => listeners.onUpdated.push(fn) },
+            onRemoved: { addListener: (fn) => listeners.onRemoved.push(fn) }
+        },
+        cookies: {
+            get: (_details, cb) => cb?.(null)
+        },
+        sidePanel: {
+            setPanelBehavior: async () => {}
+        }
+    };
+
+    return {
+        chrome,
+        localStore,
+        sessionStore,
+        tabsMap,
+        createdTabs,
+        removedTabs,
+        createdAlarms,
+        clearedAlarms,
+        sentMessages,
+        listeners
+    };
+}
+
+function loadBackground(mockOpts = {}) {
+    const env = createMockChrome(mockOpts);
+    const activeIntervals = [];
+    const activeTimeouts = [];
+    const warnings = [];
+
+    const sandbox = {
+        chrome: env.chrome,
+        crypto,
+        URL,
+        console: {
+            log: () => {},
+            error: (...args) => console.error(...args),
+            warn: (...args) => warnings.push(args)
+        },
+        Date,
+        Map,
+        Set,
+        Promise,
+        setInterval: (fn, ms) => {
+            const id = setInterval(fn, ms);
+            activeIntervals.push(id);
+            return id;
+        },
+        clearInterval: (id) => clearInterval(id),
+        setTimeout: (fn, ms) => {
+            const id = setTimeout(fn, ms);
+            activeTimeouts.push(id);
+            return id;
+        },
+        clearTimeout: (id) => clearTimeout(id)
+    };
+    sandbox.globalThis = sandbox;
+
+    vm.createContext(sandbox);
+    vm.runInContext(BACKGROUND_SOURCE, sandbox, { filename: "background.js" });
+
+    function dispatchMessage(msg) {
+        return new Promise((resolve) => {
+            const handler = env.listeners.onMessage[0];
+            let settled = false;
+            const done = (res) => {
+                if (!settled) {
+                    settled = true;
+                    resolve(res);
+                }
+            };
+            const isAsync = handler(msg, {}, done);
+            if (!isAsync) done(undefined);
+        });
+    }
+
+    function cleanup() {
+        for (const id of activeIntervals) clearInterval(id);
+        for (const id of activeTimeouts) clearTimeout(id);
+    }
+
+    return { sandbox, env, warnings, dispatchMessage, cleanup };
+}
+
+async function runTest(name, fn) {
+    try {
+        await fn();
+        console.log(`PASS: ${name}`);
+    } catch (err) {
+        console.error(`FAIL: ${name}`);
+        console.error(err);
+        process.exitCode = 1;
+    }
+}
+
+async function main() {
+    // 1. Штатное завершение элемента очереди
+    await runTest("1. Штатное завершение элемента очереди (launchOpened + timerCompleted)", async () => {
+        const ctx = loadBackground();
+        try {
+            const startRes = await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: [
+                    { id: "l1", displayTitle: "9-А · Информатика", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/101/management" },
+                    { id: "l2", displayTitle: "9-Б · Информатика", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/102/management" }
+                ]
+            });
+            assert.equal(startRes.ok, true);
+            assert.equal(startRes.state.queue[0].state, "running");
+            assert.equal(startRes.state.queue[0].launchOpened, true);
+            assert.equal(startRes.state.queue[0].timerCompleted, false);
+
+            const st = ctx.env.localStore.get("meshLessonsRunState");
+            st.lessonEndsAt = Date.now() - 1000;
+            ctx.env.localStore.set("meshLessonsRunState", st);
+
+            await ctx.sandbox.tickLessonsRun({ allowBgTab: true });
+            const nextSt = ctx.env.localStore.get("meshLessonsRunState");
+            assert.equal(nextSt.currentIndex, 1);
+            assert.equal(nextSt.completedCount, 1);
+            assert.equal(nextSt.queue[0].state, "timer_completed");
+            assert.equal(nextSt.queue[0].timerCompleted, true);
+            assert.equal(nextSt.queue[1].state, "running");
+            assert.equal(nextSt.queue[1].launchOpened, true);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 2. Ошибка открытия первого и промежуточного элементов
+    await runTest("2. Ошибка открытия первого и промежуточного элементов (open_failed, без ложного завершения)", async () => {
+        const ctx = loadBackground({
+            createTabError: (opts) => (opts.url.includes("/202/") ? "TABS_CREATE_FAILED" : null)
+        });
+        try {
+            const startRes = await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: [
+                    { id: "l1", displayTitle: "10-А", launchUrl: "https://evil.example/composer3/lesson/201/management" },
+                    { id: "l2", displayTitle: "10-Б", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/202/management" },
+                    { id: "l3", displayTitle: "10-В", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/203/management" },
+                    { id: "l4", displayTitle: "10-Г", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/204/management" }
+                ]
+            });
+            assert.equal(startRes.ok, true);
+            assert.equal(startRes.state.currentIndex, 2);
+            assert.equal(startRes.state.queue[0].state, "open_failed");
+            assert.equal(startRes.state.queue[0].launchOpened, false);
+            assert.equal(startRes.state.queue[1].state, "open_failed");
+            assert.equal(startRes.state.queue[1].launchOpened, false);
+
+            // Завершаем l3 -> l4 должен открыться, а не завершаться задним числом
+            const st = ctx.env.localStore.get("meshLessonsRunState");
+            st.lessonEndsAt = Date.now() - 1000;
+            ctx.env.localStore.set("meshLessonsRunState", st);
+
+            await ctx.sandbox.tickLessonsRun({ allowBgTab: true });
+            const after = ctx.env.localStore.get("meshLessonsRunState");
+            assert.equal(after.currentIndex, 3);
+            assert.equal(after.completedCount, 1);
+            assert.equal(after.queue[2].state, "timer_completed");
+            assert.equal(after.queue[3].state, "running");
+            assert.equal(after.queue[3].launchOpened, true);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 3. Перезапуск Service Worker во время таймера
+    await runTest("3. Перезапуск Service Worker во время таймера восстанавливает состояние без повторного открытия вкладки", async () => {
+        const now = Date.now();
+        const initialLocal = {
+            meshLessonsRunState: {
+                runId: "run_sw_mid",
+                revision: 2,
+                createdAt: now - 30000,
+                updatedAt: now - 1000,
+                status: "running",
+                paused: false,
+                completedCount: 0,
+                currentIndex: 0,
+                durationSec: 600,
+                remainingSec: 570,
+                lessonStartedAt: now - 30000,
+                lessonEndsAt: now + 570000,
+                bgTabOpenedForIndex: 0,
+                queue: [
+                    {
+                        id: "l1",
+                        displayTitle: "11-А",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/301/management",
+                        state: "running",
+                        launchOpened: true,
+                        timerCompleted: false,
+                        openFailed: false
+                    },
+                    {
+                        id: "l2",
+                        displayTitle: "11-Б",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/302/management",
+                        state: "pending",
+                        launchOpened: false,
+                        timerCompleted: false,
+                        openFailed: false
+                    }
+                ]
+            }
+        };
+
+        const ctx = loadBackground({ initialLocal });
+        try {
+            const stateRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stateRes.ok, true);
+            assert.equal(stateRes.active, true);
+            assert.equal(stateRes.state.currentIndex, 0);
+            assert.equal(stateRes.state.status, "running");
+            assert.equal(ctx.env.createdTabs.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 4. Прерывание между созданием вкладки и сохранением состояния
+    await runTest("4. Прерывание в состоянии opening переводит элемент в interrupted_unknown и awaiting_resume", async () => {
+        const now = Date.now();
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_interrupt_open",
+                    revision: 2,
+                    createdAt: now - 2000,
+                    updatedAt: now - 1000,
+                    status: "running",
+                    paused: false,
+                    completedCount: 0,
+                    currentIndex: 1,
+                    durationSec: 600,
+                    remainingSec: 600,
+                    queue: [
+                        {
+                            id: "l1",
+                            displayTitle: "7-А",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/401/management",
+                            state: "timer_completed",
+                            launchOpened: true,
+                            timerCompleted: true,
+                            openFailed: false
+                        },
+                        {
+                            id: "l2",
+                            displayTitle: "7-Б",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/402/management",
+                            state: "opening",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const stRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stRes.ok, true);
+            assert.equal(stRes.state.status, "awaiting_resume");
+            assert.equal(stRes.state.queue[1].state, "interrupted_unknown");
+            assert.equal(stRes.state.queue[1].timerCompleted, false);
+            assert.equal(ctx.env.createdTabs.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 5. Длительное отсутствие браузера
+    await runTest("5. Длительное отсутствие браузера переводит не открытые уроки в skipped без воспроизведения задним числом", async () => {
+        const now = Date.now();
+        const twoHoursAgo = now - 2 * 60 * 60 * 1000;
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_long_absence",
+                    revision: 3,
+                    createdAt: twoHoursAgo,
+                    updatedAt: twoHoursAgo,
+                    status: "running",
+                    paused: false,
+                    completedCount: 1,
+                    currentIndex: 1,
+                    durationSec: 600,
+                    remainingSec: 300,
+                    lessonStartedAt: twoHoursAgo,
+                    lessonEndsAt: twoHoursAgo + 300000,
+                    queue: [
+                        {
+                            id: "l1",
+                            displayTitle: "8-А",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/501/management",
+                            state: "timer_completed",
+                            launchOpened: true,
+                            timerCompleted: true,
+                            openFailed: false
+                        },
+                        {
+                            id: "l2",
+                            displayTitle: "8-Б",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/502/management",
+                            state: "running",
+                            launchOpened: true,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "l3",
+                            displayTitle: "8-В",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/503/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const stRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stRes.ok, true);
+            assert.equal(stRes.state.status, "awaiting_resume");
+            assert.equal(stRes.state.queue[1].state, "interrupted_unknown");
+            assert.equal(stRes.state.queue[2].state, "skipped");
+            assert.equal(stRes.state.completedCount, 1);
+            assert.equal(ctx.env.createdTabs.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 6. Пауза с последующим восстановлением
+    await runTest("6. Пауза с последующим возобновлением сохраняет оставшееся время и переводит элемент в running", async () => {
+        const ctx = loadBackground();
+        try {
+            await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: [
+                    { id: "l1", displayTitle: "9-А", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/601/management" }
+                ]
+            });
+
+            const pauseRes = await ctx.dispatchMessage({ action: "lessons_run:pause" });
+            assert.equal(pauseRes.ok, true);
+            assert.equal(pauseRes.state.status, "paused");
+            assert.equal(pauseRes.state.paused, true);
+            assert.equal(pauseRes.state.queue[0].state, "paused");
+
+            const resumeRes = await ctx.dispatchMessage({ action: "lessons_run:resume" });
+            assert.equal(resumeRes.ok, true);
+            assert.equal(resumeRes.state.status, "running");
+            assert.equal(resumeRes.state.paused, false);
+            assert.equal(resumeRes.state.queue[0].state, "running");
+            assert.ok(resumeRes.state.remainingSec > 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 7. Остановка очереди и повторный запрос остановки
+    await runTest("7. Остановка очереди финализирует отчёт, повторный stop идемпотентен", async () => {
+        const ctx = loadBackground();
+        try {
+            await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: [
+                    { id: "l1", displayTitle: "9-А", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/701/management" },
+                    { id: "l2", displayTitle: "9-Б", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/702/management" }
+                ]
+            });
+
+            const stop1 = await ctx.dispatchMessage({ action: "lessons_run:stop" });
+            assert.equal(stop1.ok, true);
+            assert.ok(stop1.reportId);
+
+            const stop2 = await ctx.dispatchMessage({ action: "lessons_run:stop" });
+            assert.equal(stop2.ok, true);
+            assert.equal(stop2.alreadyStopped, true);
+
+            const history = ctx.env.localStore.get("reportHistory");
+            assert.equal(history.length, 1);
+            assert.equal(history[0].finalized, true);
+            assert.equal(history[0].stopped, true);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 8. Восстановление старого формата состояния
+    await runTest("8. Миграция старого формата состояния без выдумывания launchOpened/timerCompleted", async () => {
+        const now = Date.now();
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_legacy_v1",
+                    status: "running",
+                    paused: true,
+                    completedCount: 1,
+                    currentIndex: 1,
+                    durationSec: 600,
+                    remainingSec: 400,
+                    updatedAt: now - 5000,
+                    queue: [
+                        { id: "l1", displayTitle: "6-А", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/801/management" },
+                        { id: "l2", displayTitle: "6-Б", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/802/management" },
+                        { id: "l3", displayTitle: "6-В", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/803/management" }
+                    ]
+                }
+            }
+        });
+        try {
+            const migrated = await ctx.sandbox.readLessonsRunState();
+            assert.equal(migrated.queue[0].launchOpened, true);
+            assert.equal(migrated.queue[0].timerCompleted, true);
+            assert.equal(migrated.queue[0].state, "timer_completed");
+            assert.equal(migrated.queue[1].launchOpened, false);
+            assert.equal(migrated.queue[1].timerCompleted, false);
+            assert.equal(migrated.queue[1].state, "pending");
+            assert.equal(migrated.queue[2].launchOpened, false);
+            assert.equal(migrated.queue[2].timerCompleted, false);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 9. Исчерпание попыток закрытия вкладки
+    await runTest("9. Исчерпание попыток закрытия вкладки пишет console.warn с техническими идентификаторами", async () => {
+        const now = Date.now();
+        const sessionId = "sess_exhaust";
+        const ctx = loadBackground({
+            initialSession: { meshBrowserSessionId: sessionId },
+            initialTabs: [
+                { id: 909, active: false, url: "https://uchebnik.mos.ru/composer3/lesson/909/management" }
+            ],
+            initialLocal: {
+                meshLessonsPendingCloseTabs: [
+                    {
+                        tabId: 909,
+                        browserSessionId: sessionId,
+                        runId: "run_close_warn",
+                        lessonId: "lesson_42",
+                        expectedOrigin: "https://uchebnik.mos.ru",
+                        expectedPathPrefix: "/composer3/lesson/",
+                        expectedMaterialSegment: "909",
+                        closeAt: now - 500,
+                        retryCount: 3 // MAX_TAB_CLOSE_RETRIES = 3 -> следующий отказ исчерпывает попытки
+                    }
+                ]
+            },
+            removeTabError: "Locked by modal"
+        });
+        try {
+            await ctx.sandbox.cleanupDueBackgroundTabs({ now });
+            assert.equal(ctx.env.localStore.has("meshLessonsPendingCloseTabs"), false);
+            assert.equal(ctx.warnings.length, 1);
+            const [prefix, meta] = ctx.warnings[0];
+            assert.ok(String(prefix).includes("MA-002C"));
+            assert.equal(meta.tabId, 909);
+            assert.equal(meta.runId, "run_close_warn");
+            assert.equal(meta.lessonId, "lesson_42");
+            assert.equal(meta.errorCode, "TAB_CLOSE_RETRIES_EXHAUSTED");
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 10. Запрос состояния на границе завершения таймера
+    await runTest("10. Запрос lessons_run:state на границе завершения таймера не переводит очередь к неоткрытому элементу в running", async () => {
+        const now = Date.now();
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_boundary_tick",
+                    revision: 1,
+                    createdAt: now - 601000,
+                    updatedAt: now - 1000,
+                    status: "running",
+                    paused: false,
+                    completedCount: 0,
+                    currentIndex: 0,
+                    durationSec: 600,
+                    remainingSec: 0,
+                    lessonStartedAt: now - 601000,
+                    lessonEndsAt: now - 1000,
+                    bgTabOpenedForIndex: 0,
+                    queue: [
+                        {
+                            id: "l1",
+                            displayTitle: "11-А",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1001/management",
+                            state: "running",
+                            launchOpened: true,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "l2",
+                            displayTitle: "11-Б",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1002/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const stRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stRes.ok, true);
+            assert.equal(stRes.state.currentIndex, 0);
+            assert.equal(stRes.state.queue[0].timerCompleted, true);
+            assert.equal(stRes.state.queue[0].state, "timer_completed");
+            assert.equal(stRes.state.queue[1].state, "pending");
+            assert.equal(stRes.state.queue[1].launchOpened, false);
+            assert.equal(ctx.env.createdTabs.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    if (!process.exitCode) {
+        console.log("\nALL MA-002C TESTS PASSED");
+    }
+}
+
+main();
