@@ -1,7 +1,13 @@
 const LESSONS_RUN_STORAGE_KEY = "meshLessonsRunState";
 const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";
+const LESSONS_CLOSE_TABS_STORAGE_KEY = "meshLessonsPendingCloseTabs";
+const LESSONS_CLOSE_TABS_ALARM_NAME = "meshLessonsCloseTabs";
+const BROWSER_SESSION_STORAGE_KEY = "meshBrowserSessionId";
 const LESSON_TIMER_SECONDS = 10 * 60; // 10 минут
 const LESSON_BG_TAB_HOLD_MS = 15000; // 15 сек в фоне, чтобы плеер успел зафиксировать старт
+
+const ALLOWED_SCENARIO_ORIGINS = new Set(["https://uchebnik.mos.ru"]);
+const ALLOWED_SCENARIO_PATH_PREFIX = "/composer3/lesson/";
 
 const MOS_SCHOOL_ORIGIN = "https://school.mos.ru";
 const MOS_LIB_ORIGIN = "https://uchebnik.mos.ru";
@@ -210,26 +216,259 @@ function buildLessonsSnapshot(state, now = Date.now()) {
     };
 }
 
-async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS } = {}) {
+let fallbackBrowserSessionId = null;
+let pendingCloseTabsLockChain = Promise.resolve();
+
+function withPendingCloseTabsLock(fn) {
+    const next = pendingCloseTabsLockChain.then(fn, fn);
+    pendingCloseTabsLockChain = next.catch(() => {});
+    return next;
+}
+
+function generateSessionId(now = Date.now()) {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `sess_${now}_${crypto.randomUUID().slice(0, 8)}`;
+    }
+    return `sess_${now}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function getOrCreateBrowserSessionId() {
+    try {
+        if (typeof chrome !== "undefined" && chrome.storage?.session?.get && chrome.storage?.session?.set) {
+            const data = await chrome.storage.session.get(BROWSER_SESSION_STORAGE_KEY);
+            if (data?.[BROWSER_SESSION_STORAGE_KEY]) {
+                return data[BROWSER_SESSION_STORAGE_KEY];
+            }
+            const created = generateSessionId();
+            await chrome.storage.session.set({ [BROWSER_SESSION_STORAGE_KEY]: created });
+            return created;
+        }
+    } catch {}
+    if (!fallbackBrowserSessionId) {
+        fallbackBrowserSessionId = generateSessionId();
+    }
+    return fallbackBrowserSessionId;
+}
+
+function extractScenarioMaterialSegment(pathname) {
+    if (typeof pathname !== "string" || !pathname.startsWith(ALLOWED_SCENARIO_PATH_PREFIX)) {
+        return "";
+    }
+    const segments = pathname.split("/").filter(Boolean);
+    // /composer3/lesson/<materialId>/... -> segments: ["composer3", "lesson", "<materialId>", ...]
+    return segments[0] === "composer3" && segments[1] === "lesson" && segments[2]
+        ? segments[2]
+        : "";
+}
+
+function validateScenarioLaunchUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+        return { ok: false, error: "EMPTY_URL" };
+    }
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        return { ok: false, error: "INVALID_URL_FORMAT" };
+    }
+    if (parsed.protocol !== "https:") {
+        return { ok: false, error: "DISALLOWED_PROTOCOL" };
+    }
+    if (!ALLOWED_SCENARIO_ORIGINS.has(parsed.origin)) {
+        return { ok: false, error: "DISALLOWED_ORIGIN" };
+    }
+    if (!parsed.pathname.startsWith(ALLOWED_SCENARIO_PATH_PREFIX)) {
+        return { ok: false, error: "DISALLOWED_PATH" };
+    }
+    const materialSegment = extractScenarioMaterialSegment(parsed.pathname);
+    if (!materialSegment) {
+        return { ok: false, error: "DISALLOWED_PATH" };
+    }
+    return {
+        ok: true,
+        normalizedUrl: parsed.toString(),
+        origin: parsed.origin,
+        pathname: parsed.pathname,
+        materialSegment
+    };
+}
+
+async function readPendingCloseTabs() {
+    const data = await chrome.storage.local.get(LESSONS_CLOSE_TABS_STORAGE_KEY);
+    return Array.isArray(data?.[LESSONS_CLOSE_TABS_STORAGE_KEY])
+        ? data[LESSONS_CLOSE_TABS_STORAGE_KEY]
+        : [];
+}
+
+async function writePendingCloseTabs(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!list.length) {
+        await chrome.storage.local.remove(LESSONS_CLOSE_TABS_STORAGE_KEY);
+        clearLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME);
+        return [];
+    }
+    await chrome.storage.local.set({ [LESSONS_CLOSE_TABS_STORAGE_KEY]: list });
+    return list;
+}
+
+function getTabSafe(tabId) {
     return new Promise((resolve) => {
-        if (!url) {
+        if (!tabId || !chrome.tabs?.get) {
             resolve(null);
             return;
         }
-        chrome.tabs.create({ url, active: Boolean(active) }, (tab) => {
-            if (chrome.runtime.lastError || !tab?.id) {
+        chrome.tabs.get(tabId, (tab) => {
+            if (chrome.runtime.lastError || !tab) {
                 resolve(null);
                 return;
             }
-            const tabId = tab.id;
-            if (!active && holdMs > 0) {
-                setTimeout(() => {
-                    chrome.tabs.remove(tabId, () => void chrome.runtime.lastError);
-                }, holdMs);
-            }
-            resolve(tabId);
+            resolve(tab);
         });
     });
+}
+
+function removeTabSafe(tabId) {
+    return new Promise((resolve) => {
+        if (!tabId || !chrome.tabs?.remove) {
+            resolve(false);
+            return;
+        }
+        chrome.tabs.remove(tabId, () => {
+            resolve(!chrome.runtime.lastError);
+        });
+    });
+}
+
+function isTabStillOwnedByEntry(tab, entry) {
+    if (!tab || tab.active === true) return false;
+    const rawUrl = tab.pendingUrl || tab.url || "";
+    const check = validateScenarioLaunchUrl(rawUrl);
+    if (!check.ok) return false;
+    if (check.origin !== entry.expectedOrigin) return false;
+    if (!check.pathname.startsWith(entry.expectedPathPrefix || ALLOWED_SCENARIO_PATH_PREFIX)) return false;
+    if (entry.expectedMaterialSegment && check.materialSegment !== entry.expectedMaterialSegment) {
+        return false;
+    }
+    return true;
+}
+
+async function untrackPendingCloseTab(tabId) {
+    if (tabId === undefined || tabId === null) return;
+    await withPendingCloseTabsLock(async () => {
+        const list = await readPendingCloseTabs();
+        const filtered = list.filter((e) => e && e.tabId !== tabId);
+        if (filtered.length !== list.length) {
+            await writePendingCloseTabs(filtered);
+        }
+    });
+}
+
+async function cleanupDueBackgroundTabs({ forceRunId = null, now = Date.now() } = {}) {
+    return withPendingCloseTabsLock(async () => {
+        const list = await readPendingCloseTabs();
+        if (!list.length) return;
+
+        const currentSessionId = await getOrCreateBrowserSessionId();
+        const remaining = [];
+
+        for (const entry of list) {
+            if (!entry || typeof entry.tabId !== "number") continue;
+
+            // R-007: смена сессии браузера/расширения -> tabId мог быть переиспользован, вкладку НЕ закрываем
+            if (entry.browserSessionId !== currentSessionId) {
+                continue;
+            }
+
+            const isForced = Boolean(forceRunId && entry.runId === forceRunId);
+            const isDue = isForced || now >= Number(entry.closeAt || 0);
+            if (!isDue) {
+                remaining.push(entry);
+                continue;
+            }
+
+            const tab = await getTabSafe(entry.tabId);
+            if (!tab) {
+                continue;
+            }
+
+            if (isTabStillOwnedByEntry(tab, entry)) {
+                await removeTabSafe(entry.tabId);
+            }
+            // В любом случае (закрыли или пользователь вмешался/ушёл на другой URL) запись из реестра убираем
+        }
+
+        await writePendingCloseTabs(remaining);
+        if (remaining.length) {
+            const nextCloseAt = Math.min(...remaining.map((e) => Number(e.closeAt) || (now + LESSON_BG_TAB_HOLD_MS)));
+            createLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME, { when: Math.max(now + 1000, nextCloseAt) });
+        }
+    });
+}
+
+async function registerPendingCloseTab({ tabId, runId = null, lessonId = null, validation, holdMs = LESSON_BG_TAB_HOLD_MS }) {
+    const now = Date.now();
+    const closeAt = now + holdMs;
+    const browserSessionId = await getOrCreateBrowserSessionId();
+    const entry = {
+        tabId,
+        browserSessionId,
+        runId,
+        lessonId,
+        expectedOrigin: validation.origin,
+        expectedPathPrefix: ALLOWED_SCENARIO_PATH_PREFIX,
+        expectedMaterialSegment: validation.materialSegment,
+        openedAt: now,
+        closeAt
+    };
+
+    await withPendingCloseTabsLock(async () => {
+        const list = await readPendingCloseTabs();
+        const filtered = list.filter((e) => e && e.tabId !== tabId);
+        filtered.push(entry);
+        await writePendingCloseTabs(filtered);
+    });
+
+    createLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME, { when: closeAt });
+    setTimeout(() => {
+        cleanupDueBackgroundTabs().catch(() => {});
+    }, holdMs);
+}
+
+async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS, runId = null, lessonId = null } = {}) {
+    const validation = validateScenarioLaunchUrl(url);
+    if (!validation.ok) {
+        return { ok: false, error: validation.error };
+    }
+
+    const createRes = await new Promise((resolve) => {
+        chrome.tabs.create({ url: validation.normalizedUrl, active: Boolean(active) }, (tab) => {
+            if (chrome.runtime.lastError) {
+                resolve({ ok: false, error: chrome.runtime.lastError.message || "TABS_CREATE_ERROR" });
+                return;
+            }
+            if (!tab?.id) {
+                resolve({ ok: false, error: "NO_TAB_ID" });
+                return;
+            }
+            resolve({ ok: true, tabId: tab.id });
+        });
+    });
+
+    if (!createRes.ok) {
+        return createRes;
+    }
+
+    if (!active && holdMs > 0) {
+        await registerPendingCloseTab({
+            tabId: createRes.tabId,
+            runId,
+            lessonId,
+            validation,
+            holdMs
+        });
+    }
+
+    return { ok: true, tabId: createRes.tabId };
 }
 
 function stopLessonsLoopIfIdle(keepAlarm = false) {
@@ -365,45 +604,59 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
         return null;
     }
 
-    const slotStartAt = (Number(state.lessonEndsAt) || now) + (nextIdx - (Number(state.currentIndex) || 0) - 1) * durationSec * 1000;
-    const effectiveStart = Math.min(now, slotStartAt);
-    const effectiveEnd = effectiveStart + durationSec * 1000;
-    const nextLesson = queue[nextIdx];
-    const shouldOpenBgTab = Boolean(allowBgTab && nextLesson?.launchUrl && state.bgTabOpenedForIndex !== nextIdx);
+    while (nextIdx < queue.length) {
+        const slotStartAt = (Number(state.lessonEndsAt) || now) + (nextIdx - (Number(state.currentIndex) || 0) - 1) * durationSec * 1000;
+        const effectiveStart = Math.min(now, slotStartAt);
+        const effectiveEnd = effectiveStart + durationSec * 1000;
+        const nextLesson = queue[nextIdx];
+        const shouldOpenBgTab = Boolean(allowBgTab && state.bgTabOpenedForIndex !== nextIdx);
 
-    const nextState = {
-        ...state,
-        revision: nextRevision(state),
-        updatedAt: now,
-        currentIndex: nextIdx,
-        completedCount,
-        paused: false,
-        remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
-        lessonStartedAt: effectiveStart,
-        lessonEndsAt: effectiveEnd,
-        ...(shouldOpenBgTab ? { bgTabOpenedForIndex: nextIdx } : {})
-    };
-    await writeLessonsRunState(nextState);
+        if (shouldOpenBgTab) {
+            const openRes = await openLessonTab(nextLesson?.launchUrl, {
+                active: false,
+                holdMs: LESSON_BG_TAB_HOLD_MS,
+                runId: state.runId || null,
+                lessonId: nextLesson?.id ?? null
+            });
+            if (!openRes.ok) {
+                nextLesson.openFailed = true;
+                nextLesson.errorReason = openRes.error;
+                nextIdx += 1;
+                continue;
+            }
+        }
 
-    if (shouldOpenBgTab) {
-        await openLessonTab(nextLesson.launchUrl, {
-            active: false,
-            holdMs: LESSON_BG_TAB_HOLD_MS
+        const nextState = {
+            ...state,
+            revision: nextRevision(state),
+            updatedAt: now,
+            currentIndex: nextIdx,
+            completedCount,
+            paused: false,
+            remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
+            lessonStartedAt: effectiveStart,
+            lessonEndsAt: effectiveEnd,
+            ...(shouldOpenBgTab ? { bgTabOpenedForIndex: nextIdx } : {})
+        };
+        await writeLessonsRunState(nextState);
+
+        const snap = buildLessonsSnapshot(nextState, now);
+        broadcastLessonsPanelUpdate({
+            type: "progress",
+            className: snap.state.classLabel,
+            studentName: "Урок был начат",
+            counterText: snap.state.counterText,
+            percent: snap.state.percent
         });
+        return nextState;
     }
 
-    const snap = buildLessonsSnapshot(nextState, now);
-    broadcastLessonsPanelUpdate({
-        type: "progress",
-        className: snap.state.classLabel,
-        studentName: "Урок был начат",
-        counterText: snap.state.counterText,
-        percent: snap.state.percent
-    });
-    return nextState;
+    await finishEntireRun(state, completedCount);
+    return null;
 }
 
 async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
+    await cleanupDueBackgroundTabs().catch(() => {});
     let state = await readActiveLessonsRunState();
     if (!state || state.status !== "running") {
         stopLessonsLoopIfIdle(false);
@@ -852,6 +1105,7 @@ async function pickScenarioForLesson({
 }
 
 withRunStateLock(async () => {
+    await cleanupDueBackgroundTabs().catch(() => {});
     const state = await readActiveLessonsRunState();
     if (state && state.status === "running") {
         await ensureLessonsLoopRunning();
@@ -861,6 +1115,10 @@ withRunStateLock(async () => {
 
 if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm && typeof chrome.alarms.onAlarm.addListener === "function") {
     chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm?.name === LESSONS_CLOSE_TABS_ALARM_NAME) {
+            cleanupDueBackgroundTabs().catch(() => {});
+            return;
+        }
         if (alarm?.name === LESSONS_RUN_ALARM_NAME) {
             tickLessonsRun({ allowBgTab: true }).catch(() => {});
         }
@@ -917,6 +1175,7 @@ async function broadcastSchoolMosAvailability(preferredWindowId = null) {
 }
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+    untrackPendingCloseTab(tabId).catch(() => {});
     chrome.tabs.get(tabId, (tab) => {
         if (!chrome.runtime.lastError && tab) {
             lastTabUrlMap.set(tabId, tab.url || "");
@@ -935,6 +1194,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+    untrackPendingCloseTab(tabId).catch(() => {});
     lastTabUrlMap.delete(tabId);
     broadcastSchoolMosAvailability().catch(() => {});
 });
@@ -978,34 +1238,76 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     const now = Date.now();
-                    const first = queue[0];
+                    const runId = generateRunId(now);
+                    let startIdx = -1;
+                    let lastOpenError = "NO_LAUNCH_URL";
+
+                    for (let i = 0; i < queue.length; i++) {
+                        const openRes = await openLessonTab(queue[i]?.launchUrl, {
+                            active: false,
+                            holdMs: LESSON_BG_TAB_HOLD_MS,
+                            runId,
+                            lessonId: queue[i]?.id ?? null
+                        });
+                        if (openRes.ok) {
+                            startIdx = i;
+                            break;
+                        }
+                        queue[i].openFailed = true;
+                        queue[i].errorReason = openRes.error;
+                        lastOpenError = openRes.error;
+                    }
+
+                    if (startIdx < 0) {
+                        const failedState = {
+                            runId,
+                            revision: 1,
+                            createdAt: now,
+                            updatedAt: now,
+                            status: "failed",
+                            queue
+                        };
+                        const reportId = await saveLessonsReport(failedState, {
+                            completedCount: 0,
+                            stopped: false,
+                            finalized: true
+                        });
+                        broadcastLessonsPanelUpdate({
+                            type: "error",
+                            title: "Ошибка запуска урока",
+                            summary: `Не удалось открыть ни один сценарий (${lastOpenError}).`,
+                            isError: true,
+                            reportId
+                        });
+                        sendResponse?.({
+                            ok: false,
+                            code: "OPEN_TAB_FAILED",
+                            error: lastOpenError,
+                            reportId
+                        });
+                        return;
+                    }
+
                     const state = {
-                        runId: generateRunId(now),
+                        runId,
                         revision: 1,
                         createdAt: now,
                         updatedAt: now,
                         status: "running",
                         paused: false,
                         completedCount: 0,
-                        currentIndex: 0,
+                        currentIndex: startIdx,
                         durationSec: LESSON_TIMER_SECONDS,
                         remainingSec: LESSON_TIMER_SECONDS,
                         lessonStartedAt: now,
                         lessonEndsAt: now + LESSON_TIMER_SECONDS * 1000,
-                        bgTabOpenedForIndex: 0,
+                        bgTabOpenedForIndex: startIdx,
                         allRemaining: Boolean(msg.allRemaining),
                         autoAttach: Boolean(msg.autoAttach),
                         queue
                     };
                     await writeLessonsRunState(state);
                     await ensureLessonsLoopRunning();
-
-                    if (first?.launchUrl) {
-                        await openLessonTab(first.launchUrl, {
-                            active: false,
-                            holdMs: LESSON_BG_TAB_HOLD_MS
-                        });
-                    }
 
                     const snap = buildLessonsSnapshot(state, now);
                     broadcastLessonsPanelUpdate({
@@ -1113,6 +1415,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             { completedCount: completed, stopped: true, finalized: true }
                         )
                         : null;
+                    if (state?.runId) {
+                        await cleanupDueBackgroundTabs({ forceRunId: state.runId }).catch(() => {});
+                    }
                     await writeLessonsRunState(null);
                     stopLessonsLoopIfIdle(false);
                     broadcastLessonsPanelUpdate({
@@ -1139,8 +1444,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     sendResponse?.({ ok: false, error: "Нет ссылки для открытия на экране" });
                     return;
                 }
-                await openLessonTab(url, { active: true, holdMs: 0 });
-                sendResponse?.({ ok: true });
+                const openRes = await openLessonTab(url, { active: true, holdMs: 0 });
+                sendResponse?.(openRes.ok ? { ok: true, tabId: openRes.tabId } : { ok: false, error: openRes.error });
             }
         })();
         return true;
