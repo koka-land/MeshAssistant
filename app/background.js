@@ -130,6 +130,24 @@ async function writeLessonsRunState(state) {
     return state;
 }
 
+async function hasFinalizedReportForRun(runId) {
+    if (!runId) return false;
+    const data = await chrome.storage.local.get("reportHistory");
+    const history = Array.isArray(data?.reportHistory) ? data.reportHistory : [];
+    return history.some((r) => r && r.runId === runId && r.finalized === true);
+}
+
+async function readActiveLessonsRunState() {
+    const state = await readLessonsRunState();
+    if (!state) return null;
+    if (state.runId && await hasFinalizedReportForRun(state.runId)) {
+        await writeLessonsRunState(null);
+        stopLessonsLoopIfIdle(false);
+        return null;
+    }
+    return state;
+}
+
 function broadcastLessonsPanelUpdate(payload) {
     try {
         chrome.runtime.sendMessage({
@@ -386,7 +404,7 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
 }
 
 async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
-    let state = await readLessonsRunState();
+    let state = await readActiveLessonsRunState();
     if (!state || state.status !== "running") {
         stopLessonsLoopIfIdle(false);
         return;
@@ -834,7 +852,7 @@ async function pickScenarioForLesson({
 }
 
 withRunStateLock(async () => {
-    const state = await readLessonsRunState();
+    const state = await readActiveLessonsRunState();
     if (state && state.status === "running") {
         await ensureLessonsLoopRunning();
         await tickLessonsRunUnlocked({ allowBgTab: false });
@@ -941,7 +959,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         (async () => {
             if (action === "lessons_run:start") {
                 await withRunStateLock(async () => {
-                    const existing = await readLessonsRunState();
+                    const existing = await readActiveLessonsRunState();
                     if (isRunStateActive(existing)) {
                         sendResponse?.({
                             ok: false,
@@ -1004,11 +1022,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:state") {
                 await withRunStateLock(async () => {
-                    const state = await readLessonsRunState();
+                    const state = await readActiveLessonsRunState();
                     if (state && state.status === "running") {
                         await ensureLessonsLoopRunning();
                         await tickLessonsRunUnlocked({ allowBgTab: false });
-                        const fresh = await readLessonsRunState();
+                        const fresh = await readActiveLessonsRunState();
                         sendResponse?.({ ok: true, ...buildLessonsSnapshot(fresh) });
                         return;
                     }
@@ -1019,7 +1037,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:pause") {
                 await withRunStateLock(async () => {
-                    const state = await readLessonsRunState();
+                    const state = await readActiveLessonsRunState();
                     if (!state || state.status !== "running") {
                         sendResponse?.({ ok: false });
                         return;
@@ -1051,7 +1069,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:resume") {
                 await withRunStateLock(async () => {
-                    const state = await readLessonsRunState();
+                    const state = await readActiveLessonsRunState();
                     if (!state || state.status !== "running") {
                         sendResponse?.({ ok: false });
                         return;
@@ -1086,7 +1104,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:stop") {
                 await withRunStateLock(async () => {
-                    const state = await readLessonsRunState();
+                    const state = await readActiveLessonsRunState();
                     const completed = Number(state?.completedCount) || 0;
                     const total = Array.isArray(state?.queue) ? state.queue.length : 0;
                     const reportId = state
@@ -1112,7 +1130,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             if (action === "lessons_run:open_screen") {
                 const url = await withRunStateLock(async () => {
-                    const state = await readLessonsRunState();
+                    const state = await readActiveLessonsRunState();
                     const queue = Array.isArray(state?.queue) ? state.queue : [];
                     const idx = Math.max(0, Math.min(queue.length - 1, Number(state?.currentIndex) || 0));
                     return msg.url || queue[idx]?.launchUrl || "";

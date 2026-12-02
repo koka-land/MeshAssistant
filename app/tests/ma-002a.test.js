@@ -11,8 +11,13 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
-function createMockChrome({ storageDelayMs = 0, tabCreateDelayMs = 0 } = {}) {
+function createMockChrome({ storageDelayMs = 0, tabCreateDelayMs = 0, initialStore = null } = {}) {
     const store = new Map();
+    if (initialStore && typeof initialStore === "object") {
+        for (const [k, v] of Object.entries(initialStore)) {
+            store.set(k, structuredClone(v));
+        }
+    }
     const createdTabs = [];
     const removedTabs = [];
     const sentMessages = [];
@@ -340,6 +345,72 @@ async function main() {
             assert.equal(history[0].summaryStats.conducted, 2);
             assert.equal(history[0].stopped, false);
             assert.equal(history[0].finalized, true);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // Тест 6 (R-012): Аварийное завершение SW после сохранения finalized-отчёта, но до удаления meshLessonsRunState
+    await runTest("6. R-012: завершённый запуск с finalized-отчётом не восстанавливается после рестарта SW", async () => {
+        const crashedRunId = "run_crashed_after_report";
+        const now = Date.now();
+        const ctx = loadBackground({
+            initialStore: {
+                meshLessonsRunState: {
+                    runId: crashedRunId,
+                    revision: 4,
+                    createdAt: now - 600000,
+                    updatedAt: now - 1000,
+                    status: "running",
+                    paused: false,
+                    completedCount: 1,
+                    currentIndex: 1,
+                    durationSec: 600,
+                    remainingSec: 0,
+                    lessonStartedAt: now - 605000,
+                    lessonEndsAt: now - 5000,
+                    bgTabOpenedForIndex: 1,
+                    allRemaining: true,
+                    autoAttach: false,
+                    queue: sampleQueue(2)
+                },
+                reportHistory: [
+                    {
+                        id: "rep_existing_1",
+                        runId: crashedRunId,
+                        revision: 5,
+                        finalized: true,
+                        assistantId: "lessons",
+                        assistant: "Запуск уроков",
+                        createdAt: new Date(now - 500).toISOString(),
+                        stopped: false,
+                        summaryStats: { total: 2, conducted: 2, added: 1, skipped: 0, stopped: false },
+                        lessons: []
+                    }
+                ]
+            }
+        });
+        try {
+            // Запрос состояния сериализуется в withRunStateLock сразу после top-level init
+            const stateRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stateRes.ok, true);
+            assert.equal(stateRes.active, false);
+            assert.equal(stateRes.state, null);
+
+            // Устаревшее состояние очищено, вкладки не открывались, дубликат отчёта не создан
+            assert.equal(ctx.env.store.has("meshLessonsRunState"), false);
+            assert.equal(ctx.env.createdTabs.length, 0);
+            const history = ctx.env.store.get("reportHistory");
+            assert.equal(history.length, 1);
+            assert.equal(history[0].id, "rep_existing_1");
+
+            // После очистки новый запуск стартует штатно (без ложного RUN_ALREADY_ACTIVE)
+            const freshStart = await ctx.dispatchMessage({
+                action: "lessons_run:start",
+                queue: sampleQueue(1)
+            });
+            assert.equal(freshStart.ok, true);
+            assert.notEqual(freshStart.state.runId, crashedRunId);
         } finally {
             ctx.cleanup();
         }
