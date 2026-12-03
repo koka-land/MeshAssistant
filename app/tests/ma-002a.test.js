@@ -162,10 +162,13 @@ function loadBackground(mockOpts = {}) {
 }
 
 function sampleQueue(count = 2) {
+    const now = Date.now();
     return Array.from({ length: count }, (_, i) => ({
         id: `lesson_${i + 1}`,
-        startTime: `0${9 + i}:00`,
-        endTime: `0${9 + i}:45`,
+        startTime: `${String(9 + i).padStart(2, "0")}:00`,
+        endTime: `${String(9 + i).padStart(2, "0")}:45`,
+        scheduledStartAt: now + i * 60 * 60 * 1000,
+        scheduledEndAt: now + (i + 1) * 60 * 60 * 1000,
         className: `8-${String.fromCharCode(65 + i)}`,
         subjectName: "Информатика",
         displayTitle: `8-${String.fromCharCode(65 + i)} · Информатика`,
@@ -311,7 +314,13 @@ async function main() {
             const baseState = {
                 runId: "run_fixed_123",
                 revision: 5,
-                queue: sampleQueue(2)
+                queue: sampleQueue(2).map((item) => ({
+                    ...item,
+                    state: "timer_completed",
+                    launchOpened: true,
+                    timerCompleted: true,
+                    openFailed: false
+                }))
             };
 
             const id1 = await ctx.sandbox.saveLessonsReport(baseState, {

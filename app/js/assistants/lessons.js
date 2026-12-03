@@ -373,9 +373,37 @@
                     }
                 }
 
+                const toTodayTimestamp = (rawTs, hhmm) => {
+                    if (typeof rawTs === "number" && Number.isFinite(rawTs) && rawTs > 0) return rawTs;
+                    if (typeof rawTs === "string" && rawTs.trim()) {
+                        const parsed = Date.parse(rawTs);
+                        if (Number.isFinite(parsed)) return parsed;
+                    }
+                    if (typeof hhmm === "string" && /^\d{1,2}:\d{2}$/.test(hhmm.trim())) {
+                        const [hh, mm] = hhmm.trim().split(":").map(Number);
+                        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+                            const d = new Date();
+                            d.setHours(hh, mm, 0, 0);
+                            return d.getTime();
+                        }
+                    }
+                    return null;
+                };
+
                 if (launchUrl) {
+                    const scheduledStartAt = toTodayTimestamp(
+                        lesson.scheduledStartAt ?? lesson.startsAt ?? lesson.begin_at,
+                        lesson.startTime
+                    );
+                    const scheduledEndAt = toTodayTimestamp(
+                        lesson.scheduledEndAt ?? lesson.endsAt ?? lesson.end_at,
+                        lesson.endTime
+                    );
+
                     queue.push({
                         ...lesson,
+                        ...(scheduledStartAt ? { scheduledStartAt } : {}),
+                        ...(scheduledEndAt ? { scheduledEndAt } : {}),
                         materialId,
                         launchUrl,
                         hasScenario: true,

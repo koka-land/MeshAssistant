@@ -38,18 +38,31 @@ const RUN_STATUSES = Object.freeze({
     COMPLETED: "completed"
 });
 
-function isLessonExpiredBySchedule(item, now = Date.now()) {
+function resolveScheduleTimestamp(timeStr, referenceMs = Date.now()) {
+    if (typeof timeStr !== "string" || !/^\d{1,2}:\d{2}$/.test(timeStr.trim())) {
+        return null;
+    }
+    const [hh, mm] = timeStr.trim().split(":").map(Number);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        return null;
+    }
+    const d = new Date(Number(referenceMs) || Date.now());
+    d.setHours(hh, mm, 0, 0);
+    return d.getTime();
+}
+
+function isLessonExpiredBySchedule(item, now = Date.now(), referenceMs = null) {
     if (!item || typeof item !== "object") return null;
     const explicitEnd = Number(item.scheduledEndAt ?? item.endsAt);
     if (Number.isFinite(explicitEnd) && explicitEnd > 0) {
         return now >= explicitEnd;
     }
+    // R-022: привязываем HH:MM к дате создания очереди (referenceMs), а не к текущему дню now
     if (typeof item.endTime === "string" && /^\d{1,2}:\d{2}$/.test(item.endTime.trim())) {
-        const [hh, mm] = item.endTime.trim().split(":").map(Number);
-        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-            const d = new Date(now);
-            d.setHours(hh, mm, 0, 0);
-            return now >= d.getTime();
+        const anchor = Number(referenceMs);
+        if (Number.isFinite(anchor) && anchor > 0) {
+            const ts = resolveScheduleTimestamp(item.endTime, anchor);
+            if (ts !== null) return now >= ts;
         }
     }
     return null;
@@ -705,36 +718,26 @@ function isLessonConducted(lesson) {
     return lesson.launchOpened === true && lesson.timerCompleted === true;
 }
 
-async function saveLessonsReport(state, { completedCount = 0, stopped = false, finalized = true } = {}) {
-    const rawQueue = Array.isArray(state?.queue) ? state.queue : [];
-    const hasExplicitItemFlags = rawQueue.some(
-        (q) => q && (typeof q.launchOpened === "boolean" || typeof q.timerCompleted === "boolean")
-    );
+async function saveLessonsReport(state, { stopped = false, finalized = true } = {}) {
     const normalizedState = migrateLessonsRunState(state) || {};
     const queue = Array.isArray(normalizedState.queue) ? normalizedState.queue : [];
     const runId = normalizedState.runId || null;
     const incomingRevision = Number(normalizedState.revision) || 0;
 
-    let legacyCompletedRemaining = (!hasExplicitItemFlags && !queue.some((l) => l?.legacyUnknown))
-        ? Math.max(0, Number(completedCount) || 0)
-        : 0;
-
     const lessons = queue.map((lesson) => {
         const isOpenFailed = Boolean(lesson?.openFailed || lesson?.state === LESSON_ITEM_STATES.OPEN_FAILED);
-        let isDone = isLessonConducted(lesson);
-        if (!isDone && !isOpenFailed && legacyCompletedRemaining > 0) {
-            isDone = true;
-            legacyCompletedRemaining -= 1;
-        }
-        const scenarioAdded = isDone && Boolean(lesson?.pickedBySmartPick);
+        const isTimerDone = isLessonConducted(lesson);
+        const scenarioAdded = isTimerDone && Boolean(lesson?.pickedBySmartPick);
         const errorReason = isOpenFailed ? (lesson?.errorReason || "OPEN_TAB_FAILED") : "";
 
         let status = "Пропущен";
         if (isOpenFailed) {
             status = `Ошибка открытия (${errorReason})`;
         } else if (lesson?.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
-            status = "Прервано (состояние неизвестно)";
-        } else if (isDone) {
+            status = lesson?.legacyUnknown
+                ? "Неизвестный результат (legacy)"
+                : "Прервано (состояние неизвестно)";
+        } else if (isTimerDone) {
             status = scenarioAdded ? "Проведён и добавлен сценарий" : "Проведён";
         }
 
@@ -747,6 +750,8 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
             state: lesson?.state || LESSON_ITEM_STATES.PENDING,
             launchOpened: Boolean(lesson?.launchOpened),
             timerCompleted: Boolean(lesson?.timerCompleted),
+            technicalResult: isTimerDone ? "timer_completed" : (lesson?.state || LESSON_ITEM_STATES.PENDING),
+            ...(lesson?.legacyUnknown ? { legacyUnknown: true } : {}),
             scenarioAdded,
             scenarioTitle: lesson?.scenarioTitle || "",
             ...(isOpenFailed ? { openFailed: true, errorReason } : {}),
@@ -754,7 +759,7 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
         };
     });
 
-    const actualConducted = lessons.filter((l) => !l.openFailed && (l.status === "Проведён" || l.status === "Проведён и добавлен сценарий")).length;
+    const actualConducted = lessons.filter((l) => l.launchOpened && l.timerCompleted && !l.openFailed).length;
     const actualFailed = lessons.filter((l) => l.openFailed).length;
     const actualSkipped = Math.max(0, lessons.length - actualConducted - actualFailed);
 
@@ -828,19 +833,19 @@ async function finishEntireRun(state) {
     await writeLessonsRunState(null);
     stopLessonsLoopIfIdle(false);
 
-    let title = "Урок был завершён";
+    let title = "Таймер урока завершён";
     let summary = conducted > 1
-        ? `Все выбранные уроки (${conducted}) успешно завершены.`
-        : "Урок был начат и завершён по 10-минутному таймеру.";
+        ? `Техническое завершение таймеров: ${conducted} из ${total}.`
+        : "Вкладка открыта и 10-минутный таймер завершён.";
     let isError = false;
 
     if (conducted === 0) {
-        title = "Запуск завершён без проведённых уроков";
-        summary = `Подтверждённых завершённых уроков: 0 из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
+        title = "Запуск завершён без подтверждённых таймеров";
+        summary = `Подтверждённых завершений таймера: 0 из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
         isError = failed > 0 || interrupted > 0;
     } else if (failed > 0 || interrupted > 0 || skipped > 0 || conducted < total) {
         title = "Запуск завершён с замечаниями";
-        summary = `Проведено уроков: ${conducted} из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
+        summary = `Завершено по таймеру: ${conducted} из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
     }
 
     broadcastLessonsPanelUpdate({
@@ -871,7 +876,7 @@ async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true
             return { index: idx, openedNow: false, state: workingState };
         }
         // R-022: не запускаем просроченные по расписанию элементы задним числом
-        if (!item.launchOpened && isLessonExpiredBySchedule(item, now) === true) {
+        if (!item.launchOpened && isLessonExpiredBySchedule(item, now, workingState.createdAt) === true) {
             item.state = LESSON_ITEM_STATES.SKIPPED;
             item.skippedReason = "SCHEDULE_EXPIRED";
             idx += 1;
@@ -1027,7 +1032,7 @@ async function reconcileStateAfterRestart(state, now = Date.now()) {
             const item = queue[i];
             if (!item || item.openFailed || TERMINAL_ITEM_STATES.has(item.state)) continue;
             if (!item.launchOpened) {
-                const expired = isLessonExpiredBySchedule(item, now);
+                const expired = isLessonExpiredBySchedule(item, now, normalized.createdAt);
                 if (expired === true) {
                     item.state = LESSON_ITEM_STATES.SKIPPED;
                     item.skippedReason = "SCHEDULE_EXPIRED";
@@ -1681,16 +1686,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    const queue = rawQueue.map((item) => ({
-                        ...(item && typeof item === "object" ? item : {}),
-                        state: LESSON_ITEM_STATES.PENDING,
-                        launchOpened: false,
-                        timerCompleted: false,
-                        completed: false,
-                        openFailed: false
-                    }));
-
                     const now = Date.now();
+                    const queue = rawQueue.map((raw) => {
+                        const item = raw && typeof raw === "object" ? { ...raw } : {};
+                        const scheduledStartAt = Number.isFinite(Number(item.scheduledStartAt ?? item.startsAt))
+                            ? Number(item.scheduledStartAt ?? item.startsAt)
+                            : resolveScheduleTimestamp(item.startTime, now);
+                        const scheduledEndAt = Number.isFinite(Number(item.scheduledEndAt ?? item.endsAt))
+                            ? Number(item.scheduledEndAt ?? item.endsAt)
+                            : resolveScheduleTimestamp(item.endTime, now);
+                        return {
+                            ...item,
+                            ...(scheduledStartAt ? { scheduledStartAt } : {}),
+                            ...(scheduledEndAt ? { scheduledEndAt } : {}),
+                            state: LESSON_ITEM_STATES.PENDING,
+                            launchOpened: false,
+                            timerCompleted: false,
+                            completed: false,
+                            openFailed: false
+                        };
+                    });
+
                     const runId = generateRunId(now);
                     const browserSessionId = await getOrCreateBrowserSessionId();
                     let startIdx = -1;
@@ -1699,6 +1715,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     let currentRevision = 0;
 
                     for (let i = 0; i < queue.length; i++) {
+                        if (isLessonExpiredBySchedule(queue[i], now, now) === true) {
+                            queue[i].state = LESSON_ITEM_STATES.SKIPPED;
+                            queue[i].skippedReason = "SCHEDULE_EXPIRED";
+                            lastOpenError = "SCHEDULE_EXPIRED";
+                            continue;
+                        }
                         queue[i].state = LESSON_ITEM_STATES.OPENING;
                         currentRevision += 1;
                         // R-019: сохраняем opening, runId, currentIndex и revision ДО вызова chrome.tabs.create
@@ -1901,6 +1923,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     const wasAwaitingResume = state.status === RUN_STATUSES.AWAITING_RESUME;
                     let idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
                     let item = state.queue[idx];
+
+                    // R-022: проверяем актуальность расписания при resume (включая длительную паузу)
+                    const pauseDurationMs = state.updatedAt ? Math.max(0, now - Number(state.updatedAt)) : 0;
+                    const currentExpired = item ? isLessonExpiredBySchedule(item, now, state.createdAt) === true : false;
+                    if (item && !TERMINAL_ITEM_STATES.has(item.state) && (currentExpired || (state.status === RUN_STATUSES.PAUSED && pauseDurationMs >= LONG_ABSENCE_THRESHOLD_MS))) {
+                        if (item.launchOpened && !item.timerCompleted) {
+                            item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+                            item.interruptedReason = currentExpired ? "SCHEDULE_EXPIRED_DURING_PAUSE" : "LONG_PAUSE_EXPIRED";
+                        } else if (!item.launchOpened) {
+                            item.state = LESSON_ITEM_STATES.SKIPPED;
+                            item.skippedReason = "SCHEDULE_EXPIRED";
+                        }
+                    }
+                    for (let i = idx + 1; i < state.queue.length; i++) {
+                        const futureItem = state.queue[i];
+                        if (!futureItem || futureItem.openFailed || TERMINAL_ITEM_STATES.has(futureItem.state)) continue;
+                        if (!futureItem.launchOpened && isLessonExpiredBySchedule(futureItem, now, state.createdAt) === true) {
+                            futureItem.state = LESSON_ITEM_STATES.SKIPPED;
+                            futureItem.skippedReason = "SCHEDULE_EXPIRED";
+                        }
+                    }
 
                     // R-021: не уничтожаем interrupted_unknown и не переоткрываем терминальные состояния
                     if (!item || TERMINAL_ITEM_STATES.has(item.state) || item.openFailed || !item.launchOpened) {

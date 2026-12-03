@@ -815,6 +815,49 @@ async function main() {
             assert.equal(stRes.state.status, "awaiting_resume");
             assert.equal(stRes.state.queue[0].state, "interrupted_unknown");
             assert.equal(stRes.state.queue[1].state, "pending");
+
+            // Проверяем фактическое время старта нового таймера при advanceLessonsQueue (не в прошлом)
+            const beforeAdvance = Date.now();
+            const pastEndsAt = beforeAdvance - 20 * 60 * 1000;
+            const advState = await ctx.sandbox.advanceLessonsQueue({
+                runId: "run_r022_timer",
+                revision: 1,
+                createdAt: pastEndsAt,
+                updatedAt: pastEndsAt,
+                status: "running",
+                paused: false,
+                currentIndex: 0,
+                durationSec: 600,
+                lessonStartedAt: pastEndsAt - 600000,
+                lessonEndsAt: pastEndsAt,
+                bgTabOpenedForIndex: 0,
+                queue: [
+                    {
+                        id: "a1",
+                        displayTitle: "10-А",
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1211/management",
+                        state: "running",
+                        launchOpened: true,
+                        timerCompleted: false,
+                        openFailed: false
+                    },
+                    {
+                        id: "a2",
+                        displayTitle: "10-Б",
+                        scheduledEndAt: beforeAdvance + 3600000,
+                        launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1212/management",
+                        state: "pending",
+                        launchOpened: false,
+                        timerCompleted: false,
+                        openFailed: false
+                    }
+                ]
+            }, beforeAdvance, { allowBgTab: true });
+
+            assert.ok(advState);
+            assert.equal(advState.currentIndex, 1);
+            assert.equal(advState.lessonStartedAt, beforeAdvance);
+            assert.equal(advState.lessonEndsAt, beforeAdvance + 600 * 1000);
         } finally {
             ctx.cleanup();
         }
@@ -865,9 +908,159 @@ async function main() {
 
             const finishMsg = ctx.env.sentMessages.find((m) => m && m.type === "finish");
             assert.ok(finishMsg);
-            assert.equal(finishMsg.title, "Запуск завершён без проведённых уроков");
+            assert.equal(finishMsg.title, "Запуск завершён без подтверждённых таймеров");
             assert.ok(finishMsg.summary.includes("0 из 2"));
             assert.equal(finishMsg.isError, true);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 14. R-022: Восстановление очереди на следующий календарный день (вчерашние HH:MM считаются просроченными)
+    await runTest("14. R-022: восстановление очереди на следующий календарный день помечает вчерашние уроки skipped", async () => {
+        const now = Date.now();
+        const yesterday = now - 24 * 60 * 60 * 1000;
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_next_day",
+                    revision: 2,
+                    createdAt: yesterday,
+                    updatedAt: yesterday,
+                    status: "running",
+                    paused: false,
+                    currentIndex: 0,
+                    durationSec: 600,
+                    remainingSec: 300,
+                    lessonStartedAt: yesterday,
+                    lessonEndsAt: yesterday + 300000,
+                    queue: [
+                        {
+                            id: "y1",
+                            displayTitle: "7-А (вчера)",
+                            endTime: "23:55",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1401/management",
+                            state: "running",
+                            launchOpened: true,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "y2",
+                            displayTitle: "7-Б (вчера, поздний HH:MM)",
+                            endTime: "23:59",
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1402/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const stRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            assert.equal(stRes.ok, true);
+            assert.equal(stRes.state.status, "awaiting_resume");
+            assert.equal(stRes.state.queue[0].state, "interrupted_unknown");
+            assert.equal(stRes.state.queue[1].state, "skipped");
+            assert.equal(ctx.env.createdTabs.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 15. R-022: Возобновление после длительной паузы
+    await runTest("15. R-022: возобновление после длительной паузы пропускает просроченные уроки и открывает только актуальный", async () => {
+        const now = Date.now();
+        const twoHoursAgo = now - 2 * 60 * 60 * 1000;
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_long_pause",
+                    revision: 3,
+                    createdAt: twoHoursAgo,
+                    updatedAt: twoHoursAgo,
+                    status: "paused",
+                    paused: true,
+                    currentIndex: 0,
+                    durationSec: 600,
+                    remainingSec: 400,
+                    queue: [
+                        {
+                            id: "p1",
+                            displayTitle: "9-А (на паузе, просрочен)",
+                            scheduledEndAt: now - 3600000,
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1501/management",
+                            state: "paused",
+                            launchOpened: true,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "p2",
+                            displayTitle: "9-Б (просрочен во время паузы)",
+                            scheduledEndAt: now - 60000,
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1502/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "p3",
+                            displayTitle: "9-В (актуальный)",
+                            scheduledEndAt: now + 3600000,
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1503/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const resumeRes = await ctx.dispatchMessage({ action: "lessons_run:resume" });
+            assert.equal(resumeRes.ok, true);
+            assert.equal(resumeRes.state.status, "running");
+            assert.equal(resumeRes.state.currentIndex, 2);
+            assert.equal(resumeRes.state.queue[0].state, "interrupted_unknown");
+            assert.equal(resumeRes.state.queue[1].state, "skipped");
+            assert.equal(resumeRes.state.queue[2].state, "running");
+            assert.equal(ctx.env.createdTabs.length, 1);
+            assert.ok(ctx.env.createdTabs[0].url.includes("/1503/"));
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 16. R-020: Финализация legacy-состояния без подтверждённых результатов
+    await runTest("16. R-020: финализация legacy-состояния не засчитывает legacy_unknown как успешный урок в отчёте", async () => {
+        const ctx = loadBackground();
+        try {
+            const legacyState = {
+                runId: "run_legacy_report",
+                revision: 2,
+                status: "running",
+                completedCount: 2,
+                queue: [
+                    { id: "lg1", displayTitle: "6-А", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1601/management" },
+                    { id: "lg2", displayTitle: "6-Б", completed: true, launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1602/management" }
+                ]
+            };
+            await ctx.sandbox.saveLessonsReport(legacyState, { completedCount: 2, stopped: true, finalized: true });
+            const history = ctx.env.localStore.get("reportHistory");
+            assert.equal(history.length, 1);
+            assert.equal(history[0].summaryStats.conducted, 0);
+            assert.equal(history[0].lessons[0].state, "interrupted_unknown");
+            assert.equal(history[0].lessons[0].legacyUnknown, true);
+            assert.notEqual(history[0].lessons[0].status, "Проведён");
+            assert.equal(history[0].lessons[1].state, "interrupted_unknown");
+            assert.equal(history[0].lessons[1].legacyUnknown, true);
+            assert.notEqual(history[0].lessons[1].status, "Проведён");
         } finally {
             ctx.cleanup();
         }
