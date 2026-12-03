@@ -200,17 +200,18 @@ async function main() {
             assert.equal(startRes.ok, true);
             assert.equal(typeof startRes.state.runId, "string");
             assert.ok(startRes.state.runId.startsWith("run_"));
-            assert.equal(startRes.state.revision, 1);
+            const r0 = startRes.state.revision;
+            assert.ok(r0 >= 1);
 
             const pauseRes = await ctx.dispatchMessage({ action: "lessons_run:pause" });
             assert.equal(pauseRes.ok, true);
             assert.equal(pauseRes.state.runId, startRes.state.runId);
-            assert.equal(pauseRes.state.revision, 2);
+            assert.equal(pauseRes.state.revision, r0 + 1);
 
             const resumeRes = await ctx.dispatchMessage({ action: "lessons_run:resume" });
             assert.equal(resumeRes.ok, true);
             assert.equal(resumeRes.state.runId, startRes.state.runId);
-            assert.equal(resumeRes.state.revision, 3);
+            assert.equal(resumeRes.state.revision, r0 + 2);
 
             const stopRes = await ctx.dispatchMessage({ action: "lessons_run:stop" });
             assert.equal(stopRes.ok, true);
@@ -219,7 +220,7 @@ async function main() {
             const history = ctx.env.store.get("reportHistory");
             assert.equal(history.length, 1);
             assert.equal(history[0].runId, startRes.state.runId);
-            assert.equal(history[0].revision, 4);
+            assert.equal(history[0].revision, r0 + 3);
             assert.equal(history[0].finalized, true);
         } finally {
             ctx.cleanup();
@@ -248,7 +249,7 @@ async function main() {
 
             const stored = ctx.env.store.get("meshLessonsRunState");
             assert.equal(stored.runId, first.state.runId);
-            assert.equal(stored.revision, 1);
+            assert.equal(stored.revision, first.state.revision);
             assert.equal(stored.queue.length, 2);
         } finally {
             ctx.cleanup();

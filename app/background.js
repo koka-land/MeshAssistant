@@ -21,6 +21,14 @@ const LESSON_ITEM_STATES = Object.freeze({
     INTERRUPTED_UNKNOWN: "interrupted_unknown"
 });
 
+const TERMINAL_ITEM_STATES = new Set([
+    LESSON_ITEM_STATES.TIMER_COMPLETED,
+    LESSON_ITEM_STATES.OPEN_FAILED,
+    LESSON_ITEM_STATES.SKIPPED,
+    LESSON_ITEM_STATES.STOPPED,
+    LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN
+]);
+
 const RUN_STATUSES = Object.freeze({
     RUNNING: "running",
     PAUSED: "paused",
@@ -29,6 +37,23 @@ const RUN_STATUSES = Object.freeze({
     FAILED: "failed",
     COMPLETED: "completed"
 });
+
+function isLessonExpiredBySchedule(item, now = Date.now()) {
+    if (!item || typeof item !== "object") return null;
+    const explicitEnd = Number(item.scheduledEndAt ?? item.endsAt);
+    if (Number.isFinite(explicitEnd) && explicitEnd > 0) {
+        return now >= explicitEnd;
+    }
+    if (typeof item.endTime === "string" && /^\d{1,2}:\d{2}$/.test(item.endTime.trim())) {
+        const [hh, mm] = item.endTime.trim().split(":").map(Number);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+            const d = new Date(now);
+            d.setHours(hh, mm, 0, 0);
+            return now >= d.getTime();
+        }
+    }
+    return null;
+}
 
 const ALLOWED_SCENARIO_ORIGINS = new Set(["https://uchebnik.mos.ru"]);
 const ALLOWED_SCENARIO_PATH_PREFIX = "/composer3/lesson/";
@@ -158,25 +183,26 @@ function normalizeQueueItem(rawItem = {}, { hasLegacyCompleted = false } = {}) {
     let launchOpened = hasExplicitLaunch ? item.launchOpened : false;
     let timerCompleted = hasExplicitTimer ? item.timerCompleted : false;
     let state = item.state;
+    let legacyUnknown = Boolean(item.legacyUnknown);
+    let interruptedReason = item.interruptedReason || "";
 
-    if (item.openFailed === true) {
+    if (item.openFailed === true || state === LESSON_ITEM_STATES.OPEN_FAILED) {
         launchOpened = false;
         timerCompleted = false;
         state = LESSON_ITEM_STATES.OPEN_FAILED;
     } else if (!hasExplicitLaunch && !hasExplicitTimer) {
-        // Безопасная миграция старого состояния без выдумывания достоверных фактов запуска
+        // R-020: запрещаем превращать legacy completed/completedCount в подтверждённые launchOpened/timerCompleted
+        launchOpened = false;
+        timerCompleted = false;
         if (hasLegacyCompleted || item.completed === true) {
-            launchOpened = true;
-            timerCompleted = true;
-            state = LESSON_ITEM_STATES.TIMER_COMPLETED;
+            state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+            legacyUnknown = true;
+            interruptedReason = interruptedReason || "legacy_unknown";
         } else {
-            launchOpened = false;
-            timerCompleted = false;
             state = LESSON_ITEM_STATES.PENDING;
         }
     } else {
         if (timerCompleted && !launchOpened) {
-            // Завершение таймера без подтверждённого открытия вкладки недопустимо
             timerCompleted = false;
         }
         if (!state || !Object.values(LESSON_ITEM_STATES).includes(state)) {
@@ -198,8 +224,10 @@ function normalizeQueueItem(rawItem = {}, { hasLegacyCompleted = false } = {}) {
         state,
         launchOpened,
         timerCompleted,
-        completed: timerCompleted,
+        completed: launchOpened && timerCompleted,
         openFailed,
+        ...(legacyUnknown ? { legacyUnknown: true } : {}),
+        ...(interruptedReason ? { interruptedReason } : {}),
         ...(openFailed ? { errorReason } : {})
     };
 }
@@ -222,9 +250,8 @@ function migrateLessonsRunState(rawState) {
         return normalized;
     });
 
-    const completedCount = typeof rawState.completedCount === "number" && hasExplicitItemFlags
-        ? rawState.completedCount
-        : queue.filter((q) => q.timerCompleted === true && q.launchOpened === true).length;
+    // completedCount всегда вычисляется по достоверным состояниям элементов
+    const completedCount = queue.filter((q) => q.timerCompleted === true && q.launchOpened === true && !q.openFailed).length;
     const isPausedFlag = Boolean(rawState.paused) || rawState.status === RUN_STATUSES.PAUSED;
 
     let status = rawState.status;
@@ -683,17 +710,22 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
     const hasExplicitItemFlags = rawQueue.some(
         (q) => q && (typeof q.launchOpened === "boolean" || typeof q.timerCompleted === "boolean")
     );
-    const stateForMigration = (!hasExplicitItemFlags && state && typeof state === "object")
-        ? { ...state, completedCount: Number(completedCount) || Number(state.completedCount) || 0 }
-        : state;
-    const normalizedState = migrateLessonsRunState(stateForMigration) || {};
+    const normalizedState = migrateLessonsRunState(state) || {};
     const queue = Array.isArray(normalizedState.queue) ? normalizedState.queue : [];
     const runId = normalizedState.runId || null;
     const incomingRevision = Number(normalizedState.revision) || 0;
 
+    let legacyCompletedRemaining = (!hasExplicitItemFlags && !queue.some((l) => l?.legacyUnknown))
+        ? Math.max(0, Number(completedCount) || 0)
+        : 0;
+
     const lessons = queue.map((lesson) => {
         const isOpenFailed = Boolean(lesson?.openFailed || lesson?.state === LESSON_ITEM_STATES.OPEN_FAILED);
-        const isDone = isLessonConducted(lesson);
+        let isDone = isLessonConducted(lesson);
+        if (!isDone && !isOpenFailed && legacyCompletedRemaining > 0) {
+            isDone = true;
+            legacyCompletedRemaining -= 1;
+        }
         const scenarioAdded = isDone && Boolean(lesson?.pickedBySmartPick);
         const errorReason = isOpenFailed ? (lesson?.errorReason || "OPEN_TAB_FAILED") : "";
 
@@ -722,7 +754,7 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
         };
     });
 
-    const actualConducted = lessons.filter((l) => l.launchOpened && l.timerCompleted && !l.openFailed).length;
+    const actualConducted = lessons.filter((l) => !l.openFailed && (l.status === "Проведён" || l.status === "Проведён и добавлен сценарий")).length;
     const actualFailed = lessons.filter((l) => l.openFailed).length;
     const actualSkipped = Math.max(0, lessons.length - actualConducted - actualFailed);
 
@@ -772,39 +804,57 @@ async function saveLessonsReport(state, { completedCount = 0, stopped = false, f
     return report.id;
 }
 
-async function finishEntireRun(state, completedCount) {
+async function finishEntireRun(state) {
     const normalized = migrateLessonsRunState(state);
-    const actualCompleted = normalized.queue.filter(isLessonConducted).length;
-    const finalCompleted = normalized.queue.some((q) => typeof q.launchOpened === "boolean")
-        ? actualCompleted
-        : (Number(completedCount) || 0);
+    const queue = normalized.queue;
+    const total = queue.length;
+    const conducted = queue.filter(isLessonConducted).length;
+    const failed = queue.filter((q) => q.openFailed || q.state === LESSON_ITEM_STATES.OPEN_FAILED).length;
+    const interrupted = queue.filter((q) => q.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN).length;
+    const skipped = queue.filter((q) => q.state === LESSON_ITEM_STATES.SKIPPED).length;
 
     const finalState = {
         ...normalized,
-        status: RUN_STATUSES.COMPLETED,
-        completedCount: finalCompleted,
+        status: conducted > 0 ? RUN_STATUSES.COMPLETED : RUN_STATUSES.FAILED,
+        completedCount: conducted,
         revision: nextRevision(normalized),
         updatedAt: Date.now()
     };
     const reportId = await saveLessonsReport(finalState, {
-        completedCount: finalCompleted,
+        completedCount: conducted,
         stopped: false,
         finalized: true
     });
     await writeLessonsRunState(null);
     stopLessonsLoopIfIdle(false);
+
+    let title = "Урок был завершён";
+    let summary = conducted > 1
+        ? `Все выбранные уроки (${conducted}) успешно завершены.`
+        : "Урок был начат и завершён по 10-минутному таймеру.";
+    let isError = false;
+
+    if (conducted === 0) {
+        title = "Запуск завершён без проведённых уроков";
+        summary = `Подтверждённых завершённых уроков: 0 из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
+        isError = failed > 0 || interrupted > 0;
+    } else if (failed > 0 || interrupted > 0 || skipped > 0 || conducted < total) {
+        title = "Запуск завершён с замечаниями";
+        summary = `Проведено уроков: ${conducted} из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
+    }
+
     broadcastLessonsPanelUpdate({
         type: "finish",
-        title: "Урок был завершён",
-        summary: finalCompleted > 1
-            ? `Все выбранные уроки (${finalCompleted}) успешно завершены.`
-            : "Урок был начат и завершён по 10-минутному таймеру.",
-        isError: false,
+        title,
+        summary,
+        isError,
         reportId
     });
 }
 
-async function findNextOpenableLessonIndex(queue, fromIndex, runId, allowBgTab, bgTabOpenedForIndex) {
+async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true, now = Date.now() } = {}) {
+    let workingState = state;
+    const queue = workingState.queue;
     let idx = fromIndex;
     while (idx < queue.length) {
         const item = queue[idx];
@@ -812,29 +862,44 @@ async function findNextOpenableLessonIndex(queue, fromIndex, runId, allowBgTab, 
             idx += 1;
             continue;
         }
-        if (item.openFailed || item.state === LESSON_ITEM_STATES.OPEN_FAILED) {
-            idx += 1;
-            continue;
-        }
-        if (item.launchOpened === true && item.timerCompleted === true) {
+        // R-021: исключаем все терминальные состояния из поиска следующего открываемого элемента
+        if (item.openFailed || TERMINAL_ITEM_STATES.has(item.state)) {
             idx += 1;
             continue;
         }
         if (item.launchOpened === true && (item.state === LESSON_ITEM_STATES.RUNNING || item.state === LESSON_ITEM_STATES.PAUSED)) {
-            return { index: idx, openedNow: false };
+            return { index: idx, openedNow: false, state: workingState };
+        }
+        // R-022: не запускаем просроченные по расписанию элементы задним числом
+        if (!item.launchOpened && isLessonExpiredBySchedule(item, now) === true) {
+            item.state = LESSON_ITEM_STATES.SKIPPED;
+            item.skippedReason = "SCHEDULE_EXPIRED";
+            idx += 1;
+            continue;
         }
         if (!allowBgTab) {
-            return { index: -1, openedNow: false, waitingForBgTab: true };
+            return { index: -1, openedNow: false, waitingForBgTab: true, state: workingState };
         }
 
-        const shouldOpenBgTab = bgTabOpenedForIndex !== idx || item.launchOpened !== true;
+        const shouldOpenBgTab = workingState.bgTabOpenedForIndex !== idx || item.launchOpened !== true;
         item.state = LESSON_ITEM_STATES.OPENING;
+
+        // R-019: сохраняем состояние opening, runId, currentIndex и revision ДО вызова chrome.tabs.create
+        if (shouldOpenBgTab) {
+            workingState = {
+                ...workingState,
+                currentIndex: idx,
+                revision: nextRevision(workingState),
+                updatedAt: now
+            };
+            await writeLessonsRunState(workingState);
+        }
 
         const openRes = shouldOpenBgTab
             ? await openLessonTab(item.launchUrl, {
                 active: false,
                 holdMs: LESSON_BG_TAB_HOLD_MS,
-                runId,
+                runId: workingState.runId || null,
                 lessonId: item.id ?? null
             })
             : { ok: true, tabId: item.openedTabId ?? null };
@@ -856,9 +921,9 @@ async function findNextOpenableLessonIndex(queue, fromIndex, runId, allowBgTab, 
             item.openedTabId = openRes.tabId;
         }
         item.state = LESSON_ITEM_STATES.RUNNING;
-        return { index: idx, openedNow: true };
+        return { index: idx, openedNow: true, state: workingState };
     }
-    return { index: -1, openedNow: false };
+    return { index: -1, openedNow: false, state: workingState };
 }
 
 async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true } = {}) {
@@ -874,28 +939,20 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
         currentItem.state = LESSON_ITEM_STATES.TIMER_COMPLETED;
     }
 
-    const completedCount = queue.filter(isLessonConducted).length;
     const candidateStartIdx = prevIdx + 1;
-
     if (candidateStartIdx >= queue.length) {
-        await finishEntireRun({ ...normalized, completedCount }, completedCount);
+        await finishEntireRun(normalized);
         return null;
     }
 
-    const picked = await findNextOpenableLessonIndex(
-        queue,
-        candidateStartIdx,
-        normalized.runId || null,
-        allowBgTab,
-        normalized.bgTabOpenedForIndex
-    );
+    const picked = await findNextOpenableLessonIndex(normalized, candidateStartIdx, { allowBgTab, now });
+    const latestState = picked.state || normalized;
 
     if (picked.waitingForBgTab) {
         const waitingState = {
-            ...normalized,
-            completedCount,
+            ...latestState,
             remainingSec: 0,
-            revision: nextRevision(normalized),
+            revision: nextRevision(latestState),
             updatedAt: now
         };
         await writeLessonsRunState(waitingState);
@@ -903,24 +960,25 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     }
 
     if (picked.index < 0) {
-        await finishEntireRun({ ...normalized, completedCount }, completedCount);
+        await finishEntireRun(latestState);
         return null;
     }
 
     const nextIdx = picked.index;
-    const slotStartAt = (Number(normalized.lessonEndsAt) || now) + (nextIdx - prevIdx - 1) * durationSec * 1000;
-    const effectiveStart = Math.min(now, slotStartAt);
-    const effectiveEnd = effectiveStart + durationSec * 1000;
+    // R-022: не создаём таймер с фиктивным временем начала в прошлом
+    const effectiveStart = now;
+    const effectiveEnd = now + durationSec * 1000;
+    const browserSessionId = await getOrCreateBrowserSessionId();
 
     const nextState = {
-        ...normalized,
+        ...latestState,
+        browserSessionId,
         status: RUN_STATUSES.RUNNING,
-        revision: nextRevision(normalized),
+        revision: nextRevision(latestState),
         updatedAt: now,
         currentIndex: nextIdx,
-        completedCount,
         paused: false,
-        remainingSec: Math.max(0, Math.ceil((effectiveEnd - now) / 1000)),
+        remainingSec: durationSec,
         lessonStartedAt: effectiveStart,
         lessonEndsAt: effectiveEnd,
         ...(picked.openedNow ? { bgTabOpenedForIndex: nextIdx } : {})
@@ -949,32 +1007,44 @@ async function reconcileStateAfterRestart(state, now = Date.now()) {
     const lastActivityAt = Number(normalized.updatedAt || normalized.lessonStartedAt || normalized.createdAt || 0);
     const absenceMs = lastActivityAt > 0 ? Math.max(0, now - lastActivityAt) : 0;
 
-    // Прерванная операция открытия (между созданием/попыткой вкладки и сохранением состояния) -> interrupted_unknown
+    const currentSessionId = await getOrCreateBrowserSessionId();
+    const sessionChanged = Boolean(normalized.browserSessionId && normalized.browserSessionId !== currentSessionId);
+    const longAbsence = absenceMs >= LONG_ABSENCE_THRESHOLD_MS;
+
+    // Прерванная операция открытия (между сохранением opening и завершением create) -> interrupted_unknown
     if (currentItem && currentItem.state === LESSON_ITEM_STATES.OPENING && !currentItem.launchOpened) {
         currentItem.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
         currentItem.interruptedReason = "INTERRUPTED_DURING_OPEN";
     }
 
-    // Длительное отсутствие браузера/ПК: не воспроизводим уроки задним числом
-    if (normalized.status === RUN_STATUSES.RUNNING && absenceMs >= LONG_ABSENCE_THRESHOLD_MS) {
+    // R-022: различаем кратковременный перезапуск SW, смену сессии браузера и длительное прерывание
+    if (normalized.status === RUN_STATUSES.RUNNING && (sessionChanged || longAbsence)) {
         if (currentItem && currentItem.launchOpened === true && !currentItem.openFailed && !currentItem.timerCompleted) {
             currentItem.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
-            currentItem.interruptedReason = "LONG_ABSENCE_DURING_RUN";
+            currentItem.interruptedReason = sessionChanged ? "SESSION_CHANGED_DURING_RUN" : "LONG_ABSENCE_DURING_RUN";
         }
         for (let i = idx + 1; i < queue.length; i++) {
             const item = queue[i];
-            if (!item || item.openFailed || item.timerCompleted) continue;
+            if (!item || item.openFailed || TERMINAL_ITEM_STATES.has(item.state)) continue;
             if (!item.launchOpened) {
-                item.state = LESSON_ITEM_STATES.SKIPPED;
-                item.skippedReason = "LONG_ABSENCE_EXPIRED";
+                const expired = isLessonExpiredBySchedule(item, now);
+                if (expired === true) {
+                    item.state = LESSON_ITEM_STATES.SKIPPED;
+                    item.skippedReason = "SCHEDULE_EXPIRED";
+                } else if (expired === false) {
+                    // Будущие уроки по расписанию сохраняем в pending
+                    item.state = LESSON_ITEM_STATES.PENDING;
+                } else if (longAbsence) {
+                    item.state = LESSON_ITEM_STATES.SKIPPED;
+                    item.skippedReason = "LONG_ABSENCE_EXPIRED";
+                }
             }
         }
-        const completedCount = queue.filter(isLessonConducted).length;
         const awaitingState = {
             ...normalized,
+            browserSessionId: currentSessionId,
             status: RUN_STATUSES.AWAITING_RESUME,
             paused: true,
-            completedCount,
             remainingSec: Math.max(0, Math.min(durationSec, Number(normalized.remainingSec) ?? durationSec)),
             lessonEndsAt: null,
             reconciledAt: now,
@@ -985,14 +1055,12 @@ async function reconcileStateAfterRestart(state, now = Date.now()) {
         return awaitingState;
     }
 
-    // Если при перезапуске активный элемент был в состоянии OPENING с неизвестным исходом — переводим в AWAITING_RESUME без старта таймера
     if (currentItem && currentItem.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
-        const completedCount = queue.filter(isLessonConducted).length;
         const awaitingState = {
             ...normalized,
+            browserSessionId: currentSessionId,
             status: RUN_STATUSES.AWAITING_RESUME,
             paused: true,
-            completedCount,
             remainingSec: Math.max(0, Math.min(durationSec, Number(normalized.remainingSec) ?? durationSec)),
             lessonEndsAt: null,
             reconciledAt: now,
@@ -1624,12 +1692,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                     const now = Date.now();
                     const runId = generateRunId(now);
+                    const browserSessionId = await getOrCreateBrowserSessionId();
                     let startIdx = -1;
                     let openedTabId = null;
                     let lastOpenError = "NO_LAUNCH_URL";
+                    let currentRevision = 0;
 
                     for (let i = 0; i < queue.length; i++) {
                         queue[i].state = LESSON_ITEM_STATES.OPENING;
+                        currentRevision += 1;
+                        // R-019: сохраняем opening, runId, currentIndex и revision ДО вызова chrome.tabs.create
+                        await writeLessonsRunState({
+                            runId,
+                            browserSessionId,
+                            revision: currentRevision,
+                            createdAt: now,
+                            updatedAt: now,
+                            status: RUN_STATUSES.RUNNING,
+                            paused: false,
+                            currentIndex: i,
+                            durationSec: LESSON_TIMER_SECONDS,
+                            remainingSec: LESSON_TIMER_SECONDS,
+                            allRemaining: Boolean(msg.allRemaining),
+                            autoAttach: Boolean(msg.autoAttach),
+                            queue
+                        });
+
                         const openRes = await openLessonTab(queue[i]?.launchUrl, {
                             active: false,
                             holdMs: LESSON_BG_TAB_HOLD_MS,
@@ -1656,7 +1744,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     if (startIdx < 0) {
                         const failedState = {
                             runId,
-                            revision: 1,
+                            browserSessionId,
+                            revision: currentRevision + 1,
                             createdAt: now,
                             updatedAt: now,
                             status: RUN_STATUSES.FAILED,
@@ -1667,6 +1756,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             stopped: false,
                             finalized: true
                         });
+                        await writeLessonsRunState(null);
                         broadcastLessonsPanelUpdate({
                             type: "error",
                             title: "Ошибка запуска урока",
@@ -1685,12 +1775,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                     const state = {
                         runId,
-                        revision: 1,
+                        browserSessionId,
+                        revision: currentRevision + 1,
                         createdAt: now,
                         updatedAt: now,
                         status: RUN_STATUSES.RUNNING,
                         paused: false,
-                        completedCount: 0,
                         currentIndex: startIdx,
                         durationSec: LESSON_TIMER_SECONDS,
                         remainingSec: LESSON_TIMER_SECONDS,
@@ -1812,21 +1902,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     let idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
                     let item = state.queue[idx];
 
-                    // Если текущий элемент был прерван с неопределённым статусом или не открыт — ищем следующий открываемый элемент
-                    if (!item || item.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN || item.openFailed || !item.launchOpened || item.timerCompleted) {
-                        if (item && item.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
-                            item.state = LESSON_ITEM_STATES.SKIPPED;
-                        }
-                        const startSearchIdx = item && item.timerCompleted ? idx + 1 : idx;
-                        const picked = await findNextOpenableLessonIndex(
-                            state.queue,
-                            startSearchIdx,
-                            state.runId || null,
-                            true,
-                            state.bgTabOpenedForIndex
-                        );
+                    // R-021: не уничтожаем interrupted_unknown и не переоткрываем терминальные состояния
+                    if (!item || TERMINAL_ITEM_STATES.has(item.state) || item.openFailed || !item.launchOpened) {
+                        const startSearchIdx = (item && TERMINAL_ITEM_STATES.has(item.state)) ? idx + 1 : idx;
+                        const picked = await findNextOpenableLessonIndex(state, startSearchIdx, { allowBgTab: true, now });
+                        state = picked.state || state;
                         if (picked.index < 0) {
-                            await finishEntireRun(state, state.queue.filter(isLessonConducted).length);
+                            await finishEntireRun(state);
                             sendResponse?.({ ok: true, active: false, state: null });
                             return;
                         }
@@ -1844,12 +1926,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     const rem = wasAwaitingResume
                         ? durationSec
                         : Math.max(1, Math.min(durationSec, Number(state.remainingSec) || durationSec));
+                    const browserSessionId = await getOrCreateBrowserSessionId();
 
                     const next = {
                         ...state,
+                        browserSessionId,
                         status: RUN_STATUSES.RUNNING,
                         currentIndex: idx,
-                        completedCount: state.queue.filter(isLessonConducted).length,
                         revision: nextRevision(state),
                         updatedAt: now,
                         paused: false,
