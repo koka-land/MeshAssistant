@@ -1,0 +1,67 @@
+/* Laboratory layout only; not shipped as part of the reusable core. */
+body {
+    box-sizing: border-box;
+    min-height: 100vh;
+    margin: 0;
+    padding: clamp(.75rem, 3vw, 1.5rem);
+    background: var(--kgc-bg);
+}
+.kit-header, .kit-main, .kit-footer {
+    max-width: 62rem;
+    margin-inline: auto;
+}
+.kit-header, .kit-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--kgc-space-2);
+}
+.kit-header {
+    justify-content: space-between;
+    padding-bottom: var(--kgc-space-5);
+}
+.kit-main, .kit-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kgc-space-3);
+}
+.kit-section {
+    padding: var(--kgc-space-4);
+    background: var(--kgc-surface);
+    border: var(--kgc-border-w) solid var(--kgc-border);
+    border-radius: var(--kgc-radius-lg);
+    box-shadow: var(--kgc-shadow);
+    min-width: 0;
+}
+.kit-palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: var(--kgc-space-2);
+}
+.kit-swatch {
+    display: grid;
+    place-items: center;
+    min-height: 3.75rem;
+    padding: var(--kgc-space-1);
+    border: 1px solid var(--kgc-border);
+    border-radius: var(--kgc-radius-md);
+    background: var(--swatch-bg);
+    color: var(--swatch-fg);
+    font-size: var(--kgc-fs-sm);
+    font-weight: 600;
+}
+.kit-swatch.primary { --swatch-bg: var(--kgc-primary); --swatch-fg: var(--kgc-on-primary); }
+.kit-swatch.success { --swatch-bg: var(--kgc-success-soft); --swatch-fg: var(--kgc-success); }
+.kit-swatch.warning { --swatch-bg: var(--kgc-warning-soft); --swatch-fg: var(--kgc-warning); }
+.kit-swatch.danger { --swatch-bg: var(--kgc-danger-soft); --swatch-fg: var(--kgc-danger); }
+.kit-swatch.muted { --swatch-bg: var(--kgc-bg); --swatch-fg: var(--kgc-muted); }
+.kit-header [aria-pressed="true"] { border-color: var(--kgc-primary); font-weight: 700; }
+.kit-footer {
+    padding-top: var(--kgc-space-5);
+    text-align: center;
+}
+.kit-code {
+    overflow-wrap: anywhere;
+    color: var(--kgc-muted);
+    font-size: var(--kgc-fs-xs);
+}

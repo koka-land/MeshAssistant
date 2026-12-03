@@ -1,0 +1,34 @@
+.kgc {
+    font-family: var(--kgc-font);
+    color: var(--kgc-text);
+    line-height: 1.5;
+}
+.kgc-heading {
+    margin: 0;
+    font-weight: 700;
+    line-height: 1.25;
+    font-size: var(--kgc-fs-lg);
+}
+.kgc-heading--xl { font-size: var(--kgc-fs-xl); }
+.kgc-heading--lg { font-size: var(--kgc-fs-lg); }
+.kgc-heading--md { font-size: var(--kgc-fs-md); }
+.kgc-text {
+    margin: 0;
+    font-size: var(--kgc-fs-md);
+    line-height: 1.5;
+}
+.kgc-text--sm { font-size: var(--kgc-fs-sm); }
+.kgc-text--xs { font-size: var(--kgc-fs-xs); }
+.kgc-text--muted { color: var(--kgc-muted); }
+.kgc-text--success { color: var(--kgc-success); }
+.kgc-text--warning { color: var(--kgc-warning); }
+.kgc-text--danger { color: var(--kgc-danger); }
+.kgc-caption {
+    margin: 0;
+    font-size: var(--kgc-fs-xs);
+    font-weight: 600;
+    color: var(--kgc-muted);
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+.kgc-numeric { font-variant-numeric: tabular-nums; }

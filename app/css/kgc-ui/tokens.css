@@ -1,0 +1,70 @@
+/* Core dimensions and semantic tokens. A theme belongs on the .kgc root. */
+.kgc {
+    --kgc-font: system-ui, sans-serif;
+    --kgc-fs-xs: .75rem;
+    --kgc-fs-sm: .82rem;
+    --kgc-fs-md: .9rem;
+    --kgc-fs-lg: 1.15rem;
+    --kgc-fs-xl: 1.5rem;
+    --kgc-space-1: .25rem;
+    --kgc-space-2: .5rem;
+    --kgc-space-3: .75rem;
+    --kgc-space-4: 1rem;
+    --kgc-space-5: 1.5rem;
+    --kgc-space-6: 2rem;
+    --kgc-radius-sm: .45rem;
+    --kgc-radius-md: .6rem;
+    --kgc-radius-lg: .75rem;
+    --kgc-radius-pill: 999px;
+    --kgc-control-h: 2.15rem;
+    --kgc-icon-btn-sm: 1.75rem;
+    --kgc-border-w: 1.5px;
+    --kgc-border-w-thin: 1px;
+    --kgc-tr-fast: .15s ease;
+    --kgc-tr-base: .2s ease;
+
+    /* Default light theme */
+    color-scheme: light;
+    --kgc-bg: #faf7f2;
+    --kgc-surface: #fff;
+    --kgc-primary: #3f5c7a;
+    --kgc-primary-hover: #2f465e;
+    --kgc-primary-soft: rgba(63, 92, 122, .12);
+    --kgc-secondary-hover: rgba(63, 92, 122, .2);
+    --kgc-on-primary: #fff;
+    --kgc-success: #1e7e46;
+    --kgc-danger: #c93b2b;
+    --kgc-danger-soft: rgba(201, 59, 43, .12);
+    --kgc-danger-hover: rgba(201, 59, 43, .2);
+    --kgc-warning: #a16207;
+    --kgc-text: #1f2428;
+    --kgc-muted: #687078;
+    --kgc-border: #e2dcd2;
+    --kgc-track: #efeae1;
+    --kgc-divider: #f3efe8;
+    --kgc-shadow: 0 2px 8px rgba(31, 36, 40, .05);
+    --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);
+    --kgc-warning-soft: color-mix(in srgb, var(--kgc-warning) 14%, transparent);
+}
+
+.kgc[data-theme="dark"] {
+    color-scheme: dark;
+    --kgc-bg: #031830;
+    --kgc-surface: #0a2943;
+    --kgc-primary: #a4b2ba;
+    --kgc-primary-hover: #ede3e4;
+    --kgc-primary-soft: rgba(164, 178, 186, .22);
+    --kgc-secondary-hover: rgba(164, 178, 186, .34);
+    --kgc-on-primary: #031830;
+    --kgc-success: #6ee7a8;
+    --kgc-danger: #f28b82;
+    --kgc-danger-soft: rgba(242, 139, 130, .16);
+    --kgc-danger-hover: rgba(242, 139, 130, .26);
+    --kgc-warning: #fbbf24;
+    --kgc-text: #ede3e4;
+    --kgc-muted: #a4b2ba;
+    --kgc-border: #576e7d;
+    --kgc-track: #072038;
+    --kgc-divider: #153652;
+    --kgc-shadow: 0 2px 12px rgba(3, 24, 48, .45);
+}

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru" class="kgc" data-theme="mesh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>KGC UI — Component Laboratory</title>
+    <link rel="stylesheet" href="css/kgc-ui/kgc-ui.css">
+    <link rel="stylesheet" href="css/kgc-mesh-theme.css">
+    <link rel="stylesheet" href="css/ui-kit.css">
+    <script src="js/ui-kit.js" defer></script>
+</head>
+<body>
+    <header class="kit-header">
+        <div>
+            <h1 class="kgc-heading kgc-heading--xl">KGC UI</h1>
+            <p class="kgc-text kgc-text--muted">KoKa · Gemini · Chat — v0.1.0</p>
+        </div>
+        <div class="kit-row" role="group" aria-label="Тема оформления">
+            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="light" aria-pressed="false">Light</button>
+            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="mesh" aria-pressed="true">Mesh</button>
+            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="dark" aria-pressed="false">Dark</button>
+        </div>
+    </header>
+    <main class="kit-main">
+        <section class="kit-section">
+            <h2 class="kgc-heading">01. Design Tokens</h2>
+            <div class="kit-palette">
+                <div class="kit-swatch primary">Primary</div>
+                <div class="kit-swatch success">Success</div>
+                <div class="kit-swatch warning">Warning</div>
+                <div class="kit-swatch danger">Danger</div>
+                <div class="kit-swatch muted">Muted</div>
+            </div>
+            <p class="kgc-text kgc-text--sm kgc-text--muted">Цвета и размеры задаются семантическими переменными --kgc-*.</p>
+        </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">02. Typography</h2>
+            <h3 class="kgc-heading kgc-heading--xl">Заголовок XL</h3>
+            <h3 class="kgc-heading kgc-heading--lg">Заголовок LG</h3>
+            <h3 class="kgc-heading kgc-heading--md">Заголовок MD</h3>
+            <p class="kgc-text">Основной текст интерфейса</p>
+            <p class="kgc-text kgc-text--sm">Мелкий текст SM</p>
+            <p class="kgc-text kgc-text--xs">Мелкий текст XS</p>
+            <p class="kgc-text kgc-text--muted">Вспомогательный текст</p>
+            <p class="kgc-text kgc-text--success">Успешная операция</p>
+            <p class="kgc-text kgc-text--warning">Предупреждение</p>
+            <p class="kgc-text kgc-text--danger">Ошибка</p>
+            <p class="kgc-caption">Подпись компонента</p>
+            <p class="kgc-text kgc-numeric">09:51 · 0123456789</p>
+        </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">03. Buttons</h2>
+            <p class="kgc-caption">Варианты</p>
+            <div class="kit-row">
+                <button type="button" class="kgc-btn kgc-btn--primary" data-demo>Primary</button>
+                <button type="button" class="kgc-btn kgc-btn--secondary" data-demo>Secondary</button>
+                <button type="button" class="kgc-btn kgc-btn--outline" data-demo>Outline</button>
+                <button type="button" class="kgc-btn kgc-btn--ghost" data-demo>Ghost</button>
+                <button type="button" class="kgc-btn kgc-btn--success" data-demo>Success</button>
+                <button type="button" class="kgc-btn kgc-btn--danger" data-demo>Danger</button>
+            </div>
+            <code class="kit-code">class="kgc-btn kgc-btn--primary"</code>
+            <p class="kgc-caption">Размеры</p>
+            <div class="kit-row">
+                <button type="button" class="kgc-btn kgc-btn--sm" data-demo>Small</button>
+                <button type="button" class="kgc-btn" data-demo>Default</button>
+                <button type="button" class="kgc-btn kgc-btn--lg" data-demo>Large</button>
+            </div>
+            <p class="kgc-caption">Кнопки-иконки</p>
+            <div class="kit-row">
+                <button type="button" class="kgc-btn kgc-btn--icon kgc-btn--sm" aria-label="Маленькая кнопка обновления" data-demo>↻</button>
+                <button type="button" class="kgc-btn kgc-btn--icon" aria-label="Настройки" data-demo>⚙</button>
+                <button type="button" class="kgc-btn kgc-btn--icon kgc-btn--primary" aria-label="Запуск" data-demo>▶</button>
+                <button type="button" class="kgc-btn kgc-btn--icon kgc-btn--danger" aria-label="Закрыть" data-demo>×</button>
+            </div>
+            <p class="kgc-caption">Состояния</p>
+            <button type="button" class="kgc-btn kgc-btn--primary kgc-btn--block" data-demo>Full width</button>
+            <button type="button" class="kgc-btn kgc-btn--block" disabled>Disabled</button>
+            <p class="kgc-text kgc-text--muted" id="demo-feedback" role="status">Нажми любую активную демонстрационную кнопку. Tab — проверка фокуса.</p>
+        </section>
+    </main>
+    <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>
+</body>
+</html>
