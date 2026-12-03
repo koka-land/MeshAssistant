@@ -80,8 +80,8 @@
 .kgc-btn:hover:not(:disabled) { background: var(--kgc-btn-hover); }
 .kgc-btn:active:not(:disabled) { transform: scale(.98); }
 .kgc-btn:focus-visible {
-    outline: 2px solid var(--kgc-primary);
-    outline-offset: 3px;
+    outline: var(--kgc-focus-w) solid var(--kgc-primary);
+    outline-offset: var(--kgc-focus-offset);
 }
 .kgc-btn:disabled {
     opacity: .55;

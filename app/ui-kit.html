@@ -5,25 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>KGC UI — Component Laboratory</title>
     <link rel="stylesheet" href="css/kgc-ui/kgc-ui.css">
-    <link rel="stylesheet" href="css/kgc-mesh-theme.css">
+    <link rel="stylesheet" href="css/app-themes/mesh.css">
     <link rel="stylesheet" href="css/kgc-mesh-select.css">
     <link rel="stylesheet" href="css/ui-kit.css">
     <script src="js/ui-kit.js" defer></script>
 </head>
 <body>
-    <header class="kit-header">
+    <header class="kit-header kgc-row kgc-row--between kgc-gap-2">
         <div>
             <h1 class="kgc-heading kgc-heading--xl">KGC UI</h1>
             <p class="kgc-text kgc-text--muted">KoKa · Gemini · Chat — v0.1.0</p>
         </div>
-        <div class="kit-row" role="group" aria-label="Тема оформления">
+        <div class="kgc-row kgc-gap-2" role="group" aria-label="Тема оформления">
             <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="light" aria-pressed="false">Light</button>
             <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="mesh" aria-pressed="true">Mesh</button>
             <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="dark" aria-pressed="false">Dark</button>
         </div>
     </header>
-    <main class="kit-main">
-        <section class="kit-section">
+    <main class="kit-main kgc-stack">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">01. Design Tokens</h2>
             <div class="kit-palette">
                 <div class="kit-swatch primary">Primary</div>
@@ -34,7 +34,7 @@
             </div>
             <p class="kgc-text kgc-text--sm kgc-text--muted">Цвета и размеры задаются семантическими переменными --kgc-*.</p>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">02. Typography</h2>
             <h3 class="kgc-heading kgc-heading--xl">Заголовок XL</h3>
             <h3 class="kgc-heading kgc-heading--lg">Заголовок LG</h3>
@@ -49,10 +49,10 @@
             <p class="kgc-caption">Подпись компонента</p>
             <p class="kgc-text kgc-numeric">09:51 · 0123456789</p>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">03. Buttons</h2>
             <p class="kgc-caption">Варианты</p>
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <button type="button" class="kgc-btn kgc-btn--primary" data-demo>Primary</button>
                 <button type="button" class="kgc-btn kgc-btn--secondary" data-demo>Secondary</button>
                 <button type="button" class="kgc-btn kgc-btn--outline" data-demo>Outline</button>
@@ -63,13 +63,13 @@
             </div>
             <code class="kit-code">class="kgc-btn kgc-btn--primary"</code>
             <p class="kgc-caption">Размеры</p>
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <button type="button" class="kgc-btn kgc-btn--sm" data-demo>Small</button>
                 <button type="button" class="kgc-btn" data-demo>Default</button>
                 <button type="button" class="kgc-btn kgc-btn--lg" data-demo>Large</button>
             </div>
             <p class="kgc-caption">Кнопки-иконки</p>
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <button type="button" class="kgc-btn kgc-btn--icon kgc-btn--sm" aria-label="Маленькая кнопка обновления" data-demo>↻</button>
                 <button type="button" class="kgc-btn kgc-btn--icon" aria-label="Настройки" data-demo>⚙</button>
                 <button type="button" class="kgc-btn kgc-btn--icon kgc-btn--primary" aria-label="Запуск" data-demo>▶</button>
@@ -80,9 +80,9 @@
             <button type="button" class="kgc-btn kgc-btn--block" disabled>Disabled</button>
             <p class="kgc-text kgc-text--muted" id="demo-feedback" role="status">Нажми любую активную демонстрационную кнопку. Tab — проверка фокуса.</p>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">04. Cards</h2>
-            <div class="kit-card-grid">
+            <div class="kgc-grid">
                 <article class="kgc-card">
                     <header class="kgc-card__header">
                         <h3 class="kgc-heading kgc-heading--md">Стандартная карточка</h3>
@@ -121,10 +121,10 @@
             </div>
             <code class="kit-code">class="kgc-card kgc-card--compact"</code>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">05. Badges</h2>
             <p class="kgc-caption">Семантические варианты</p>
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <span class="kgc-badge">Нейтрально</span>
                 <span class="kgc-badge kgc-badge--primary">Информация</span>
                 <span class="kgc-badge kgc-badge--success">Готово</span>
@@ -132,30 +132,30 @@
                 <span class="kgc-badge kgc-badge--danger">Ошибка</span>
             </div>
             <p class="kgc-caption">Модификаторы</p>
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <span class="kgc-badge kgc-badge--success kgc-badge--outline">Контурный</span>
                 <span class="kgc-badge kgc-badge--primary kgc-badge--square kgc-numeric">01</span>
                 <span class="kgc-badge kgc-badge--warning">Длинная подпись статуса</span>
             </div>
             <code class="kit-code">class="kgc-badge kgc-badge--warning"</code>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">06. Dividers</h2>
             <p class="kgc-text">Обычный разделитель</p>
             <hr class="kgc-divider">
             <p class="kgc-text">Разделитель с дополнительным отступом</p>
             <hr class="kgc-divider kgc-divider--spaced">
-            <div class="kit-row">
+            <div class="kgc-row kgc-gap-2">
                 <span class="kgc-text">Слева</span>
                 <span class="kgc-divider kgc-divider--vertical" aria-hidden="true"></span>
                 <span class="kgc-text">Справа</span>
             </div>
             <code class="kit-code">class="kgc-divider"</code>
         </section>
-        <section class="kit-section">
+        <section class="kit-section kgc-stack">
             <h2 class="kgc-heading">07. Forms &amp; Controls</h2>
             <p class="kgc-text kgc-text--muted">Нативные элементы HTML с единым оформлением. Все примеры работают без API приложения.</p>
-            <div class="kit-card-grid">
+            <div class="kgc-grid">
                 <fieldset class="kgc-fieldset">
                     <legend class="kgc-label">Поля ввода</legend>
                     <div class="kgc-field">
@@ -236,12 +236,12 @@
                         <p class="kgc-field__hint" id="kit-number-hint">Можно вводить число, использовать стрелки или кнопки.</p>
                     </div>
                     <div class="kgc-field">
-                        <div class="kit-row kit-row--between">
+                        <div class="kgc-row kgc-row--between kgc-gap-2">
                             <label class="kgc-label" for="kit-range">Масштаб</label>
                             <output class="kgc-badge kgc-badge--primary kgc-numeric" id="kit-range-value" for="kit-range">100%</output>
                         </div>
                         <input class="kgc-range" id="kit-range" type="range" min="80" max="140" step="5" value="100">
-                        <div class="kit-row kit-row--between">
+                        <div class="kgc-row kgc-row--between kgc-gap-2">
                             <span class="kgc-field__hint">80%</span>
                             <span class="kgc-field__hint">140%</span>
                         </div>
@@ -249,6 +249,78 @@
                 </fieldset>
             </div>
             <code class="kit-code">class="kgc-input" · class="kgc-switch" · class="kgc-select"</code>
+        </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">08. Layout &amp; Spacing</h2>
+            <p class="kgc-text kgc-text--muted">Единые отступы и адаптивная компоновка. Уменьшите ширину окна, чтобы проверить перенос элементов.</p>
+            <div class="kgc-grid">
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Stack · вертикальная группа</p>
+                    <div class="kgc-stack kgc-gap-1">
+                        <div class="kit-layout-cell">Заголовок и пояснение</div>
+                        <div class="kit-layout-cell">Основное содержимое</div>
+                        <div class="kit-layout-cell">Дополнительная информация</div>
+                    </div>
+                    <code class="kit-code">kgc-stack kgc-gap-1</code>
+                </div>
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Row · перенос по ширине</p>
+                    <div class="kgc-row kgc-gap-2">
+                        <span class="kgc-badge kgc-badge--primary">Основное</span>
+                        <span class="kgc-badge">Дополнительно</span>
+                        <span class="kgc-badge kgc-badge--success">Готово</span>
+                    </div>
+                    <div class="kgc-row kgc-row--between">
+                        <span class="kgc-text">Состояние</span>
+                        <span class="kgc-badge">Проверка</span>
+                    </div>
+                    <code class="kit-code">kgc-row kgc-row--between</code>
+                </div>
+            </div>
+            <p class="kgc-caption">Grid · автоматическое число колонок</p>
+            <div class="kgc-grid kgc-grid--stretch kgc-gap-2">
+                <div class="kit-layout-cell">Первая карточка</div>
+                <div class="kit-layout-cell">Вторая карточка с более длинным пояснением</div>
+                <div class="kit-layout-cell">Третья карточка</div>
+            </div>
+            <code class="kit-code">kgc-grid kgc-grid--stretch kgc-gap-2</code>
+            <p class="kgc-caption">Spacing · шкала отступов</p>
+            <div class="kgc-stack kgc-gap-2">
+                    <div class="kit-spacing-sample"><span>Space 1</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-1)" aria-hidden="true"></span><span>.25rem</span></div>
+                    <div class="kit-spacing-sample"><span>Space 2</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-2)" aria-hidden="true"></span><span>.5rem</span></div>
+                    <div class="kit-spacing-sample"><span>Space 3</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-3)" aria-hidden="true"></span><span>.75rem</span></div>
+                    <div class="kit-spacing-sample"><span>Space 4</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-4)" aria-hidden="true"></span><span>1rem</span></div>
+                    <div class="kit-spacing-sample"><span>Space 5</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-5)" aria-hidden="true"></span><span>1.5rem</span></div>
+                    <div class="kit-spacing-sample"><span>Space 6</span><span class="kit-spacing-bar" style="--kit-space: var(--kgc-space-6)" aria-hidden="true"></span><span>2rem</span></div>
+            </div>
+        </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">09. Lists</h2>
+            <div class="kgc-grid">
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Маркированный список</p>
+                    <ul class="kgc-list">
+                        <li>Понятные названия действий</li>
+                        <li>Единообразные компоненты</li>
+                        <li>Читаемые пояснения</li>
+                    </ul>
+                    <p class="kgc-caption">Нумерованный список</p>
+                    <ol class="kgc-list">
+                        <li>Выберите нужный раздел.</li>
+                        <li>Проверьте данные.</li>
+                        <li>Подтвердите действие.</li>
+                    </ol>
+                </div>
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Список с пояснениями и разделителями</p>
+                    <ul class="kgc-list kgc-list--plain kgc-list--divided" role="list">
+                        <li><p class="kgc-list__title">Понятность</p><p class="kgc-list__description">Действия доступны без изучения горячих клавиш.</p></li>
+                        <li><p class="kgc-list__title">Предсказуемость</p><p class="kgc-list__description">Одинаковые элементы работают одинаково.</p></li>
+                        <li><p class="kgc-list__title">Безопасность</p><p class="kgc-list__description">Ошибки объясняются, опасные действия требуют подтверждения.</p></li>
+                    </ul>
+                    <code class="kit-code">kgc-list kgc-list--plain kgc-list--divided</code>
+                </div>
+            </div>
         </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>

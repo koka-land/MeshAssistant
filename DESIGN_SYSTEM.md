@@ -6,8 +6,8 @@ KoKa · Gemini · Chat — Built together.
 
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
 
-- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, typography, buttons, cards, badges, dividers, forms).
-- Application adapters: `app/css/kgc-mesh-theme.css` (Manrope and Mesh palette), `app/css/kgc-mesh-select.css` (shared single-choice select styling in all three themes).
+- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, themes, typography, buttons, cards, badges, dividers, forms, layout, lists).
+- Application adapters: `app/css/app-themes/mesh.css` (Manrope and Mesh palette; old path remains a compatibility import), `app/css/kgc-mesh-select.css` (shared single-choice select styling in all three themes).
 - Laboratory: `app/ui-kit.html`, `app/css/ui-kit.css`, `app/js/ui-kit.js`. Open the HTML directly in a modern browser; no login or extension APIs needed.
 - Three laboratory themes: Light, Mesh, Dark. The core itself provides Light (default) and Dark; Mesh is an application adapter.
 - The class `kgc` and `data-theme` belong on the application root. Public CSS classes and variables use `kgc-` and `--kgc-` respectively. The core must not depend on MeshAssistant-specific data, CSS, or JS.
@@ -57,3 +57,28 @@ No merge to main until review and approval.
 - Progressive enhancement: `appearance: base-select` and `::picker(select)` are supported in Chrome 135+. Older browsers and forced-colors mode retain a native dropdown. Multiple selection and listbox controls are outside the profile.
 - [ ] Check the two sample dropdowns in all themes, including keyboard focus, arrow keys, Escape, disabled options, long labels and narrow viewport. Verify native fallback on an older browser if supported.
 - Existing production controls and their JS are untouched until integration. No change to minimum browser version.
+
+## KGC-004 / theme architecture, layout and lists
+
+**User Friendly is a requirement, not an optional feature.** MeshAssistant is designed first for teachers. Users should focus on their work, not learn the interface.
+
+- Intuitive: clear names and visible actions, including a visible Copy action where applicable; never require memorized shortcuts.
+- Predictable: identical controls look and behave alike.
+- Readable: clear hierarchy, adequate contrast, spacing and text that adapts to narrow screens and enlarged fonts.
+- Efficient: minimize unnecessary actions; keep useful context visible.
+- Safe: explain errors in plain language; confirm destructive operations and allow recovery where feasible.
+- Accessible: native semantics, keyboard access and focus remain available without requiring users to know keyboard navigation.
+- Truthful: report confirmed technical facts, explicitly mark missing or uncertain evidence.
+
+Architecture:
+- `kgc-ui/tokens.css`: shared typography, spacing, dimensions, and derived semantic tokens; no concrete color palette.
+- `kgc-ui/themes/light.css`: default palette, including fallback for an omitted or unknown theme.
+- `kgc-ui/themes/dark.css`: dark palette overrides.
+- `app-themes/mesh.css`: application-owned palette and local Manrope font declarations; typography applies across the application's three themes.
+- `kgc-mesh-select.css`: separate optional application appearance profile, independent of selected palette.
+- Components consume semantic tokens, not concrete colors or theme names. Density/layout and print profiles are separate concerns; do not introduce them until needed. Existing palette values are deliberately unchanged.
+- `layout.css`: `kgc-stack`, wrapping `kgc-row`, responsive `kgc-grid`, alignment modifiers and `kgc-gap-1`–`kgc-gap-6` for local spacing. Grid columns adapt to available space; default minimum is `--kgc-grid-min: 16rem`. Use `kgc-grow` on a flexible row child.
+- `lists.css`: native ordered/unordered lists, optional plain/divided modifiers and title/description parts. Preserve list semantics (use role="list" for unmarked unordered lists if needed).
+- The lab uses these primitives for its own layout rather than maintaining duplicate row/grid rules. Production markup, JS and CSS are not migrated yet.
+- [ ] Verify all palettes match the previous laboratory, fonts load, select profile works unchanged.
+- [ ] Verify narrow/wide layouts, nested gap modifiers, long text, enlarged text, grid reflow and lists. Test pointer and keyboard access. Check production files unchanged.

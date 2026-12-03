@@ -1,8 +1,12 @@
 /*! KGC UI v0.1.0 | KoKa · Gemini · Chat */
 @import url("./tokens.css");
+@import url("./themes/light.css");
+@import url("./themes/dark.css");
 @import url("./typography.css");
 @import url("./buttons.css");
 @import url("./cards.css");
 @import url("./badges.css");
 @import url("./dividers.css");
 @import url("./forms.css");
+@import url("./layout.css");
+@import url("./lists.css");
