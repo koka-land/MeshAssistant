@@ -5,10 +5,31 @@ const STATUS_LABELS = {
     error: "Ошибка"
 };
 
+const LESSON_RESULT_META = Object.freeze({
+    timer_completed: { badgeKey: "conducted", rowClass: "" },
+    open_failed: { badgeKey: "failed", rowClass: "row-lesson-failed" },
+    interrupted_unknown: { badgeKey: "interrupted", rowClass: "row-lesson-interrupted" },
+    skipped: { badgeKey: "skipped", rowClass: "row-lesson-skipped" },
+    legacy_unknown: { badgeKey: "legacy", rowClass: "row-lesson-skipped" }
+});
+
 const VALID_STYLES = new Set(["calm", "swiss", "bw", "editorial"]);
 
 let historyList = [];
 let currentReport = null;
+let missingRequestedReportId = null;
+
+function sendBg(message) {
+    return new Promise((resolve) => {
+        chrome.runtime.sendMessage(message, (res) => {
+            if (chrome.runtime.lastError) {
+                resolve({ ok: false, error: chrome.runtime.lastError.message });
+                return;
+            }
+            resolve(res || { ok: false, error: "Нет ответа от background" });
+        });
+    });
+}
 
 function pluralizeRu(n, one, few, many) {
     const abs = Math.abs(Number(n) || 0);
@@ -49,17 +70,82 @@ function getAssistantTitle(report) {
     return "Учебные умения";
 }
 
-function normalizeLessonStatus(lesson) {
-    const raw = String(lesson?.status || "").toLowerCase();
-    const scenarioAdded = Boolean(lesson?.scenarioAdded) || raw.includes("добавлен сценарий");
-    const isConducted = scenarioAdded || raw.includes("проведен") || raw.includes("проведён");
-    if (scenarioAdded) {
-        return { key: "added", label: "Проведён и добавлен сценарий" };
+function getLessonResultView(lesson) {
+    const technicalResult = lesson?.technicalResult || "legacy_unknown";
+    const meta = LESSON_RESULT_META[technicalResult] || LESSON_RESULT_META.legacy_unknown;
+    const scenarioPicked = Boolean(lesson?.scenarioPicked);
+    const reasonCode = lesson?.reasonCode || lesson?.errorReason || "";
+
+    let label = lesson?.status || "";
+    if (!label) {
+        switch (technicalResult) {
+            case "timer_completed":
+                label = scenarioPicked ? "Таймер завершён · сценарий подобран" : "Таймер завершён";
+                break;
+            case "open_failed":
+                label = reasonCode ? `Ошибка открытия (${reasonCode})` : "Ошибка открытия";
+                break;
+            case "interrupted_unknown":
+                label = reasonCode === "USER_STOPPED"
+                    ? "Остановлен пользователем (результат неизвестен)"
+                    : "Прерван (результат неизвестен)";
+                break;
+            case "skipped":
+                label = reasonCode === "USER_STOPPED"
+                    ? "Пропущен (остановлен пользователем)"
+                    : "Пропущен";
+                break;
+            default:
+                label = "Неизвестный результат (legacy)";
+        }
     }
-    if (isConducted) {
-        return { key: "conducted", label: "Проведён" };
+
+    const badgeKey = technicalResult === "timer_completed" && scenarioPicked ? "added" : meta.badgeKey;
+    return {
+        technicalResult,
+        badgeKey,
+        rowClass: meta.rowClass,
+        label,
+        scenarioPicked
+    };
+}
+
+function getLessonsSummary(report) {
+    const lessons = Array.isArray(report?.lessons) ? report.lessons : [];
+    const s = report?.summaryStats;
+    if (s && typeof s.timerCompleted === "number") {
+        return {
+            total: s.total ?? lessons.length,
+            timerCompleted: s.timerCompleted ?? 0,
+            openFailed: s.openFailed ?? 0,
+            interruptedUnknown: s.interruptedUnknown ?? 0,
+            skipped: s.skipped ?? 0,
+            legacyUnknown: s.legacyUnknown ?? 0,
+            scenarioPicked: s.scenarioPicked ?? 0,
+            stopped: Boolean(s.stopped ?? report?.stopped)
+        };
     }
-    return { key: "skipped", label: "Пропущен" };
+
+    const stats = {
+        total: lessons.length,
+        timerCompleted: 0,
+        openFailed: 0,
+        interruptedUnknown: 0,
+        skipped: 0,
+        legacyUnknown: 0,
+        scenarioPicked: 0,
+        stopped: Boolean(report?.stopped)
+    };
+    for (const l of lessons) {
+        const res = l?.technicalResult;
+        if (res === "timer_completed") stats.timerCompleted += 1;
+        else if (res === "open_failed") stats.openFailed += 1;
+        else if (res === "interrupted_unknown") stats.interruptedUnknown += 1;
+        else if (res === "skipped") stats.skipped += 1;
+        else stats.legacyUnknown += 1;
+        if (l?.scenarioPicked === true) stats.scenarioPicked += 1;
+    }
+    return stats;
 }
 
 function applyReportStyle(style) {
@@ -79,10 +165,8 @@ function renderHistorySelect() {
         const title = getAssistantTitle(r);
         let suffix = "";
         if (isLessonsReport(r)) {
-            const lessons = Array.isArray(r.lessons) ? r.lessons : [];
-            const conducted = lessons.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
-            const total = r.summaryStats?.total ?? lessons.length;
-            suffix = total ? ` · ${conducted} из ${total} ур.` : "";
+            const st = getLessonsSummary(r);
+            suffix = st.total ? ` · тайм. ${st.timerCompleted}/${st.total}` : "";
         } else {
             const disputedCount = r.summary?.disputed ?? 0;
             const disputedWord = pluralizeRu(disputedCount, "спорный", "спорных", "спорных");
@@ -92,7 +176,7 @@ function renderHistorySelect() {
         return `<option value="${idx}">${escapeHtml(label)}</option>`;
     }).join("");
 
-    const activeIdx = historyList.indexOf(currentReport);
+    const activeIdx = currentReport ? historyList.findIndex(r => String(r.id) === String(currentReport.id)) : -1;
     if (activeIdx >= 0) {
         select.value = String(activeIdx);
     }
@@ -113,29 +197,26 @@ function syncControlsForReportType() {
     const onlyDisputedToggle = document.getElementById("onlyDisputedToggle");
     const disputedChip = onlyDisputedToggle?.closest(".filter-chip") || onlyDisputedToggle?.parentElement;
     if (disputedChip) {
-        disputedChip.hidden = isLessonsReport(currentReport);
+        disputedChip.hidden = !currentReport || isLessonsReport(currentReport);
     }
 }
 
 function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
     const lessons = Array.isArray(currentReport.lessons) ? currentReport.lessons : [];
-    const stopped = Boolean(currentReport.stopped || currentReport.summaryStats?.stopped);
-    const stoppedLabel = stopped ? " · остановлено" : "";
-    metaEl.textContent = `${getAssistantTitle(currentReport)} · Фоновый режим · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
+    const stats = getLessonsSummary(currentReport);
+    const stoppedLabel = stats.stopped ? " · остановлено пользователем" : "";
+    const legacyLabel = currentReport.legacyMigrated ? " · старый формат" : "";
+    metaEl.textContent = `${getAssistantTitle(currentReport)} · Фоновый режим · ${formatDate(currentReport.createdAt)}${stoppedLabel}${legacyLabel}`;
 
-    const totalCount = lessons.length;
-    const addedCount = lessons.filter(l => normalizeLessonStatus(l).key === "added").length;
-    const conductedCount = lessons.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
-    const skippedCount = totalCount - conductedCount;
-
-    const totalLabel = pluralizeRu(totalCount, "Урок", "Урока", "Уроков");
+    const totalLabel = pluralizeRu(stats.total, "Урок", "Урока", "Уроков");
+    const issuesCount = stats.openFailed + stats.interruptedUnknown + stats.legacyUnknown;
 
     summaryEl.classList.add("summary-cols-4");
     summaryEl.innerHTML = `
-        <div class="stat-item"><span class="stat-value">${totalCount}</span><span class="stat-label">${totalLabel}</span></div>
-        <div class="stat-item"><span class="stat-value">${conductedCount}</span><span class="stat-label">Проведено</span></div>
-        <div class="stat-item"><span class="stat-value">${addedCount}</span><span class="stat-label">Добавлен сценарий</span></div>
-        <div class="stat-item${skippedCount > 0 ? " disputed" : ""}"><span class="stat-value">${skippedCount}</span><span class="stat-label">Пропущено</span></div>
+        <div class="stat-item"><span class="stat-value">${stats.total}</span><span class="stat-label">${totalLabel}</span></div>
+        <div class="stat-item"><span class="stat-value">${stats.timerCompleted}</span><span class="stat-label">Таймер завершён</span></div>
+        <div class="stat-item"><span class="stat-value">${stats.scenarioPicked}</span><span class="stat-label">Сценарий подобран</span></div>
+        <div class="stat-item${issuesCount > 0 ? " disputed" : ""}"><span class="stat-value">${stats.openFailed} / ${stats.interruptedUnknown} / ${stats.skipped}${stats.legacyUnknown > 0 ? ` / ${stats.legacyUnknown}` : ""}</span><span class="stat-label">Ошибки / Прерв. / Проп.${stats.legacyUnknown > 0 ? " / Legacy" : ""}</span></div>
     `;
 
     const filtered = lessons.filter(item => {
@@ -153,14 +234,14 @@ function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
         month: "2-digit",
         year: "numeric"
     });
-    const filteredConducted = filtered.filter(l => normalizeLessonStatus(l).key !== "skipped").length;
+    const filteredCompleted = filtered.filter(l => l.technicalResult === "timer_completed").length;
 
     contentEl.innerHTML = `
         <details class="class-block" open>
             <summary class="class-header">
                 <span class="class-title">Расписание на ${escapeHtml(dayStr)}</span>
                 <span class="class-meta">
-                    ${filtered.length} ур. · проведено ${filteredConducted}
+                    ${filtered.length} ур. · таймеров завершено: ${filteredCompleted}
                 </span>
             </summary>
             <div class="class-table-card">
@@ -170,7 +251,7 @@ function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
                             <th>Время</th>
                             <th>Класс</th>
                             <th>Предмет</th>
-                            <th>Событие</th>
+                            <th>Технический результат</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -178,21 +259,24 @@ function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
                             const timeLabel = lesson.startTime && lesson.endTime
                                 ? `${lesson.startTime}–${lesson.endTime}`
                                 : (lesson.startTime || "—");
-                            const st = normalizeLessonStatus(lesson);
+                            const view = getLessonResultView(lesson);
                             const classText = lesson.className || "—";
                             const subjectText = lesson.subjectName || lesson.displayTitle || "Урок";
-                            const scenarioHint = st.key === "added" && lesson.scenarioTitle
-                                ? `<div class="lesson-scenario-note">${escapeHtml(lesson.scenarioTitle)}</div>`
+                            const scenarioHint = view.scenarioPicked && lesson.scenarioTitle
+                                ? `<div class="lesson-scenario-note">Подобран сценарий: ${escapeHtml(lesson.scenarioTitle)}</div>`
+                                : "";
+                            const legacyNote = view.technicalResult === "legacy_unknown" && lesson.legacyStatus
+                                ? `<div class="lesson-scenario-note">Исходный статус (v1): ${escapeHtml(lesson.legacyStatus)}</div>`
                                 : "";
                             return `
-                                <tr class="${st.key === "skipped" ? "row-lesson-skipped" : ""}">
+                                <tr class="${view.rowClass}">
                                     <td class="lesson-time-cell">${escapeHtml(timeLabel)}</td>
                                     <td class="student-cell">${escapeHtml(classText)}</td>
-                                    <td>${escapeHtml(subjectText)}${scenarioHint}</td>
+                                    <td>${escapeHtml(subjectText)}${scenarioHint}${legacyNote}</td>
                                     <td class="event-cell">
-                                        <span class="event-badge ev-${st.key}">
-                                            <span class="status-dot st-lesson-${st.key}"></span>
-                                            <span>${escapeHtml(st.label)}</span>
+                                        <span class="event-badge ev-${view.badgeKey}">
+                                            <span class="status-dot st-lesson-${view.badgeKey}"></span>
+                                            <span>${escapeHtml(view.label)}</span>
                                         </span>
                                     </td>
                                 </tr>
@@ -213,6 +297,14 @@ function renderReport() {
     const selectedClass = document.getElementById("classFilter").value;
 
     syncControlsForReportType();
+
+    if (missingRequestedReportId && !currentReport) {
+        metaEl.textContent = "Отчёт недоступен";
+        summaryEl.classList.remove("summary-cols-4");
+        summaryEl.innerHTML = "";
+        contentEl.innerHTML = `<div class="empty-report">Запрошенный отчёт не найден или был удалён. Выберите другой отчёт в списке выше.</div>`;
+        return;
+    }
 
     if (!currentReport) {
         metaEl.textContent = "";
@@ -314,22 +406,34 @@ function renderReport() {
 }
 
 async function init() {
-    const data = await chrome.storage.local.get(["reportHistory", "settings", "reportStyle"]);
-    const themeMode = data.settings?.themeMode;
+    const [prefs, listRes] = await Promise.all([
+        chrome.storage.local.get(["settings", "reportStyle"]),
+        sendBg({ action: "reports:list" })
+    ]);
+
+    const themeMode = prefs.settings?.themeMode;
     if (themeMode && themeMode !== "auto") {
         document.documentElement.setAttribute("data-theme", themeMode);
     }
 
-    applyReportStyle(data.reportStyle || "calm");
+    applyReportStyle(prefs.reportStyle || "calm");
 
-    historyList = Array.isArray(data.reportHistory) ? data.reportHistory : [];
+    historyList = listRes?.ok && Array.isArray(listRes.reports) ? listRes.reports : [];
 
     const params = new URLSearchParams(window.location.search);
     const requestedId = params.get("id");
     if (requestedId) {
-        currentReport = historyList.find(r => String(r.id) === String(requestedId)) || historyList[0] || null;
+        const getRes = await sendBg({ action: "reports:get", id: requestedId });
+        if (getRes?.ok && getRes.report) {
+            currentReport = getRes.report;
+            missingRequestedReportId = null;
+        } else {
+            currentReport = null;
+            missingRequestedReportId = requestedId;
+        }
     } else {
         currentReport = historyList[0] || null;
+        missingRequestedReportId = null;
     }
 
     renderHistorySelect();
@@ -343,6 +447,7 @@ async function init() {
     });
 
     document.getElementById("historySelect").addEventListener("change", (e) => {
+        missingRequestedReportId = null;
         currentReport = historyList[Number(e.target.value)] || null;
         renderClassFilter();
         renderReport();
