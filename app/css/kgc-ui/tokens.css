@@ -34,6 +34,8 @@
 
     /* Responsive layout defaults. */
     --kgc-grid-min: 16rem;
+    --kgc-dialog-width: 24rem;
+    --kgc-dialog-width-lg: 42rem;
 
     /* Semantic component state tokens; themes may override them. */
     --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);

@@ -6,7 +6,7 @@ KoKa · Gemini · Chat — Built together.
 
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
 
-- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, themes, typography, buttons, cards, badges, dividers, forms, layout, lists).
+- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, themes, typography, buttons, cards, badges, dividers, forms, layout, lists, dialogs, accordions).
 - Application adapters: `app/css/app-themes/mesh.css` (Manrope and Mesh palette; old path remains a compatibility import), `app/css/kgc-mesh-select.css` (shared single-choice select styling in all three themes).
 - Laboratory: `app/ui-kit.html`, `app/css/ui-kit.css`, `app/js/ui-kit.js`. Open the HTML directly in a modern browser; no login or extension APIs needed.
 - Three laboratory themes: Light, Mesh, Dark. The core itself provides Light (default) and Dark; Mesh is an application adapter.
@@ -82,3 +82,14 @@ Architecture:
 - The lab uses these primitives for its own layout rather than maintaining duplicate row/grid rules. Production markup, JS and CSS are not migrated yet.
 - [ ] Verify all palettes match the previous laboratory, fonts load, select profile works unchanged.
 - [ ] Verify narrow/wide layouts, nested gap modifiers, long text, enlarged text, grid reflow and lists. Test pointer and keyboard access. Check production files unchanged.
+
+## KGC-005 / native dialogs and accordions
+
+- `dialogs.css`: native `dialog.kgc-dialog` with header/body/footer, warning/danger header accents, optional wide and top-aligned layouts. The backdrop uses a semantic palette token; existing colors remain unchanged. The entire dialog scrolls when content exceeds the viewport, with wrapping actions and no fixed content height.
+- Use `showModal()` rather than manually toggling the open attribute for modal interaction. Provide an accessible name, a visible dismissal action and a meaningful initial focus target. For destructive confirmations, focus the non-destructive action, name the affected object and require explicit confirmation. Escape cancels, backdrop clicks do not confirm or dismiss by default. Reset returnValue before each opening; only the explicit confirmation result can trigger the application's action. Focus restoration and background inertness are native browser behavior; verify them during integration.
+- For simple choices use a form with `method="dialog"` and named button values; application code handles actual changes after confirmation. Dialog styles do not implement business logic, persistence or custom focus traps. The lab only simulates actions; nothing is deleted or saved to application storage.
+- `accordions.css`: native `details.kgc-accordion` and direct `summary.kgc-accordion__summary`, with `kgc-accordion__body` and an open-state chevron. Independent sections work without JS. A shared native `name` provides exclusive grouping on supporting browsers; otherwise sections may remain independently open. Do not put interactive controls inside summary; put them in the body.
+- Preserve the User Friendly principles: visible close/cancel, specific action labels, plain-language warnings, native accessibility, no unnecessary animation. Use separate dialogs only when a decision or focused task requires one.
+- [ ] Verify all dialog variants in Light, Mesh and Dark, explicit buttons, Escape, Tab, focus return, backdrop behavior, repeated opening and scrolling with enlarged text/narrow viewport.
+- [ ] Verify independent and exclusive accordion groups, long summary labels, nested controls, pointer and keyboard interaction, reduced motion and forced colors.
+- [ ] Check that no production UI or business logic is changed. Browser acceptance is pending.

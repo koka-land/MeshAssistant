@@ -77,3 +77,31 @@ document.querySelectorAll("[data-kit-stepper]").forEach((group) => {
     field.addEventListener("change", syncStepper);
     syncStepper();
 });
+
+/* Native modal behavior; no production data or storage. */
+const dialogFeedback = document.getElementById("kit-dialog-feedback");
+document.querySelectorAll("[data-kit-open-dialog]").forEach((button) => {
+    button.addEventListener("click", () => {
+        const dialog = document.getElementById(button.dataset.kitOpenDialog);
+        if (!dialog || dialog.open) return;
+        if (typeof dialog.showModal !== "function") {
+            dialogFeedback.textContent = "Этот браузер не поддерживает модальные окна.";
+            return;
+        }
+        // Reset the previous result and unsaved sample form values.
+        dialog.returnValue = "";
+        dialog.querySelector("form")?.reset();
+        dialog.showModal();
+    });
+});
+document.querySelectorAll("[data-kit-dialog]").forEach((dialog) => {
+    dialog.addEventListener("close", () => {
+        const messages = {
+            acknowledge: "Окно закрыто.",
+            cancel: "Действие отменено. Данные не изменены.",
+            confirm: "Подтверждение получено. Реальные данные не удалены.",
+            apply: "Пример настроек применён. Данные приложения не изменены."
+        };
+        dialogFeedback.textContent = messages[dialog.returnValue] || messages.cancel;
+    });
+});

@@ -322,6 +322,124 @@
                 </div>
             </div>
         </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">10. Dialogs</h2>
+            <p class="kgc-text kgc-text--muted">Окна с понятными действиями. Это только демонстрация — реальные данные не меняются.</p>
+            <div class="kgc-row kgc-gap-2">
+                <button type="button" class="kgc-btn kgc-btn--outline" data-kit-open-dialog="kit-dialog-info">Информация</button>
+                <button type="button" class="kgc-btn kgc-btn--warning" data-kit-open-dialog="kit-dialog-warning">Предупреждение</button>
+                <button type="button" class="kgc-btn kgc-btn--danger" data-kit-open-dialog="kit-dialog-confirm">Удалить пример</button>
+                <button type="button" class="kgc-btn kgc-btn--primary" data-kit-open-dialog="kit-dialog-panel">Окно настроек</button>
+            </div>
+            <p class="kgc-text kgc-text--sm kgc-text--muted" id="kit-dialog-feedback" role="status">Выберите окно для просмотра.</p>
+            <code class="kit-code">dialog.kgc-dialog · kgc-dialog--warning · kgc-dialog--danger · kgc-dialog--wide · kgc-dialog--top</code>
+            <dialog class="kgc-dialog" id="kit-dialog-info" aria-labelledby="kit-info-title" aria-describedby="kit-info-desc" data-kit-dialog>
+                <form method="dialog">
+                    <header class="kgc-dialog__header">
+                        <h3 class="kgc-heading kgc-heading--md" id="kit-info-title">Информация</h3>
+                    </header>
+                    <div class="kgc-dialog__body">
+                        <p class="kgc-text" id="kit-info-desc">Настройки сохранены в демонстрационном примере. Можно продолжить работу.</p>
+                    </div>
+                    <footer class="kgc-dialog__footer">
+                        <button class="kgc-btn kgc-btn--primary" type="submit" value="acknowledge" autofocus>Понятно</button>
+                    </footer>
+                </form>
+            </dialog>
+            <dialog class="kgc-dialog kgc-dialog--warning" id="kit-dialog-warning" aria-labelledby="kit-warning-title" aria-describedby="kit-warning-desc" data-kit-dialog>
+                <form method="dialog">
+                    <header class="kgc-dialog__header">
+                        <h3 class="kgc-heading kgc-heading--md" id="kit-warning-title">Проверьте настройки</h3>
+                    </header>
+                    <div class="kgc-dialog__body">
+                        <p class="kgc-text" id="kit-warning-desc">В примере есть несохранённые изменения. Закройте предупреждение, чтобы вернуться к настройкам.</p>
+                    </div>
+                    <footer class="kgc-dialog__footer">
+                        <button class="kgc-btn kgc-btn--outline" type="submit" value="acknowledge" autofocus>Вернуться</button>
+                    </footer>
+                </form>
+            </dialog>
+            <dialog class="kgc-dialog kgc-dialog--danger" id="kit-dialog-confirm" aria-labelledby="kit-confirm-title" aria-describedby="kit-confirm-desc" data-kit-dialog>
+                <form method="dialog">
+                    <header class="kgc-dialog__header">
+                        <h3 class="kgc-heading kgc-heading--md" id="kit-confirm-title">Удалить пример отчёта?</h3>
+                    </header>
+                    <div class="kgc-dialog__body">
+                        <p class="kgc-text" id="kit-confirm-desc">В реальном приложении это действие удалило бы выбранный отчёт. В лаборатории данные не удаляются.</p>
+                        <p class="kgc-text kgc-text--sm kgc-text--muted">Можно отменить действие без последствий.</p>
+                    </div>
+                    <footer class="kgc-dialog__footer">
+                        <button class="kgc-btn kgc-btn--outline" type="submit" value="cancel" autofocus>Отмена</button>
+                        <button class="kgc-btn kgc-btn--danger" type="submit" value="confirm">Удалить пример</button>
+                    </footer>
+                </form>
+            </dialog>
+            <dialog class="kgc-dialog kgc-dialog--wide kgc-dialog--top" id="kit-dialog-panel" aria-labelledby="kit-panel-title" data-kit-dialog>
+                <form method="dialog">
+                    <header class="kgc-dialog__header">
+                        <h3 class="kgc-heading kgc-heading--md" id="kit-panel-title">Настройки (пример)</h3>
+                        <button class="kgc-btn kgc-btn--ghost kgc-btn--icon" type="submit" value="cancel" aria-label="Закрыть настройки">×</button>
+                    </header>
+                    <div class="kgc-dialog__body">
+                        <p class="kgc-text kgc-text--muted">Пример широкого окна, которое в узкой панели подстраивается под доступную ширину.</p>
+                        <details class="kgc-accordion" open>
+                            <summary class="kgc-accordion__summary">Отображение</summary>
+                            <div class="kgc-accordion__body kgc-stack kgc-gap-2">
+                                <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox" checked autofocus><span>Показывать пояснения</span></label>
+                                <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox"><span>Компактный вид (демо)</span></label>
+                            </div>
+                        </details>
+                        <details class="kgc-accordion">
+                            <summary class="kgc-accordion__summary">Дополнительная информация</summary>
+                            <div class="kgc-accordion__body">
+                                <p class="kgc-text">Изменения в этом примере не сохраняются в приложении.</p>
+                            </div>
+                        </details>
+                    </div>
+                    <footer class="kgc-dialog__footer">
+                        <button class="kgc-btn kgc-btn--outline" type="submit" value="cancel">Закрыть</button>
+                        <button class="kgc-btn kgc-btn--primary" type="submit" value="apply">Применить (демо)</button>
+                    </footer>
+                </form>
+            </dialog>
+        </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">11. Accordions</h2>
+            <div class="kgc-grid">
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Независимые секции</p>
+                    <details class="kgc-accordion" open>
+                        <summary class="kgc-accordion__summary">Основные настройки</summary>
+                        <div class="kgc-accordion__body kgc-stack kgc-gap-2">
+                            <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox" checked><span>Показывать подсказки</span></label>
+                            <p class="kgc-text kgc-text--sm kgc-text--muted">Можно открыть несколько разделов одновременно.</p>
+                        </div>
+                    </details>
+                    <details class="kgc-accordion">
+                        <summary class="kgc-accordion__summary">Дополнительные настройки с длинным названием</summary>
+                        <div class="kgc-accordion__body">
+                            <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch"><span>Дополнительная опция (демо)</span></label>
+                        </div>
+                    </details>
+                </div>
+                <div class="kgc-stack kgc-gap-2">
+                    <p class="kgc-caption">Только одна открытая секция</p>
+                    <details class="kgc-accordion" name="kit-help-sections" open>
+                        <summary class="kgc-accordion__summary">Как начать работу?</summary>
+                        <div class="kgc-accordion__body"><p class="kgc-text">Выберите нужный раздел и следуйте понятным подсказкам.</p></div>
+                    </details>
+                    <details class="kgc-accordion" name="kit-help-sections">
+                        <summary class="kgc-accordion__summary">Где находятся настройки?</summary>
+                        <div class="kgc-accordion__body"><p class="kgc-text">Настройки собраны в отдельных раскрывающихся разделах.</p></div>
+                    </details>
+                    <details class="kgc-accordion" name="kit-help-sections">
+                        <summary class="kgc-accordion__summary">Что делать при ошибке?</summary>
+                        <div class="kgc-accordion__body"><p class="kgc-text">Прочитайте пояснение и проверьте данные. Если ошибка повторяется, обратитесь за помощью.</p></div>
+                    </details>
+                </div>
+            </div>
+            <code class="kit-code">details.kgc-accordion · summary.kgc-accordion__summary · kgc-accordion__body</code>
+        </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>
 </body>

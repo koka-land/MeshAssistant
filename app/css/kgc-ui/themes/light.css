@@ -2,6 +2,7 @@
 .kgc {
     color-scheme: light;
     --kgc-bg: #faf7f2;
+    --kgc-backdrop: rgba(0, 0, 0, .42);
     --kgc-surface: #fff;
     --kgc-primary: #3f5c7a;
     --kgc-primary-hover: #2f465e;
