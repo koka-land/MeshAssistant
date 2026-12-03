@@ -777,7 +777,7 @@ function formatReportLessonStatus(technicalResult, { reasonCode = "", scenarioPi
         case REPORT_RESULTS.OPEN_FAILED:
             return reasonCode ? `Ошибка открытия (${reasonCode})` : "Ошибка открытия";
         case REPORT_RESULTS.INTERRUPTED_UNKNOWN:
-            if (reasonCode === "USER_STOPPED") {
+            if (reasonCode === "USER_STOPPED" || reasonCode === "USER_STOPPED_DURING_OPEN") {
                 return "Остановлен пользователем (результат неизвестен)";
             }
             return "Прерван (результат неизвестен)";
@@ -862,7 +862,11 @@ function mapQueueLessonToReportItem(lesson) {
     } else if (state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN || state === LESSON_ITEM_STATES.OPENING) {
         technicalResult = REPORT_RESULTS.INTERRUPTED_UNKNOWN;
         reasonCode = lesson?.interruptedReason || "INTERRUPTED_UNKNOWN";
-        if (reasonCode === "INTERRUPTED_DURING_OPEN" || state === LESSON_ITEM_STATES.OPENING) {
+        if (
+            reasonCode === "INTERRUPTED_DURING_OPEN" ||
+            reasonCode === "USER_STOPPED_DURING_OPEN" ||
+            state === LESSON_ITEM_STATES.OPENING
+        ) {
             launchOpened = null;
             timerCompleted = null;
         } else {
@@ -899,7 +903,6 @@ function mapQueueLessonToReportItem(lesson) {
 }
 
 function normalizeLegacyLessonItem(raw) {
-    // R-034: защита от null и повреждённых элементов
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         return {
             startTime: "",
@@ -922,13 +925,20 @@ function normalizeLegacyLessonItem(raw) {
     let technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
     let reasonCode = raw.reasonCode || raw.errorReason || raw.interruptedReason || raw.skippedReason || "";
 
-    // R-034: legacyUnknown проверяем ДО раннего возврата по technicalResult
     if (raw.legacyUnknown === true || raw.interruptedReason === "legacy_unknown") {
         technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
         reasonCode = "legacy_unknown";
     } else if (raw.openFailed === true || raw.state === LESSON_ITEM_STATES.OPEN_FAILED || raw.technicalResult === REPORT_RESULTS.OPEN_FAILED) {
         technicalResult = REPORT_RESULTS.OPEN_FAILED;
         reasonCode = reasonCode || "OPEN_TAB_FAILED";
+    } else if (raw.technicalResult === REPORT_RESULTS.TIMER_COMPLETED) {
+        // R-034: не повышаем неподтверждённые legacy-флаги до true
+        if (raw.launchOpened === true && raw.timerCompleted === true) {
+            technicalResult = REPORT_RESULTS.TIMER_COMPLETED;
+        } else {
+            technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
+            reasonCode = "legacy_unknown";
+        }
     } else if (validResults.has(raw.technicalResult)) {
         technicalResult = raw.technicalResult;
     } else if (raw.launchOpened === true && raw.timerCompleted === true) {
@@ -943,7 +953,6 @@ function normalizeLegacyLessonItem(raw) {
         reasonCode = "legacy_unknown";
     }
 
-    // R-034: строгая согласованность флагов launchOpened / timerCompleted с technicalResult
     let launchOpened = null;
     let timerCompleted = null;
     if (technicalResult === REPORT_RESULTS.TIMER_COMPLETED) {
@@ -955,12 +964,8 @@ function normalizeLegacyLessonItem(raw) {
     } else if (technicalResult === REPORT_RESULTS.INTERRUPTED_UNKNOWN) {
         launchOpened = typeof raw.launchOpened === "boolean" ? raw.launchOpened : null;
         timerCompleted = raw.timerCompleted === false ? false : null;
-    } else {
-        launchOpened = null;
-        timerCompleted = null;
     }
 
-    // R-029: scenarioPicked независимо от launchOpened
     const scenarioPicked = Boolean(raw.scenarioPicked ?? raw.scenarioAdded ?? raw.pickedBySmartPick);
 
     return {
@@ -981,14 +986,19 @@ function normalizeLegacyLessonItem(raw) {
     };
 }
 
-function buildStableLegacyId(raw, fallbackIndex = 0) {
+function buildStableLegacyId(raw) {
     if (raw.id !== undefined && raw.id !== null && String(raw.id).trim()) {
         return String(raw.id);
     }
     if (raw.runId) return `legacy_${String(raw.runId)}`;
     const prefix = raw.assistantId || "report";
-    const stamp = raw.createdAt ? String(raw.createdAt) : `idx_${fallbackIndex}`;
-    return `legacy_${prefix}_${stamp}`;
+    const stamp = raw.createdAt ? String(raw.createdAt) : "nodate";
+    const count = Array.isArray(raw.lessons)
+        ? raw.lessons.length
+        : (Array.isArray(raw.items) ? raw.items.length : 0);
+    const first = Array.isArray(raw.lessons) ? raw.lessons[0] : (Array.isArray(raw.items) ? raw.items[0] : null);
+    const sig = first ? `${first.className || ""}_${first.startTime || first.student || ""}` : "empty";
+    return `legacy_${prefix}_${stamp}_${count}_${sig}`;
 }
 
 function normalizeReportRecord(raw, fallbackIndex = 0) {
@@ -1954,11 +1964,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
 
                 if (action === "reports:get") {
-                    const targetId = String(msg.id || "");
-                    if (!targetId) {
-                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
+                    if ((typeof msg.id !== "string" && typeof msg.id !== "number") || !String(msg.id).trim()) {
+                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан корректный ID отчёта" });
                         return;
                     }
+                    const targetId = String(msg.id).trim();
                     const report = await withReportHistoryLock(async () => {
                         const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
                         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
@@ -1997,8 +2007,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    if (raw.items !== undefined && !Array.isArray(raw.items)) {
-                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле items должно быть массивом" });
+                    if (raw.items !== undefined && (!Array.isArray(raw.items) || raw.items.some((i) => !i || typeof i !== "object" || Array.isArray(i)))) {
+                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле items должно быть массивом объектов" });
                         return;
                     }
                     if (raw.summary !== undefined && (!raw.summary || typeof raw.summary !== "object" || Array.isArray(raw.summary))) {
@@ -2046,11 +2056,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
 
                 if (action === "reports:delete") {
-                    const targetId = String(msg.id || "");
-                    if (!targetId) {
-                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
+                    if ((typeof msg.id !== "string" && typeof msg.id !== "number") || !String(msg.id).trim()) {
+                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан корректный ID отчёта" });
                         return;
                     }
+                    const targetId = String(msg.id).trim();
                     const result = await withReportHistoryLock(async () => {
                         const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
                         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
@@ -2089,6 +2099,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     sendResponse?.({ ok: true });
                     return;
                 }
+
+                sendResponse?.({ ok: false, code: "UNKNOWN_ACTION", error: `Неизвестная команда: ${action}` });
             } catch (err) {
                 sendResponse?.({
                     ok: false,
@@ -2469,7 +2481,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         if (!item) continue;
                         if (item.state === LESSON_ITEM_STATES.OPENING) {
                             item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
-                            item.interruptedReason = "USER_STOPPED";
+                            item.interruptedReason = "USER_STOPPED_DURING_OPEN";
                         } else if (
                             item.state === LESSON_ITEM_STATES.RUNNING ||
                             item.state === LESSON_ITEM_STATES.PAUSED
