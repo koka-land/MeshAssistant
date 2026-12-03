@@ -102,7 +102,7 @@
         return [];
     }
 
-    function normalizeLessonItem(item) {
+    function normalizeLessonItem(item, scheduleDate = null) {
         if (!item || item.cancelled) return null;
 
         const startMin = parseStartMinutes(item);
@@ -127,16 +127,17 @@
 
         const minutesOnDate = (yyyyMmDd, mins) => {
             if (!yyyyMmDd || mins === null) return null;
-            const [y, m, d] = yyyyMmDd.split("-").map(Number);
-            if (!y || !m || !d) return null;
-            return new Date(y, m - 1, d, Math.floor(mins / 60), mins % 60, 0, 0).getTime();
+            const hh = pad2(Math.floor(mins / 60));
+            const mm = pad2(mins % 60);
+            const ms = Date.parse(`${yyyyMmDd}T${hh}:${mm}:00+03:00`);
+            return Number.isFinite(ms) ? ms : null;
         };
 
         const scheduledStartAt =
             parseIsoMs(item.begin_at ?? item.start_at ?? item.starts_at ?? item.scheduledStartAt) ??
             minutesOnDate(dateStr, startMin);
 
-        const scheduledEndAt =
+    const scheduledEndAt =
             parseIsoMs(item.end_at ?? item.ends_at ?? item.scheduledEndAt) ??
             (scheduledStartAt !== null ? scheduledStartAt + duration * 60 * 1000 : minutesOnDate(dateStr, endMin));
 
@@ -405,15 +406,6 @@
                 }
 
                 if (launchUrl) {
-                    const scheduledStartAt = toTodayTimestamp(
-                        lesson.scheduledStartAt ?? lesson.startsAt ?? lesson.begin_at,
-                        lesson.startTime
-                    );
-                    const scheduledEndAt = toTodayTimestamp(
-                        lesson.scheduledEndAt ?? lesson.endsAt ?? lesson.end_at,
-                        lesson.endTime
-                    );
-
                     queue.push({
                         ...lesson,
                         materialId,
@@ -451,6 +443,7 @@
     }
 
     window.MeshLessons = {
+        normalizeLessonItem,
         syncTodaySchedule,
         prepareAndStartLessons,
         getRunState: () => sendBg({ action: "lessons_run:state" }),
