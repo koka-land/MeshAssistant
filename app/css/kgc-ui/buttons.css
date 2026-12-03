@@ -54,7 +54,12 @@
 .kgc-btn--success {
     --kgc-btn-bg: var(--kgc-success-soft);
     --kgc-btn-fg: var(--kgc-success);
-    --kgc-btn-hover: color-mix(in srgb, var(--kgc-success) 22%, transparent);
+    --kgc-btn-hover: var(--kgc-success-hover);
+}
+.kgc-btn--warning {
+    --kgc-btn-bg: var(--kgc-warning-soft);
+    --kgc-btn-fg: var(--kgc-warning);
+    --kgc-btn-hover: var(--kgc-warning-hover);
 }
 .kgc-btn--sm {
     --kgc-btn-height: var(--kgc-icon-btn-sm);
@@ -62,7 +67,7 @@
     font-size: var(--kgc-fs-sm);
 }
 .kgc-btn--lg {
-    --kgc-btn-height: 2.75rem;
+    --kgc-btn-height: var(--kgc-control-h-lg);
     font-size: var(--kgc-fs-lg);
 }
 .kgc-btn--icon {

@@ -57,6 +57,7 @@
                 <button type="button" class="kgc-btn kgc-btn--outline" data-demo>Outline</button>
                 <button type="button" class="kgc-btn kgc-btn--ghost" data-demo>Ghost</button>
                 <button type="button" class="kgc-btn kgc-btn--success" data-demo>Success</button>
+                <button type="button" class="kgc-btn kgc-btn--warning" data-demo>Warning</button>
                 <button type="button" class="kgc-btn kgc-btn--danger" data-demo>Danger</button>
             </div>
             <code class="kit-code">class="kgc-btn kgc-btn--primary"</code>
@@ -77,6 +78,78 @@
             <button type="button" class="kgc-btn kgc-btn--primary kgc-btn--block" data-demo>Full width</button>
             <button type="button" class="kgc-btn kgc-btn--block" disabled>Disabled</button>
             <p class="kgc-text kgc-text--muted" id="demo-feedback" role="status">Нажми любую активную демонстрационную кнопку. Tab — проверка фокуса.</p>
+        </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">04. Cards</h2>
+            <div class="kit-card-grid">
+                <article class="kgc-card">
+                    <header class="kgc-card__header">
+                        <h3 class="kgc-heading kgc-heading--md">Стандартная карточка</h3>
+                        <span class="kgc-badge kgc-badge--primary">Информация</span>
+                    </header>
+                    <div class="kgc-card__body">
+                        <p class="kgc-text">Универсальная структура: header, body, footer.</p>
+                        <p class="kgc-text kgc-text--muted kgc-text--sm">Без привязки к логике приложения.</p>
+                    </div>
+                    <footer class="kgc-card__footer">
+                        <button type="button" class="kgc-btn kgc-btn--primary kgc-btn--sm" data-demo>Действие</button>
+                        <button type="button" class="kgc-btn kgc-btn--ghost kgc-btn--sm" data-demo>Отмена</button>
+                    </footer>
+                </article>
+                <article class="kgc-card kgc-card--muted kgc-card--compact">
+                    <header class="kgc-card__header">
+                        <h3 class="kgc-heading kgc-heading--md">Компактная</h3>
+                        <span class="kgc-badge">Нейтрально</span>
+                    </header>
+                    <div class="kgc-card__body">
+                        <p class="kgc-text">Внутренний блок с меньшими отступами.</p>
+                    </div>
+                </article>
+                <article class="kgc-card kgc-card--raised">
+                    <div class="kgc-card__body">
+                        <h3 class="kgc-heading kgc-heading--md">С тенью</h3>
+                        <p class="kgc-text kgc-text--muted">Поверхность с визуальным подъёмом.</p>
+                    </div>
+                </article>
+                <article class="kgc-card kgc-card--accent">
+                    <div class="kgc-card__body">
+                        <h3 class="kgc-heading kgc-heading--md">Акцентная</h3>
+                        <p class="kgc-text kgc-text--muted">Рамка из текущей темы.</p>
+                    </div>
+                </article>
+            </div>
+            <code class="kit-code">class="kgc-card kgc-card--compact"</code>
+        </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">05. Badges</h2>
+            <p class="kgc-caption">Семантические варианты</p>
+            <div class="kit-row">
+                <span class="kgc-badge">Нейтрально</span>
+                <span class="kgc-badge kgc-badge--primary">Информация</span>
+                <span class="kgc-badge kgc-badge--success">Готово</span>
+                <span class="kgc-badge kgc-badge--warning">Внимание</span>
+                <span class="kgc-badge kgc-badge--danger">Ошибка</span>
+            </div>
+            <p class="kgc-caption">Модификаторы</p>
+            <div class="kit-row">
+                <span class="kgc-badge kgc-badge--success kgc-badge--outline">Контурный</span>
+                <span class="kgc-badge kgc-badge--primary kgc-badge--square kgc-numeric">01</span>
+                <span class="kgc-badge kgc-badge--warning">Длинная подпись статуса</span>
+            </div>
+            <code class="kit-code">class="kgc-badge kgc-badge--warning"</code>
+        </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">06. Dividers</h2>
+            <p class="kgc-text">Обычный разделитель</p>
+            <hr class="kgc-divider">
+            <p class="kgc-text">Разделитель с дополнительным отступом</p>
+            <hr class="kgc-divider kgc-divider--spaced">
+            <div class="kit-row">
+                <span class="kgc-text">Слева</span>
+                <span class="kgc-divider kgc-divider--vertical" aria-hidden="true"></span>
+                <span class="kgc-text">Справа</span>
+            </div>
+            <code class="kit-code">class="kgc-divider"</code>
         </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>

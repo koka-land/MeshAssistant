@@ -1,0 +1,19 @@
+/* Use hr for a thematic break; a decorative vertical separator may be hidden from AT. */
+.kgc-divider {
+    box-sizing: border-box;
+    display: block;
+    align-self: stretch;
+    width: 100%;
+    height: 0;
+    margin: 0;
+    border: 0;
+    border-top: var(--kgc-border-w-thin) solid var(--kgc-border);
+}
+.kgc-divider--spaced { margin-block: var(--kgc-space-2); }
+.kgc-divider--vertical {
+    width: 0;
+    height: auto;
+    margin: 0;
+    border-top: 0;
+    border-inline-start: var(--kgc-border-w-thin) solid var(--kgc-border);
+}

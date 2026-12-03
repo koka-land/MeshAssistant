@@ -17,6 +17,7 @@
     --kgc-radius-lg: .75rem;
     --kgc-radius-pill: 999px;
     --kgc-control-h: 2.15rem;
+    --kgc-control-h-lg: 2.75rem;
     --kgc-icon-btn-sm: 1.75rem;
     --kgc-border-w: 1.5px;
     --kgc-border-w-thin: 1px;
@@ -43,18 +44,22 @@
     --kgc-track: #efeae1;
     --kgc-divider: #f3efe8;
     --kgc-shadow: 0 2px 8px rgba(31, 36, 40, .05);
+    /* Semantic component state tokens; themes may override them. */
     --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);
+    --kgc-success-hover: color-mix(in srgb, var(--kgc-success) 22%, transparent);
     --kgc-warning-soft: color-mix(in srgb, var(--kgc-warning) 14%, transparent);
+    --kgc-warning-hover: color-mix(in srgb, var(--kgc-warning) 22%, transparent);
+    --kgc-muted-soft: color-mix(in srgb, var(--kgc-muted) 12%, transparent);
 }
 
 .kgc[data-theme="dark"] {
     color-scheme: dark;
     --kgc-bg: #031830;
     --kgc-surface: #0a2943;
-    --kgc-primary: #a4b2ba;
-    --kgc-primary-hover: #ede3e4;
-    --kgc-primary-soft: rgba(164, 178, 186, .22);
-    --kgc-secondary-hover: rgba(164, 178, 186, .34);
+    --kgc-primary: #83bdf9;
+    --kgc-primary-hover: #a8d2ff;
+    --kgc-primary-soft: rgba(131, 189, 249, .18);
+    --kgc-secondary-hover: rgba(131, 189, 249, .28);
     --kgc-on-primary: #031830;
     --kgc-success: #6ee7a8;
     --kgc-danger: #f28b82;

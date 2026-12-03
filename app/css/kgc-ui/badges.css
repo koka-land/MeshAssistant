@@ -1,0 +1,41 @@
+/* Status appearance only. Use visible text, not color alone. */
+.kgc-badge {
+    --kgc-badge-bg: var(--kgc-muted-soft);
+    --kgc-badge-fg: var(--kgc-muted);
+
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--kgc-space-1);
+    max-width: 100%;
+    padding: var(--kgc-space-1) var(--kgc-space-2);
+    border: var(--kgc-border-w-thin) solid transparent;
+    border-radius: var(--kgc-radius-pill);
+    background: var(--kgc-badge-bg);
+    color: var(--kgc-badge-fg);
+    font-size: var(--kgc-fs-xs);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+.kgc-badge--primary {
+    --kgc-badge-bg: var(--kgc-primary-soft);
+    --kgc-badge-fg: var(--kgc-primary);
+}
+.kgc-badge--success {
+    --kgc-badge-bg: var(--kgc-success-soft);
+    --kgc-badge-fg: var(--kgc-success);
+}
+.kgc-badge--warning {
+    --kgc-badge-bg: var(--kgc-warning-soft);
+    --kgc-badge-fg: var(--kgc-warning);
+}
+.kgc-badge--danger {
+    --kgc-badge-bg: var(--kgc-danger-soft);
+    --kgc-badge-fg: var(--kgc-danger);
+}
+.kgc-badge--outline {
+    background: transparent;
+    border-color: currentColor;
+}
+.kgc-badge--square { border-radius: var(--kgc-radius-sm); }
