@@ -2,6 +2,8 @@
 
 KoKa · Gemini · Chat — Built together.
 
+This file records technical architecture, implementation history and acceptance checklists. For the living design standard (visual intent, usage rules and token reference), see [DESIGN.md](DESIGN.md). The live component catalogue is [app/ui-kit.html](app/ui-kit.html).
+
 ## KGC-001 / 0.1.0 (prototype)
 
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
@@ -93,3 +95,8 @@ Architecture:
 - [ ] Verify all dialog variants in Light, Mesh and Dark, explicit buttons, Escape, Tab, focus return, backdrop behavior, repeated opening and scrolling with enlarged text/narrow viewport.
 - [ ] Verify independent and exclusive accordion groups, long summary labels, nested controls, pointer and keyboard interaction, reduced motion and forced colors.
 - [ ] Check that no production UI or business logic is changed. Browser acceptance is pending.
+
+## Documentation split / after KGC-005
+
+- Added `DESIGN.md` as the living design contract for human and AI contributors. Preserve the KGC identity; external references (including Refero Styles) are inspiration only.
+- This file remains the technical architecture and stage-by-stage record. Existing acceptance checklists are preserved. No palettes, component CSS, laboratory behavior or production files change in this documentation-only step.
