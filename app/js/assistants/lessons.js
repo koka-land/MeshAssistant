@@ -111,6 +111,35 @@
 
         const startTime = minutesToHHMM(startMin);
         const endTime = minutesToHHMM(endMin);
+
+        const parseIsoMs = (val) => {
+            if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
+            if (typeof val === "string" && val.trim()) {
+                const ms = Date.parse(val);
+                if (Number.isFinite(ms)) return ms;
+            }
+            return null;
+        };
+
+        const dateStr = (typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.date))
+            ? item.date.slice(0, 10)
+            : scheduleDate;
+
+        const minutesOnDate = (yyyyMmDd, mins) => {
+            if (!yyyyMmDd || mins === null) return null;
+            const [y, m, d] = yyyyMmDd.split("-").map(Number);
+            if (!y || !m || !d) return null;
+            return new Date(y, m - 1, d, Math.floor(mins / 60), mins % 60, 0, 0).getTime();
+        };
+
+        const scheduledStartAt =
+            parseIsoMs(item.begin_at ?? item.start_at ?? item.starts_at ?? item.scheduledStartAt) ??
+            minutesOnDate(dateStr, startMin);
+
+        const scheduledEndAt =
+            parseIsoMs(item.end_at ?? item.ends_at ?? item.scheduledEndAt) ??
+            (scheduledStartAt !== null ? scheduledStartAt + duration * 60 * 1000 : minutesOnDate(dateStr, endMin));
+
         const lessonNumber = item.study_ordinal ?? item.lesson_number ?? null;
 
         const className = item.class_unit_name || item.group_name || "Класс";
@@ -151,6 +180,8 @@
             lessonNumber,
             startTime,
             endTime,
+            ...(scheduledStartAt !== null ? { scheduledStartAt } : {}),
+            ...(scheduledEndAt !== null ? { scheduledEndAt } : {}),
             startMin,
             endMin,
             displayTitle,
@@ -200,7 +231,7 @@
         const items = Array.isArray(data) ? data : (data.items || data.data || []);
 
         return items
-            .map(normalizeLessonItem)
+            .map((item) => normalizeLessonItem(item, today))
             .filter(Boolean)
             .sort((a, b) => {
                 if (a.startMin !== null && b.startMin !== null) {
@@ -373,23 +404,6 @@
                     }
                 }
 
-                const toTodayTimestamp = (rawTs, hhmm) => {
-                    if (typeof rawTs === "number" && Number.isFinite(rawTs) && rawTs > 0) return rawTs;
-                    if (typeof rawTs === "string" && rawTs.trim()) {
-                        const parsed = Date.parse(rawTs);
-                        if (Number.isFinite(parsed)) return parsed;
-                    }
-                    if (typeof hhmm === "string" && /^\d{1,2}:\d{2}$/.test(hhmm.trim())) {
-                        const [hh, mm] = hhmm.trim().split(":").map(Number);
-                        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-                            const d = new Date();
-                            d.setHours(hh, mm, 0, 0);
-                            return d.getTime();
-                        }
-                    }
-                    return null;
-                };
-
                 if (launchUrl) {
                     const scheduledStartAt = toTodayTimestamp(
                         lesson.scheduledStartAt ?? lesson.startsAt ?? lesson.begin_at,
@@ -402,8 +416,6 @@
 
                     queue.push({
                         ...lesson,
-                        ...(scheduledStartAt ? { scheduledStartAt } : {}),
-                        ...(scheduledEndAt ? { scheduledEndAt } : {}),
                         materialId,
                         launchUrl,
                         hasScenario: true,

@@ -1919,10 +1919,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     const now = Date.now();
+                    // Восстановление до обработки resume: сбойный opening -> interrupted_unknown, не переоткрываем его повторно
+                    state = await reconcileStateAfterRestart(state, now);
+                    if (!state) {
+                        sendResponse?.({ ok: false });
+                        return;
+                    }
+
                     const durationSec = Number(state.durationSec) || LESSON_TIMER_SECONDS;
                     const wasAwaitingResume = state.status === RUN_STATUSES.AWAITING_RESUME;
-                    let idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
+                    const initialIdx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
+                    let idx = initialIdx;
                     let item = state.queue[idx];
+                    let switchedItem = false;
 
                     // R-022: проверяем актуальность расписания при resume (включая длительную паузу)
                     const pauseDurationMs = state.updatedAt ? Math.max(0, now - Number(state.updatedAt)) : 0;
@@ -1957,6 +1966,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         }
                         idx = picked.index;
                         item = state.queue[idx];
+                        switchedItem = idx !== initialIdx || Boolean(picked.openedNow);
                         if (picked.openedNow) {
                             state.bgTabOpenedForIndex = idx;
                         }
@@ -1966,7 +1976,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         item.state = LESSON_ITEM_STATES.RUNNING;
                     }
 
-                    const rem = wasAwaitingResume
+                    // R-024: при переходе на новый элемент не наследуем remainingSec предыдущего
+                    const rem = (wasAwaitingResume || switchedItem)
                         ? durationSec
                         : Math.max(1, Math.min(durationSec, Number(state.remainingSec) || durationSec));
                     const browserSessionId = await getOrCreateBrowserSessionId();

@@ -1023,6 +1023,7 @@ async function main() {
             }
         });
         try {
+            const beforeResume = Date.now();
             const resumeRes = await ctx.dispatchMessage({ action: "lessons_run:resume" });
             assert.equal(resumeRes.ok, true);
             assert.equal(resumeRes.state.status, "running");
@@ -1030,6 +1031,10 @@ async function main() {
             assert.equal(resumeRes.state.queue[0].state, "interrupted_unknown");
             assert.equal(resumeRes.state.queue[1].state, "skipped");
             assert.equal(resumeRes.state.queue[2].state, "running");
+            // R-024: новый элемент стартует с полным таймером 600с, не наследуя remainingSec=400
+            assert.equal(resumeRes.state.remainingSec, 600);
+            assert.ok(resumeRes.state.lessonStartedAt >= beforeResume);
+            assert.equal(resumeRes.state.lessonEndsAt, resumeRes.state.lessonStartedAt + 600 * 1000);
             assert.equal(ctx.env.createdTabs.length, 1);
             assert.ok(ctx.env.createdTabs[0].url.includes("/1503/"));
         } finally {
@@ -1061,6 +1066,59 @@ async function main() {
             assert.equal(history[0].lessons[1].state, "interrupted_unknown");
             assert.equal(history[0].lessons[1].legacyUnknown, true);
             assert.notEqual(history[0].lessons[1].status, "Проведён");
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 17. Восстановление перед resume: сбойный opening не переоткрывается повторно
+    await runTest("17. resume после сбоя в состоянии opening переводит элемент в interrupted_unknown и не открывает его повторно", async () => {
+        const now = Date.now();
+        const ctx = loadBackground({
+            initialLocal: {
+                meshLessonsRunState: {
+                    runId: "run_resume_opening_crash",
+                    revision: 2,
+                    createdAt: now - 5000,
+                    updatedAt: now - 1000,
+                    status: "running",
+                    paused: false,
+                    currentIndex: 0,
+                    durationSec: 600,
+                    remainingSec: 600,
+                    queue: [
+                        {
+                            id: "op1",
+                            displayTitle: "8-А (сбой в opening)",
+                            scheduledEndAt: now + 3600000,
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1701/management",
+                            state: "opening",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        },
+                        {
+                            id: "op2",
+                            displayTitle: "8-Б (следующий)",
+                            scheduledEndAt: now + 7200000,
+                            launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1702/management",
+                            state: "pending",
+                            launchOpened: false,
+                            timerCompleted: false,
+                            openFailed: false
+                        }
+                    ]
+                }
+            }
+        });
+        try {
+            const resumeRes = await ctx.dispatchMessage({ action: "lessons_run:resume" });
+            assert.equal(resumeRes.ok, true);
+            assert.equal(resumeRes.state.currentIndex, 1);
+            assert.equal(resumeRes.state.queue[0].state, "interrupted_unknown");
+            assert.equal(resumeRes.state.queue[1].state, "running");
+            assert.equal(ctx.env.createdTabs.length, 1);
+            assert.ok(ctx.env.createdTabs[0].url.includes("/1702/"));
         } finally {
             ctx.cleanup();
         }
