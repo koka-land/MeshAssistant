@@ -1,461 +1,940 @@
-const STATUS_LABELS = {
-    success: "Выставлено",
-    skipped: "Пропущено",
-    no_data: "Нет данных",
-    error: "Ошибка"
-};
-
-const LESSON_RESULT_META = Object.freeze({
-    timer_completed: { badgeKey: "conducted", rowClass: "" },
-    open_failed: { badgeKey: "failed", rowClass: "row-lesson-failed" },
-    interrupted_unknown: { badgeKey: "interrupted", rowClass: "row-lesson-interrupted" },
-    skipped: { badgeKey: "skipped", rowClass: "row-lesson-skipped" },
-    legacy_unknown: { badgeKey: "legacy", rowClass: "row-lesson-skipped" }
-});
-
-const VALID_STYLES = new Set(["calm", "swiss", "bw", "editorial"]);
-
-let historyList = [];
-let currentReport = null;
-let missingRequestedReportId = null;
-
-function sendBg(message) {
-    return new Promise((resolve) => {
-        chrome.runtime.sendMessage(message, (res) => {
-            if (chrome.runtime.lastError) {
-                resolve({ ok: false, error: chrome.runtime.lastError.message });
-                return;
-            }
-            resolve(res || { ok: false, error: "Нет ответа от background" });
-        });
-    });
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
 }
 
-function pluralizeRu(n, one, few, many) {
-    const abs = Math.abs(Number(n) || 0);
-    const mod100 = abs % 100;
-    if (mod100 >= 11 && mod100 <= 14) return many;
-    const mod10 = abs % 10;
-    if (mod10 === 1) return one;
-    if (mod10 >= 2 && mod10 <= 4) return few;
-    return many;
+body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    padding: 2rem 1.5rem;
 }
 
-function formatDate(iso) {
-    return new Date(iso).toLocaleString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+.report-page {
+    max-width: 940px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
 }
 
-function escapeHtml(str) {
-    return String(str ?? "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
+.report-topbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
 }
 
-function isLessonsReport(report) {
-    return Boolean(report && (report.assistantId === "lessons" || Array.isArray(report.lessons)));
+.top-row-title h1 {
+    font-size: 1.08rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
 }
 
-function getAssistantTitle(report) {
-    if (!report) return "";
-    if (report.assistant) return report.assistant;
-    if (isLessonsReport(report)) return "Запуск уроков";
-    return "Учебные умения";
+.top-row-history {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
 }
 
-function getLessonResultView(lesson) {
-    const technicalResult = lesson?.technicalResult || "legacy_unknown";
-    const meta = LESSON_RESULT_META[technicalResult] || LESSON_RESULT_META.legacy_unknown;
-    const scenarioPicked = Boolean(lesson?.scenarioPicked);
-    const reasonCode = lesson?.reasonCode || lesson?.errorReason || "";
+.history-label {
+    font-size: 0.84rem;
+    color: var(--muted);
+    user-select: none;
+    white-space: nowrap;
+}
 
-    let label = lesson?.status || "";
-    if (!label) {
-        switch (technicalResult) {
-            case "timer_completed":
-                label = scenarioPicked ? "Таймер завершён · сценарий подобран" : "Таймер завершён";
-                break;
-            case "open_failed":
-                label = reasonCode ? `Ошибка открытия (${reasonCode})` : "Ошибка открытия";
-                break;
-            case "interrupted_unknown":
-                label = reasonCode === "USER_STOPPED"
-                    ? "Остановлен пользователем (результат неизвестен)"
-                    : "Прерван (результат неизвестен)";
-                break;
-            case "skipped":
-                label = reasonCode === "USER_STOPPED"
-                    ? "Пропущен (остановлен пользователем)"
-                    : "Пропущен";
-                break;
-            default:
-                label = "Неизвестный результат (legacy)";
+.history-select {
+    max-width: 100%;
+    width: auto;
+    min-width: 260px;
+}
+
+.top-row-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.55rem;
+}
+
+.report-select {
+    padding: 0.4rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.84rem;
+    white-space: nowrap;
+}
+
+.filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 0.84rem;
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.btn-primary {
+    border: none;
+    border-radius: 0.55rem;
+    padding: 0.46rem 0.9rem;
+    background: var(--primary);
+    color: var(--on-primary, #fff);
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+}
+
+.btn-primary:hover {
+    opacity: 0.9;
+}
+
+.print-header {
+    display: none;
+}
+
+.report-meta {
+    font-size: 0.84rem;
+    color: var(--muted);
+}
+
+/* Стиль 1: Тихий минимализм / M3 (по умолчанию) */
+.report-summary {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
+    overflow: hidden;
+}
+
+.stat-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.85rem 1rem;
+    border-right: 1px solid var(--divider, var(--border));
+}
+
+.stat-item:last-child {
+    border-right: none;
+}
+
+.stat-value {
+    font-size: 1.4rem;
+    font-weight: 600;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+}
+
+.stat-label {
+    font-size: 0.76rem;
+    color: var(--muted);
+}
+
+.stat-item.disputed {
+    background: color-mix(in srgb, #d97706 7%, transparent);
+}
+
+.stat-item.disputed .stat-value {
+    color: #b45309;
+}
+
+.class-block {
+    margin-bottom: 1.5rem;
+}
+
+.class-header {
+    list-style: none;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.7rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.class-header::-webkit-details-marker {
+    display: none;
+}
+
+.class-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.class-block[open] .class-header {
+    margin-bottom: 0.55rem;
+}
+
+.class-meta {
+    font-size: 0.8rem;
+    color: var(--muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.text-disputed {
+    color: #b45309;
+    font-weight: 600;
+}
+
+.class-table-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    overflow: hidden;
+}
+
+.report-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.87rem;
+}
+
+.report-table th,
+.report-table td {
+    text-align: left;
+    padding: 0.55rem 0.85rem;
+    border-bottom: 1px solid var(--divider, var(--border));
+    vertical-align: middle;
+}
+
+.report-table td,
+.report-table td.student-cell,
+.report-table td.status-cell,
+.report-table td.num,
+.report-table td.note-cell {
+    font-size: 0.87rem;
+}
+
+.report-table th:nth-child(4),
+.report-table td:nth-child(4) {
+    white-space: nowrap;
+}
+
+.report-table th {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+.report-table th.num,
+.report-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-table tr:last-child td {
+    border-bottom: none;
+}
+
+.report-table tr.row-disputed td {
+    background: color-mix(in srgb, #f59e0b 9%, transparent);
+}
+
+.student-cell {
+    font-weight: 500;
+}
+
+.status-cell {
+    white-space: nowrap;
+    color: var(--muted);
+}
+
+.status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 0.45rem;
+    vertical-align: middle;
+    background: var(--muted);
+}
+
+.status-dot.st-success { background: #16a34a; }
+.status-dot.st-no_data { background: #d97706; }
+.status-dot.st-error   { background: #dc2626; }
+.status-dot.st-skipped { background: #9ca3af; }
+
+.note-cell {
+    color: var(--muted);
+}
+
+.report-table tr.row-disputed .note-cell {
+    color: var(--text);
+}
+
+/* Стиль 2: Строгий документ (швейцарская сетка без коробок) */
+html[data-style="swiss"] .report-summary {
+    background: transparent;
+    border: none;
+    border-top: 2px solid var(--text);
+    border-bottom: 1px solid var(--text);
+    border-radius: 0;
+}
+
+html[data-style="swiss"] .stat-item {
+    padding: 0.7rem 0.85rem;
+    border-right: 1px solid var(--divider, var(--border));
+}
+
+html[data-style="swiss"] .stat-value {
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+html[data-style="swiss"] .stat-label {
+    text-transform: uppercase;
+    font-size: 0.7rem;
+    letter-spacing: 0.04em;
+}
+
+html[data-style="swiss"] .stat-item.disputed {
+    background: transparent;
+}
+
+html[data-style="swiss"] .class-header {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid var(--text);
+    border-radius: 0;
+    padding: 0.45rem 0;
+}
+
+html[data-style="swiss"] .class-block[open] .class-header {
+    margin-bottom: 0;
+}
+
+html[data-style="swiss"] .class-title {
+    font-size: 1.02rem;
+    font-weight: 700;
+}
+
+html[data-style="swiss"] .class-table-card {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+}
+
+html[data-style="swiss"] .report-table th {
+    background: transparent;
+    border-bottom: 1.5px solid var(--text);
+    color: var(--text);
+}
+
+html[data-style="swiss"] .report-table tr:last-child td {
+    border-bottom: 1px solid var(--text);
+}
+
+html[data-style="swiss"] .report-table tr.row-disputed td {
+    background: color-mix(in srgb, #f59e0b 11%, transparent);
+    font-weight: 500;
+}
+
+/* Стиль 3: Чёрно-белый (монохром для печати и строгого чтения) */
+html[data-style="bw"] .report-summary {
+    background: #fff;
+    color: #111;
+    border: 1.5px solid #111;
+    border-radius: 0;
+}
+
+html[data-style="bw"] .stat-item {
+    border-right: 1px solid #111;
+}
+
+html[data-style="bw"] .stat-item:last-child {
+    border-right: none;
+}
+
+html[data-style="bw"] .stat-label {
+    color: #444;
+    text-transform: uppercase;
+    font-size: 0.7rem;
+    letter-spacing: 0.04em;
+}
+
+html[data-style="bw"] .stat-item.disputed {
+    background: #f3f3f3;
+}
+
+html[data-style="bw"] .stat-item.disputed .stat-value,
+html[data-style="bw"] .text-disputed {
+    color: #111;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+html[data-style="bw"] .class-header {
+    background: #fff;
+    color: #111;
+    border: 1.5px solid #111;
+    border-radius: 0;
+}
+
+html[data-style="bw"] .class-meta {
+    color: #333;
+}
+
+html[data-style="bw"] .class-table-card {
+    background: #fff;
+    color: #111;
+    border: 1.5px solid #111;
+    border-radius: 0;
+}
+
+html[data-style="bw"] .report-table th {
+    background: #f5f5f5;
+    color: #111;
+    border-bottom: 1.5px solid #111;
+}
+
+html[data-style="bw"] .report-table td {
+    border-bottom: 1px solid #ccc;
+}
+
+html[data-style="bw"] .status-dot {
+    background: none !important;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    margin-right: 0.35rem;
+    font-weight: 700;
+}
+
+html[data-style="bw"] .status-dot.st-success::before { content: "✓"; }
+html[data-style="bw"] .status-dot.st-no_data::before { content: "—"; }
+html[data-style="bw"] .status-dot.st-error::before   { content: "!"; }
+html[data-style="bw"] .status-dot.st-skipped::before { content: "·"; }
+
+html[data-style="bw"] .status-cell,
+html[data-style="bw"] .note-cell {
+    color: #222;
+}
+
+html[data-style="bw"] .report-table tr.row-disputed td {
+    background: #efefef;
+    font-weight: 600;
+}
+
+html[data-style="bw"] .report-table tr.row-disputed td:first-child {
+    box-shadow: inset 3px 0 0 #111;
+}
+
+/* Стиль 4: Журнальный (акцентные левые полосы, воздух и чёткая иерархия) */
+html[data-style="editorial"] .report-summary {
+    gap: 0.75rem;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+}
+
+html[data-style="editorial"] .stat-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--border);
+    border-radius: 0.65rem;
+    padding: 0.85rem 1rem;
+}
+
+html[data-style="editorial"] .stat-item:nth-child(2) {
+    border-left-color: #16a34a;
+}
+
+html[data-style="editorial"] .stat-item.disputed {
+    background: var(--surface);
+    border-color: var(--border);
+    border-left: 3px solid #d97706;
+}
+
+html[data-style="editorial"] .stat-value {
+    font-size: 1.55rem;
+    font-weight: 700;
+}
+
+html[data-style="editorial"] .class-header {
+    background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+    border-left: 3px solid var(--primary);
+    padding: 0.8rem 1.1rem;
+}
+
+html[data-style="editorial"] .class-title {
+    font-size: 1.02rem;
+    font-weight: 700;
+}
+
+html[data-style="editorial"] .class-table-card {
+    border-radius: 0.85rem;
+}
+
+html[data-style="editorial"] .report-table th,
+html[data-style="editorial"] .report-table td {
+    padding: 0.68rem 0.95rem;
+}
+
+html[data-style="editorial"] .report-table tr.row-disputed td {
+    background: color-mix(in srgb, #f59e0b 11%, transparent);
+}
+
+html[data-style="editorial"] .report-table tr.row-disputed td:first-child {
+    box-shadow: inset 3px 0 0 #d97706;
+}
+
+.empty-report {
+    padding: 2rem;
+    text-align: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.85rem;
+    color: var(--muted);
+}
+
+@media print {
+    @page {
+        size: A4 portrait;
+        margin: 12mm 10mm 14mm 10mm;
+
+        @top-left {
+            content: "";
+        }
+        @top-right {
+            content: "";
+        }
+        @bottom-left {
+            content: "МЭШ Ассистент";
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: 9pt;
+            color: #6b7280;
+        }
+        @bottom-right {
+            content: "Стр. " counter(page) " из " counter(pages);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: 9pt;
+            color: #6b7280;
         }
     }
 
-    const badgeKey = technicalResult === "timer_completed" && scenarioPicked ? "added" : meta.badgeKey;
-    return {
-        technicalResult,
-        badgeKey,
-        rowClass: meta.rowClass,
-        label,
-        scenarioPicked
-    };
+    * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    body {
+        background: #fff !important;
+        color: #111827 !important;
+        padding: 0;
+        font-size: 10.5px;
+        line-height: 1.32;
+    }
+
+    .report-page {
+        width: 100%;
+        max-width: none;
+        padding: 0 1px;
+        gap: 8px;
+    }
+
+    .no-print {
+        display: none !important;
+    }
+
+    .print-header {
+        display: block;
+        padding-bottom: 5px;
+        border-bottom: 1.5px solid #111827;
+    }
+
+    .print-title {
+        font-size: 15px;
+        font-weight: 600;
+        color: #111827;
+    }
+
+    .report-meta {
+        font-size: 10.5px;
+        color: #4b5563 !important;
+    }
+
+    .report-summary {
+        background: #fff !important;
+        border: 1px solid #d1d5db !important;
+        border-radius: 6px;
+        overflow: hidden;
+        gap: 0;
+    }
+
+    .stat-item {
+        background: #fff !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 6px 8px;
+        border-right: 1px solid #e5e7eb !important;
+    }
+
+    .stat-item:last-child {
+        border-right: none !important;
+    }
+
+    .stat-value {
+        font-size: 14px;
+    }
+
+    .stat-label {
+        font-size: 8px;
+        color: #6b7280 !important;
+    }
+
+    .stat-item.disputed {
+        background: #fffbeb !important;
+    }
+
+    .class-block {
+        margin-bottom: 10px;
+        break-inside: auto;
+    }
+
+    .class-header {
+        background: #f9fafb !important;
+        border: 1px solid #d1d5db !important;
+        border-radius: 6px;
+        padding: 5px 10px;
+        margin-bottom: 5px !important;
+        break-after: avoid;
+    }
+
+    .class-title {
+        font-size: 11.5px;
+    }
+
+    .class-meta {
+        font-size: 10px;
+    }
+
+    .class-table-card {
+        background: #fff !important;
+        border: 1px solid #d1d5db !important;
+        border-radius: 6px;
+    }
+
+    .report-table {
+        width: 100%;
+        table-layout: fixed;
+        font-size: 10px;
+    }
+
+    .report-table thead {
+        display: table-header-group;
+    }
+
+    .report-table th,
+    .report-table td {
+        padding: 4px 7px;
+        border-bottom: 1px solid #e5e7eb !important;
+        overflow-wrap: break-word;
+    }
+
+    .report-table td,
+    .report-table td.student-cell,
+    .report-table td.status-cell,
+    .report-table td.num,
+    .report-table td.note-cell {
+        font-size: 10px !important;
+    }
+
+    .report-table th:nth-child(4),
+    .report-table td:nth-child(4) {
+        white-space: nowrap !important;
+    }
+
+    .report-table th {
+        font-size: 8.5px;
+        background: #f9fafb !important;
+        color: #6b7280 !important;
+    }
+
+    .report-table th:nth-child(1) { width: 25%; }
+    .report-table th:nth-child(2) { width: 15%; }
+    .report-table th:nth-child(3) { width: 10%; }
+    .report-table th:nth-child(4) { width: 11%; }
+    .report-table th:nth-child(5) { width: 39%; }
+
+    .report-table td:nth-child(2),
+    .report-table td:nth-child(3),
+    .report-table td:nth-child(4) {
+        white-space: nowrap;
+    }
+
+    .report-table tr {
+        break-inside: avoid;
+    }
+
+    .report-table tr.row-disputed td {
+        background: #fffbeb !important;
+    }
+
+    .status-dot {
+        width: 6px;
+        height: 6px;
+        margin-right: 5px;
+    }
+
+    /* Печать в стиле «Строгий документ» */
+    html[data-style="swiss"] .report-summary {
+        background: transparent !important;
+        border: none !important;
+        border-top: 1.5px solid #111827 !important;
+        border-bottom: 1px solid #111827 !important;
+        border-radius: 0 !important;
+    }
+
+    html[data-style="swiss"] .class-header {
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 1.5px solid #111827 !important;
+        border-radius: 0 !important;
+        padding: 4px 0 !important;
+        margin-bottom: 0 !important;
+    }
+
+    html[data-style="swiss"] .class-table-card {
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+    }
+
+    html[data-style="swiss"] .report-table th {
+        background: transparent !important;
+        border-bottom: 1px solid #111827 !important;
+        color: #111827 !important;
+    }
+
+    html[data-style="swiss"] .report-table tr:last-child td {
+        border-bottom: 1px solid #111827 !important;
+    }
+
+    /* Печать в стиле «Чёрно-белый» */
+    html[data-style="bw"] * {
+        -webkit-print-color-adjust: economy !important;
+        print-color-adjust: economy !important;
+    }
+
+    html[data-style="bw"] .print-header {
+        border-bottom-color: #111 !important;
+    }
+
+    html[data-style="bw"] .report-summary,
+    html[data-style="bw"] .class-header,
+    html[data-style="bw"] .class-table-card {
+        background: #fff !important;
+        border-color: #111 !important;
+        border-radius: 0 !important;
+    }
+
+    html[data-style="bw"] .stat-item {
+        border-right-color: #111 !important;
+    }
+
+    html[data-style="bw"] .stat-item.disputed,
+    html[data-style="bw"] .report-table tr.row-disputed td {
+        background: #fff !important;
+    }
+
+    html[data-style="bw"] .stat-item.disputed .stat-value,
+    html[data-style="bw"] .text-disputed {
+        color: #111 !important;
+    }
+
+    html[data-style="bw"] .report-table th {
+        background: #fff !important;
+        color: #111 !important;
+        border-bottom: 1.5px solid #111 !important;
+    }
+
+    html[data-style="bw"] .report-table td {
+        border-bottom: 1px solid #999 !important;
+    }
+
+    html[data-style="bw"] .report-table tr.row-disputed td:first-child {
+        box-shadow: inset 3px 0 0 #111 !important;
+    }
+
+    /* Печать в стиле «Журнальный» */
+    html[data-style="editorial"] .report-summary {
+        gap: 6px;
+        background: transparent !important;
+        border: none !important;
+        overflow: visible;
+    }
+
+    html[data-style="editorial"] .stat-item {
+        background: #fff !important;
+        border: 1px solid #d1d5db !important;
+        border-left: 3px solid #9ca3af !important;
+        border-radius: 6px !important;
+    }
+
+    html[data-style="editorial"] .stat-item:nth-child(2) {
+        border-left-color: #16a34a !important;
+    }
+
+    html[data-style="editorial"] .stat-item.disputed {
+        background: #fffbeb !important;
+        border-left-color: #d97706 !important;
+    }
+
+    html[data-style="editorial"] .class-header {
+        border-left: 3px solid #111827 !important;
+    }
+
+    html[data-style="editorial"] .report-table tr.row-disputed td:first-child {
+        box-shadow: inset 3px 0 0 #d97706 !important;
+    }
 }
 
-function getLessonsSummary(report) {
-    const lessons = Array.isArray(report?.lessons) ? report.lessons : [];
-    const s = report?.summaryStats;
-    if (s && typeof s.timerCompleted === "number") {
-        return {
-            total: s.total ?? lessons.length,
-            timerCompleted: s.timerCompleted ?? 0,
-            openFailed: s.openFailed ?? 0,
-            interruptedUnknown: s.interruptedUnknown ?? 0,
-            skipped: s.skipped ?? 0,
-            legacyUnknown: s.legacyUnknown ?? 0,
-            scenarioPicked: s.scenarioPicked ?? 0,
-            stopped: Boolean(s.stopped ?? report?.stopped)
-        };
-    }
-
-    const stats = {
-        total: lessons.length,
-        timerCompleted: 0,
-        openFailed: 0,
-        interruptedUnknown: 0,
-        skipped: 0,
-        legacyUnknown: 0,
-        scenarioPicked: 0,
-        stopped: Boolean(report?.stopped)
-    };
-    for (const l of lessons) {
-        const res = l?.technicalResult;
-        if (res === "timer_completed") stats.timerCompleted += 1;
-        else if (res === "open_failed") stats.openFailed += 1;
-        else if (res === "interrupted_unknown") stats.interruptedUnknown += 1;
-        else if (res === "skipped") stats.skipped += 1;
-        else stats.legacyUnknown += 1;
-        if (l?.scenarioPicked === true) stats.scenarioPicked += 1;
-    }
-    return stats;
+.control-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
 }
 
-function applyReportStyle(style) {
-    const valid = VALID_STYLES.has(style) ? style : "calm";
-    document.documentElement.setAttribute("data-style", valid);
-    const select = document.getElementById("styleSelect");
-    if (select) select.value = valid;
+.control-label {
+    font-size: 0.84rem;
+    color: var(--muted);
+    user-select: none;
+    white-space: nowrap;
+}
+/* ===== Отчёт: Запуск уроков ===== */
+.report-summary.summary-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
 }
 
-function renderHistorySelect() {
-    const select = document.getElementById("historySelect");
-    if (!historyList.length) {
-        select.innerHTML = `<option value="">Нет отчётов</option>`;
-        return;
-    }
-    select.innerHTML = historyList.map((r, idx) => {
-        const title = getAssistantTitle(r);
-        let suffix = "";
-        if (isLessonsReport(r)) {
-            const st = getLessonsSummary(r);
-            suffix = st.total ? ` · тайм. ${st.timerCompleted}/${st.total}` : "";
-        } else {
-            const disputedCount = r.summary?.disputed ?? 0;
-            const disputedWord = pluralizeRu(disputedCount, "спорный", "спорных", "спорных");
-            suffix = disputedCount ? ` · ${disputedCount} ${disputedWord}` : "";
-        }
-        const label = `${formatDate(r.createdAt)} · ${title}${suffix}`;
-        return `<option value="${idx}">${escapeHtml(label)}</option>`;
-    }).join("");
-
-    const activeIdx = currentReport ? historyList.findIndex(r => String(r.id) === String(currentReport.id)) : -1;
-    if (activeIdx >= 0) {
-        select.value = String(activeIdx);
-    }
+.lesson-time-cell {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
 }
 
-function renderClassFilter() {
-    const select = document.getElementById("classFilter");
-    const source = isLessonsReport(currentReport)
-        ? (currentReport?.lessons || [])
-        : (currentReport?.items || []);
-    const classes = [...new Set(source.map(i => i.className || "Без названия"))];
-    select.hidden = classes.length <= 1;
-    select.innerHTML = `<option value="">Все классы (${classes.length})</option>` +
-        classes.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+.event-cell {
+    white-space: nowrap;
 }
 
-function syncControlsForReportType() {
-    const onlyDisputedToggle = document.getElementById("onlyDisputedToggle");
-    const disputedChip = onlyDisputedToggle?.closest(".filter-chip") || onlyDisputedToggle?.parentElement;
-    if (disputedChip) {
-        disputedChip.hidden = !currentReport || isLessonsReport(currentReport);
-    }
+.event-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    line-height: 1.3;
+    border: 1px solid transparent;
 }
 
-function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
-    const lessons = Array.isArray(currentReport.lessons) ? currentReport.lessons : [];
-    const stats = getLessonsSummary(currentReport);
-    const stoppedLabel = stats.stopped ? " · остановлено пользователем" : "";
-    const legacyLabel = currentReport.legacyMigrated ? " · старый формат" : "";
-    metaEl.textContent = `${getAssistantTitle(currentReport)} · Фоновый режим · ${formatDate(currentReport.createdAt)}${stoppedLabel}${legacyLabel}`;
-
-    const totalLabel = pluralizeRu(stats.total, "Урок", "Урока", "Уроков");
-    const issuesCount = stats.openFailed + stats.interruptedUnknown + stats.legacyUnknown;
-
-    summaryEl.classList.add("summary-cols-4");
-    summaryEl.innerHTML = `
-        <div class="stat-item"><span class="stat-value">${stats.total}</span><span class="stat-label">${totalLabel}</span></div>
-        <div class="stat-item"><span class="stat-value">${stats.timerCompleted}</span><span class="stat-label">Таймер завершён</span></div>
-        <div class="stat-item"><span class="stat-value">${stats.scenarioPicked}</span><span class="stat-label">Сценарий подобран</span></div>
-        <div class="stat-item${issuesCount > 0 ? " disputed" : ""}"><span class="stat-value">${stats.openFailed} / ${stats.interruptedUnknown} / ${stats.skipped}${stats.legacyUnknown > 0 ? ` / ${stats.legacyUnknown}` : ""}</span><span class="stat-label">Ошибки / Прерв. / Проп.${stats.legacyUnknown > 0 ? " / Legacy" : ""}</span></div>
-    `;
-
-    const filtered = lessons.filter(item => {
-        if (selectedClass && (item.className || "Без названия") !== selectedClass) return false;
-        return true;
-    });
-
-    if (!filtered.length) {
-        contentEl.innerHTML = `<div class="empty-report">Нет уроков для отображения.</div>`;
-        return;
-    }
-
-    const dayStr = new Date(currentReport.createdAt || Date.now()).toLocaleDateString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric"
-    });
-    const filteredCompleted = filtered.filter(l => l.technicalResult === "timer_completed").length;
-
-    contentEl.innerHTML = `
-        <details class="class-block" open>
-            <summary class="class-header">
-                <span class="class-title">Расписание на ${escapeHtml(dayStr)}</span>
-                <span class="class-meta">
-                    ${filtered.length} ур. · таймеров завершено: ${filteredCompleted}
-                </span>
-            </summary>
-            <div class="class-table-card">
-                <table class="report-table lessons-report-table">
-                    <thead>
-                        <tr>
-                            <th>Время</th>
-                            <th>Класс</th>
-                            <th>Предмет</th>
-                            <th>Технический результат</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${filtered.map(lesson => {
-                            const timeLabel = lesson.startTime && lesson.endTime
-                                ? `${lesson.startTime}–${lesson.endTime}`
-                                : (lesson.startTime || "—");
-                            const view = getLessonResultView(lesson);
-                            const classText = lesson.className || "—";
-                            const subjectText = lesson.subjectName || lesson.displayTitle || "Урок";
-                            const scenarioHint = view.scenarioPicked && lesson.scenarioTitle
-                                ? `<div class="lesson-scenario-note">Подобран сценарий: ${escapeHtml(lesson.scenarioTitle)}</div>`
-                                : "";
-                            const legacyNote = view.technicalResult === "legacy_unknown" && lesson.legacyStatus
-                                ? `<div class="lesson-scenario-note">Исходный статус (v1): ${escapeHtml(lesson.legacyStatus)}</div>`
-                                : "";
-                            return `
-                                <tr class="${view.rowClass}">
-                                    <td class="lesson-time-cell">${escapeHtml(timeLabel)}</td>
-                                    <td class="student-cell">${escapeHtml(classText)}</td>
-                                    <td>${escapeHtml(subjectText)}${scenarioHint}${legacyNote}</td>
-                                    <td class="event-cell">
-                                        <span class="event-badge ev-${view.badgeKey}">
-                                            <span class="status-dot st-lesson-${view.badgeKey}"></span>
-                                            <span>${escapeHtml(view.label)}</span>
-                                        </span>
-                                    </td>
-                                </tr>
-                            `;
-                        }).join("")}
-                    </tbody>
-                </table>
-            </div>
-        </details>
-    `;
+.event-badge .status-dot {
+    margin-right: 0.4rem;
 }
 
-function renderReport() {
-    const metaEl = document.getElementById("reportMeta");
-    const summaryEl = document.getElementById("reportSummary");
-    const contentEl = document.getElementById("reportContent");
-    const onlyDisputed = document.getElementById("onlyDisputedToggle").checked;
-    const selectedClass = document.getElementById("classFilter").value;
-
-    syncControlsForReportType();
-
-    if (missingRequestedReportId && !currentReport) {
-        metaEl.textContent = "Отчёт недоступен";
-        summaryEl.classList.remove("summary-cols-4");
-        summaryEl.innerHTML = "";
-        contentEl.innerHTML = `<div class="empty-report">Запрошенный отчёт не найден или был удалён. Выберите другой отчёт в списке выше.</div>`;
-        return;
-    }
-
-    if (!currentReport) {
-        metaEl.textContent = "";
-        summaryEl.classList.remove("summary-cols-4");
-        summaryEl.innerHTML = "";
-        contentEl.innerHTML = `<div class="empty-report">Сохранённых отчётов пока нет.</div>`;
-        return;
-    }
-
-    if (isLessonsReport(currentReport)) {
-        renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass);
-        return;
-    }
-
-    summaryEl.classList.remove("summary-cols-4");
-
-    const s = currentReport.summary || {};
-    const modeLabel = currentReport.mode === "realtime" ? "В реальном времени" : "Фоновый режим";
-    const stoppedLabel = currentReport.stopped ? " · остановлено" : "";
-    metaEl.textContent = `${getAssistantTitle(currentReport)} · ${modeLabel} · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
-
-    const classesCount = s.classes ?? 0;
-    const disputedCount = s.disputed ?? 0;
-    const classLabel = pluralizeRu(classesCount, "Класс", "Класса", "Классов");
-    const disputedLabel = pluralizeRu(disputedCount, "Спорный", "Спорных", "Спорных");
-
-    summaryEl.innerHTML = `
-        <div class="stat-item"><span class="stat-value">${classesCount}</span><span class="stat-label">${classLabel}</span></div>
-        <div class="stat-item"><span class="stat-value">${s.success ?? 0}</span><span class="stat-label">Выставлено</span></div>
-        <div class="stat-item"><span class="stat-value">${s.skipped ?? 0}</span><span class="stat-label">Пропущено</span></div>
-        <div class="stat-item"><span class="stat-value">${(s.noData ?? 0) + (s.errors ?? 0)}</span><span class="stat-label">Нет данных / ошибки</span></div>
-        <div class="stat-item disputed"><span class="stat-value">${disputedCount}</span><span class="stat-label">${disputedLabel}</span></div>
-    `;
-
-    const items = (currentReport.items || []).filter(item => {
-        if (onlyDisputed && !item.disputed) return false;
-        if (selectedClass && (item.className || "Без названия") !== selectedClass) return false;
-        return true;
-    });
-
-    if (!items.length) {
-        contentEl.innerHTML = `<div class="empty-report">${onlyDisputed ? "Спорных записей в этом запуске нет." : "Нет записей для отображения."}</div>`;
-        return;
-    }
-
-    const groups = new Map();
-    for (const item of items) {
-        const key = item.className || "Без названия";
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(item);
-    }
-
-    const isMultiClass = groups.size > 1;
-
-    contentEl.innerHTML = Array.from(groups.entries()).map(([className, rows]) => {
-        const rowDisputedCount = rows.filter(r => r.disputed).length;
-        const isOpen = !isMultiClass || onlyDisputed || rowDisputedCount > 0;
-        const rowDisputedWord = pluralizeRu(rowDisputedCount, "спорный", "спорных", "спорных");
-
-        return `
-            <details class="class-block" ${isOpen ? "open" : ""}>
-                <summary class="class-header">
-                    <span class="class-title">${escapeHtml(className)}</span>
-                    <span class="class-meta">
-                        ${rows.length} уч.${rowDisputedCount ? ` · <span class="text-disputed">${rowDisputedCount} ${rowDisputedWord}</span>` : ""}
-                    </span>
-                </summary>
-                <div class="class-table-card">
-                    <table class="report-table">
-                        <thead>
-                            <tr>
-                                <th>Ученик</th>
-                                <th>Статус</th>
-                                <th class="num">Ср. балл</th>
-                                <th class="num">Пропуски</th>
-                                <th>Комментарий</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${rows.map(row => {
-                                const st = escapeHtml(row.status || "skipped");
-                                const label = STATUS_LABELS[row.status] || st;
-                                return `
-                                    <tr class="${row.disputed ? "row-disputed" : ""}">
-                                        <td class="student-cell">${escapeHtml(row.student)}</td>
-                                        <td class="status-cell"><span class="status-dot st-${st}"></span><span>${escapeHtml(label)}</span></td>
-                                        <td class="num">${row.avg != null ? escapeHtml(row.avg) : "—"}</td>
-                                        <td class="num">${row.absencePct != null ? `${escapeHtml(row.absencePct)}%` : "—"}</td>
-                                        <td class="note-cell">${escapeHtml(row.note || (row.disputed ? "Требует проверки" : "—"))}</td>
-                                    </tr>
-                                `;
-                            }).join("")}
-                        </tbody>
-                    </table>
-                </div>
-            </details>
-        `;
-    }).join("");
+.event-badge.ev-conducted {
+    background: color-mix(in srgb, #16a34a 11%, transparent);
+    color: #15803d;
+    border-color: color-mix(in srgb, #16a34a 24%, transparent);
 }
 
-async function init() {
-    const [prefs, listRes] = await Promise.all([
-        chrome.storage.local.get(["settings", "reportStyle"]),
-        sendBg({ action: "reports:list" })
-    ]);
-
-    const themeMode = prefs.settings?.themeMode;
-    if (themeMode && themeMode !== "auto") {
-        document.documentElement.setAttribute("data-theme", themeMode);
-    }
-
-    applyReportStyle(prefs.reportStyle || "calm");
-
-    historyList = listRes?.ok && Array.isArray(listRes.reports) ? listRes.reports : [];
-
-    const params = new URLSearchParams(window.location.search);
-    const requestedId = params.get("id");
-    if (requestedId) {
-        const getRes = await sendBg({ action: "reports:get", id: requestedId });
-        if (getRes?.ok && getRes.report) {
-            currentReport = getRes.report;
-            missingRequestedReportId = null;
-        } else {
-            currentReport = null;
-            missingRequestedReportId = requestedId;
-        }
-    } else {
-        currentReport = historyList[0] || null;
-        missingRequestedReportId = null;
-    }
-
-    renderHistorySelect();
-    renderClassFilter();
-    renderReport();
-
-    document.getElementById("styleSelect").addEventListener("change", async (e) => {
-        const nextStyle = e.target.value;
-        applyReportStyle(nextStyle);
-        await chrome.storage.local.set({ reportStyle: nextStyle });
-    });
-
-    document.getElementById("historySelect").addEventListener("change", (e) => {
-        missingRequestedReportId = null;
-        currentReport = historyList[Number(e.target.value)] || null;
-        renderClassFilter();
-        renderReport();
-    });
-
-    document.getElementById("classFilter").addEventListener("change", renderReport);
-    document.getElementById("onlyDisputedToggle").addEventListener("change", renderReport);
-    document.getElementById("printPdfBtn").addEventListener("click", () => window.print());
+.event-badge.ev-added {
+    background: color-mix(in srgb, #2563eb 11%, transparent);
+    color: #1d4ed8;
+    border-color: color-mix(in srgb, #2563eb 24%, transparent);
 }
 
-init();
+.event-badge.ev-skipped {
+    background: color-mix(in srgb, var(--muted) 10%, transparent);
+    color: var(--muted);
+    border-color: var(--border);
+}
+
+.status-dot.st-lesson-conducted { background: #16a34a; }
+.status-dot.st-lesson-added     { background: #2563eb; }
+.status-dot.st-lesson-skipped   { background: #9ca3af; }
+
+.report-table tr.row-lesson-skipped td {
+    color: var(--muted);
+}
+
+.lesson-scenario-note {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+}
+
+/* Адаптация бейджей под стили отчёта */
+html[data-style="swiss"] .event-badge {
+    border-radius: 0.25rem;
+    padding: 0.15rem 0.45rem;
+}
+
+html[data-style="bw"] .event-badge {
+    background: #fff;
+    color: #111;
+    border: 1px solid #111;
+    border-radius: 0;
+}
+
+html[data-style="bw"] .event-badge.ev-skipped {
+    border-style: dashed;
+    color: #444;
+    border-color: #666;
+}
+
+html[data-style="bw"] .status-dot.st-lesson-conducted::before { content: "✓"; }
+html[data-style="bw"] .status-dot.st-lesson-added::before     { content: "+"; }
+html[data-style="bw"] .status-dot.st-lesson-skipped::before   { content: "·"; }
+
+html[data-style="editorial"] .report-summary.summary-cols-4 .stat-item:nth-child(3) {
+    border-left-color: #2563eb;
+}
+
+@media print {
+    .lessons-report-table th:nth-child(1) { width: 18%; }
+    .lessons-report-table th:nth-child(2) { width: 14%; }
+    .lessons-report-table th:nth-child(3) { width: 34%; }
+    .lessons-report-table th:nth-child(4) { width: 34%; }
+
+    .event-badge {
+        font-size: 9px;
+        padding: 2px 6px;
+    }
+
+    html[data-style="bw"] .event-badge {
+        background: #fff !important;
+        color: #111 !important;
+        border-color: #111 !important;
+    }
+}
