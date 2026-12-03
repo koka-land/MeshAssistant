@@ -113,10 +113,13 @@ async function main() {
         assert.equal(fromIso.scheduledEndAt, Date.parse("2026-12-03T12:20:00+03:00"));
     });
 
-    // 3. Подготовка очереди и формирование lessons_run:start с подменёнными API и Chrome (без toTodayTimestamp)
+    // 3. Подготовка очереди и формирование lessons_run:start с подменёнными API и Chrome (без зависимости от времени суток)
     await runTest("3. R-027/R-022: prepareAndStartLessons сохраняет абсолютные timestamps и формирует lessons_run:start", async () => {
-        const futureStart = "2026-12-03T22:00:00+03:00";
-        const futureEnd = "2026-12-03T22:45:00+03:00";
+        const nowMs = Date.now();
+        const pastStart = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+        const pastEnd = new Date(nowMs - 75 * 60 * 1000).toISOString();
+        const futureStart = new Date(nowMs + 60 * 60 * 1000).toISOString();
+        const futureEnd = new Date(nowMs + 105 * 60 * 1000).toISOString();
 
         const { MeshLessons, sentBgMessages } = loadLessons({
             cookies: "aupd_token=test_tok",
@@ -135,10 +138,22 @@ async function main() {
                         ok: true,
                         json: async () => ([
                             {
+                                id: 554,
+                                group_id: 10,
+                                subject_id: 20,
+                                begin_at: pastStart,
+                                end_at: pastEnd,
+                                duration: 45,
+                                class_unit_name: "11-Б (просрочен)",
+                                subject_name: "Информатика",
+                                scripts_new: [
+                                    { uuid: "mat-uuid-old", original_uuid: "999000", learningTargets: { forLesson: true } }
+                                ]
+                            },
+                            {
                                 id: 555,
                                 group_id: 10,
                                 subject_id: 20,
-                                time: [23, 0],
                                 begin_at: futureStart,
                                 end_at: futureEnd,
                                 duration: 45,
@@ -169,6 +184,7 @@ async function main() {
         const startMsg = sentBgMessages.find((m) => m && m.action === "lessons_run:start");
         assert.ok(startMsg, "Ожидалось сообщение lessons_run:start");
         assert.equal(startMsg.queue.length, 1);
+        assert.equal(startMsg.queue[0].id, 555);
         assert.equal(startMsg.queue[0].scheduledStartAt, Date.parse(futureStart));
         assert.equal(startMsg.queue[0].scheduledEndAt, Date.parse(futureEnd));
         assert.ok(startMsg.queue[0].launchUrl.includes("uchebnik.mos.ru/composer3/lesson/999001/management"));

@@ -63,6 +63,21 @@
         return String(n).padStart(2, "0");
     }
 
+    const MOSCOW_TZ_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+    function getMoscowDateParts(nowMs = Date.now()) {
+        const msk = new Date(Number(nowMs) + MOSCOW_TZ_OFFSET_MS);
+        const year = msk.getUTCFullYear();
+        const month = msk.getUTCMonth() + 1;
+        const day = msk.getUTCDate();
+        const hours = msk.getUTCHours();
+        const minutes = msk.getUTCMinutes();
+        return {
+            dateStr: `${year}-${pad2(month)}-${pad2(day)}`,
+            minutesOfDay: hours * 60 + minutes
+        };
+    }
+
     function parseStartMinutes(item) {
         if (Array.isArray(item.time) && item.time.length >= 2) {
             const h = Number(item.time[0]);
@@ -200,7 +215,7 @@
 
     async function fetchTodaySchedule({ teacherId, academicYearId = 14, headers = {} }) {
         const now = new Date();
-        const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+        const { dateStr: today } = getMoscowDateParts(Date.now());
 
         const url = new URL("https://school.mos.ru/api/ej/plan/teacher/v1/schedule_items");
         url.searchParams.set("academic_year_id", String(academicYearId));
@@ -287,13 +302,17 @@
         return url.toString();
     }
 
-    function pickLessonsToLaunch(lessons = [], { allRemaining = false, autoAttach = false } = {}) {
-        const now = new Date();
-        const nowMin = now.getHours() * 60 + now.getMinutes();
+    function pickLessonsToLaunch(lessons = [], { allRemaining = false, autoAttach = false, nowMs = Date.now() } = {}) {
+        const now = Number(nowMs) || Date.now();
+        const { minutesOfDay: nowMskMin } = getMoscowDateParts(now);
 
         const upcoming = lessons.filter(item => {
-            if (item.endMin !== null) {
-                return item.endMin >= nowMin;
+            const endAt = Number(item?.scheduledEndAt ?? item?.endsAt);
+            if (Number.isFinite(endAt) && endAt > 0) {
+                return endAt >= now;
+            }
+            if (item?.endMin !== null && item?.endMin !== undefined) {
+                return item.endMin >= nowMskMin;
             }
             return true;
         });
