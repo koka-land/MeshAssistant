@@ -151,6 +151,94 @@
             </div>
             <code class="kit-code">class="kgc-divider"</code>
         </section>
+        <section class="kit-section">
+            <h2 class="kgc-heading">07. Forms &amp; Controls</h2>
+            <p class="kgc-text kgc-text--muted">Нативные элементы HTML с единым оформлением. Все примеры работают без API приложения.</p>
+            <div class="kit-card-grid">
+                <fieldset class="kgc-fieldset">
+                    <legend class="kgc-label">Поля ввода</legend>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-name">Название</label>
+                        <input class="kgc-input" id="kit-name" type="text" placeholder="Введите название" aria-describedby="kit-name-hint">
+                        <p class="kgc-field__hint" id="kit-name-hint">Обычное текстовое поле.</p>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-comment">Комментарий</label>
+                        <textarea class="kgc-textarea" id="kit-comment" rows="3" placeholder="Многострочный текст"></textarea>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-invalid">Ошибка ввода (пример)</label>
+                        <input class="kgc-input" id="kit-invalid" type="email" value="example" aria-invalid="true" aria-describedby="kit-invalid-hint">
+                        <p class="kgc-field__error" id="kit-invalid-hint">Нужен корректный email.</p>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-readonly">Только чтение</label>
+                        <input class="kgc-input" id="kit-readonly" value="Доступно для копирования" readonly>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-disabled">Недоступно</label>
+                        <input class="kgc-input" id="kit-disabled" value="Disabled" disabled>
+                    </div>
+                </fieldset>
+                <fieldset class="kgc-fieldset">
+                    <legend class="kgc-label">Чекбоксы</legend>
+                    <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox" checked> <span>Включён</span></label>
+                    <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox"> <span>Выключен</span></label>
+                    <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox" id="kit-indeterminate"> <span>Частичный выбор</span></label>
+                    <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox" checked disabled> <span>Недоступен</span></label>
+                    <hr class="kgc-divider">
+                    <p class="kgc-caption">Switch</p>
+                    <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch" checked> <span>Включить параметр</span></label>
+                    <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch"> <span>Дополнительная настройка</span></label>
+                    <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch" disabled> <span>Недоступно</span></label>
+                </fieldset>
+                <fieldset class="kgc-fieldset">
+                    <legend class="kgc-label">Радиокнопки</legend>
+                    <label class="kgc-choice"><input class="kgc-radio" type="radio" name="kit-mode" value="default" checked> <span>Основной режим</span></label>
+                    <label class="kgc-choice"><input class="kgc-radio" type="radio" name="kit-mode" value="extra"> <span>Дополнительный режим</span></label>
+                    <label class="kgc-choice"><input class="kgc-radio" type="radio" name="kit-mode" value="disabled" disabled> <span>Недоступный режим</span></label>
+                    <hr class="kgc-divider">
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-select">Выбор варианта</label>
+                        <select class="kgc-select" id="kit-select">
+                            <option>Первый вариант</option>
+                            <option>Второй вариант</option>
+                            <option>Третий вариант</option>
+                        </select>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-select-disabled">Недоступный список</label>
+                        <select class="kgc-select" id="kit-select-disabled" disabled>
+                            <option>Disabled</option>
+                        </select>
+                    </div>
+                </fieldset>
+                <fieldset class="kgc-fieldset">
+                    <legend class="kgc-label">Числовые значения</legend>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-number">Количество (0–10)</label>
+                        <div class="kgc-stepper" data-kit-stepper>
+                            <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--icon" data-step="-1" aria-label="Уменьшить количество">−</button>
+                            <input class="kgc-input" id="kit-number" type="number" min="0" max="10" step="1" value="5" aria-describedby="kit-number-hint">
+                            <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--icon" data-step="1" aria-label="Увеличить количество">+</button>
+                        </div>
+                        <p class="kgc-field__hint" id="kit-number-hint">Можно вводить число, использовать стрелки или кнопки.</p>
+                    </div>
+                    <div class="kgc-field">
+                        <div class="kit-row kit-row--between">
+                            <label class="kgc-label" for="kit-range">Масштаб</label>
+                            <output class="kgc-badge kgc-badge--primary kgc-numeric" id="kit-range-value" for="kit-range">100%</output>
+                        </div>
+                        <input class="kgc-range" id="kit-range" type="range" min="80" max="140" step="5" value="100">
+                        <div class="kit-row kit-row--between">
+                            <span class="kgc-field__hint">80%</span>
+                            <span class="kgc-field__hint">140%</span>
+                        </div>
+                    </div>
+                </fieldset>
+            </div>
+            <code class="kit-code">class="kgc-input" · class="kgc-switch" · class="kgc-select"</code>
+        </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>
 </body>

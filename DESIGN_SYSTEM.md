@@ -6,7 +6,7 @@ KoKa · Gemini · Chat — Built together.
 
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
 
-- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, typography, buttons, cards, badges, dividers).
+- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, typography, buttons, cards, badges, dividers, forms).
 - Application adapter: `app/css/kgc-mesh-theme.css` (Manrope and Mesh palette).
 - Laboratory: `app/ui-kit.html`, `app/css/ui-kit.css`, `app/js/ui-kit.js`. Open the HTML directly in a modern browser; no login or extension APIs needed.
 - Three laboratory themes: Light, Mesh, Dark. The core itself provides Light (default) and Dark; Mesh is an application adapter.
@@ -28,7 +28,7 @@ Example:
 - [ ] Check narrow and wide viewport and enlarged browser font.
 - [ ] Verify production sidepanel, report, popup and manifest are unchanged.
 
-The initial values are based on existing themes.css; proposed warning colors and new component dimensions are not yet visually approved. Do not remove legacy selectors until JS/HTML dependencies and visual regression are checked. Archived popup files are out of scope. Future stages: forms, layout, dialogs, progress, tables and print, then gradual migration.
+The initial values are based on existing themes.css; proposed warning colors and new component dimensions are not yet visually approved. Do not remove legacy selectors until JS/HTML dependencies and visual regression are checked. Archived popup files are out of scope. Future stages: layout, dialogs, progress, tables and print, then gradual migration.
 
 No merge to main until review and approval.
 
@@ -40,3 +40,12 @@ No merge to main until review and approval.
 - New components: `kgc-card` with optional compact/muted/raised/accent modifiers and header/body/footer parts; `kgc-badge` with semantic variants and outline/square modifiers; `kgc-divider` with spaced/vertical modifiers. Classes are visual only and carry no business meaning.
 - [ ] Visually verify new components in all three themes, narrow viewport and enlarged text. Check long badge labels, keyboard focus inside cards and decorative separators.
 - [ ] Review contrast of existing Mesh accent with white and soft semantic backgrounds before production migration; palette intentionally preserved for this step.
+
+## KGC-003 / native form controls
+
+- Increase standard badge horizontal padding from space-2 to space-3; square badges retain the compact horizontal padding.
+- `forms.css`: field layout, labels/hints/errors, input/select/textarea, native checkbox/radio/range, styled native checkbox switch, fieldset and stepper layout. A label must be associated with every input. Use `aria-invalid` and `aria-describedby` for validation messages; never use color alone.
+- Native select deliberately replaces no existing custom select yet. A custom widget requires a separate keyboard/accessibility design before migration.
+- Stepper buttons, email example and range output are laboratory JS only. No library JS dependency; consuming applications own interaction and validation. The range example displays a value, not actual font scaling.
+- [ ] Verify keyboard Tab/Space/arrow behavior, disabled/read-only, indeterminate checkbox, min/max stepper limits, editable input, range output and the three themes.
+- [ ] Verify forced-colors, reduced motion and narrow viewport. Review existing contrast concerns before migration.

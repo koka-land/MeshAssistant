@@ -19,6 +19,14 @@
     --kgc-control-h: 2.15rem;
     --kgc-control-h-lg: 2.75rem;
     --kgc-icon-btn-sm: 1.75rem;
+    --kgc-choice-size: 1.15rem;
+    --kgc-switch-w: 2.2rem;
+    --kgc-switch-h: 1.25rem;
+    --kgc-switch-inset: .125rem;
+    --kgc-switch-thumb: .85rem;
+    --kgc-field-border: var(--kgc-muted);
+    --kgc-focus-w: 2px;
+    --kgc-focus-offset: 3px;
     --kgc-border-w: 1.5px;
     --kgc-border-w-thin: 1px;
     --kgc-tr-fast: .15s ease;

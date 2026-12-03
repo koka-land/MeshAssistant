@@ -8,7 +8,7 @@
     align-items: center;
     gap: var(--kgc-space-1);
     max-width: 100%;
-    padding: var(--kgc-space-1) var(--kgc-space-2);
+    padding: var(--kgc-space-1) var(--kgc-space-3);
     border: var(--kgc-border-w-thin) solid transparent;
     border-radius: var(--kgc-radius-pill);
     background: var(--kgc-badge-bg);
@@ -38,4 +38,7 @@
     background: transparent;
     border-color: currentColor;
 }
-.kgc-badge--square { border-radius: var(--kgc-radius-sm); }
+.kgc-badge--square {
+    border-radius: var(--kgc-radius-sm);
+    padding-inline: var(--kgc-space-2);
+}
