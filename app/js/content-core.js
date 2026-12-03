@@ -157,12 +157,22 @@
 
     async function saveReportToHistory(report) {
         try {
-            if (!chrome?.storage?.local) return;
-            const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
-            const updated = [report, ...reportHistory].slice(0, 5);
-            await chrome.storage.local.set({ reportHistory: updated });
+            const res = await new Promise((resolve) => {
+                chrome.runtime.sendMessage({ action: "reports:save", report }, (response) => {
+                    if (chrome.runtime.lastError) {
+                        resolve({ ok: false, error: chrome.runtime.lastError.message });
+                        return;
+                    }
+                    resolve(response || { ok: false, error: "Нет ответа от background" });
+                });
+            });
+            if (!res?.ok) {
+                console.warn("[МЭШ Ассистент] Не удалось сохранить отчёт:", res?.error || res?.code);
+            }
+            return res;
         } catch (e) {
             console.warn("[МЭШ Ассистент] Не удалось сохранить отчёт:", e);
+            return { ok: false, error: String(e?.message || e) };
         }
     }
 

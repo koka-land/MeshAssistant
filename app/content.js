@@ -119,7 +119,7 @@
             if (allReportItems.length > 0) {
                 const disputedCount = allReportItems.filter(i => i.disputed).length;
                 await saveReportToHistory({
-                    id: Date.now().toString(),
+                    assistantId: assistantId || "skills",
                     createdAt: new Date().toISOString(),
                     assistant: assistant.title || assistantId,
                     mode: "background",

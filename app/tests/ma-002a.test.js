@@ -352,7 +352,7 @@ async function main() {
             const history = ctx.env.store.get("reportHistory");
             assert.equal(history.length, 1);
             assert.equal(history[0].id, id1);
-            assert.equal(history[0].summaryStats.conducted, 2);
+            assert.equal(history[0].summaryStats.timerCompleted, 2);
             assert.equal(history[0].stopped, false);
             assert.equal(history[0].finalized, true);
         } finally {

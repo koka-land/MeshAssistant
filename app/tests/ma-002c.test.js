@@ -1059,11 +1059,16 @@ async function main() {
             await ctx.sandbox.saveLessonsReport(legacyState, { completedCount: 2, stopped: true, finalized: true });
             const history = ctx.env.localStore.get("reportHistory");
             assert.equal(history.length, 1);
-            assert.equal(history[0].summaryStats.conducted, 0);
-            assert.equal(history[0].lessons[0].state, "interrupted_unknown");
+            assert.equal(history[0].summaryStats.timerCompleted, 0);
+            assert.equal(history[0].summaryStats.legacyUnknown, 2);
+            assert.equal(history[0].lessons[0].technicalResult, "legacy_unknown");
+            assert.equal(history[0].lessons[0].launchOpened, null);
+            assert.equal(history[0].lessons[0].timerCompleted, null);
             assert.equal(history[0].lessons[0].legacyUnknown, true);
             assert.notEqual(history[0].lessons[0].status, "Проведён");
-            assert.equal(history[0].lessons[1].state, "interrupted_unknown");
+            assert.equal(history[0].lessons[1].technicalResult, "legacy_unknown");
+            assert.equal(history[0].lessons[1].launchOpened, null);
+            assert.equal(history[0].lessons[1].timerCompleted, null);
             assert.equal(history[0].lessons[1].legacyUnknown, true);
             assert.notEqual(history[0].lessons[1].status, "Проведён");
         } finally {

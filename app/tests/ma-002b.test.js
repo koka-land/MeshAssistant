@@ -522,24 +522,39 @@ async function main() {
             assert.equal(history.length, 1);
             const rep = history[0];
             assert.equal(rep.summaryStats.total, 4);
-            assert.equal(rep.summaryStats.conducted, 1);
-            assert.equal(rep.summaryStats.failed, 2);
-            assert.equal(rep.summaryStats.skipped, 1);
-            assert.equal(rep.summaryStats.added, 1);
+            assert.equal(rep.summaryStats.timerCompleted, 1);
+            assert.equal(rep.summaryStats.openFailed, 2);
+            assert.equal(rep.summaryStats.interruptedUnknown, 1);
+            assert.equal(rep.summaryStats.skipped, 0);
+            assert.equal(rep.summaryStats.legacyUnknown, 0);
+            assert.equal(rep.summaryStats.scenarioPicked, 1);
 
             assert.equal(rep.lessons[0].openFailed, true);
             assert.equal(rep.lessons[0].errorReason, "DISALLOWED_ORIGIN");
+            assert.equal(rep.lessons[0].technicalResult, "open_failed");
             assert.ok(rep.lessons[0].status.startsWith("Ошибка открытия"));
-            assert.equal(rep.lessons[0].scenarioAdded, false);
+            assert.equal(rep.lessons[0].scenarioPicked, false);
 
-            assert.equal(rep.lessons[1].status, "Проведён и добавлен сценарий");
-            assert.equal(rep.lessons[1].scenarioAdded, true);
+            assert.equal(rep.lessons[1].technicalResult, "timer_completed");
+            assert.equal(rep.lessons[1].scenarioPicked, true);
+
+            assert.equal(rep.lessons[2].openFailed, true);
+            assert.equal(rep.lessons[2].errorReason, "TAB_CREATE_FAILED");
+            assert.equal(rep.lessons[2].technicalResult, "open_failed");
+            assert.ok(rep.lessons[2].status.startsWith("Ошибка открытия"));
+
+            assert.equal(rep.lessons[3].technicalResult, "interrupted_unknown");
+            assert.equal(rep.lessons[3].reasonCode, "USER_STOPPED");
+
+            assert.equal(rep.lessons[1].technicalResult, "timer_completed");
+assert.equal(rep.lessons[1].scenarioPicked, true);
 
             assert.equal(rep.lessons[2].openFailed, true);
             assert.equal(rep.lessons[2].errorReason, "TAB_CREATE_FAILED");
             assert.ok(rep.lessons[2].status.startsWith("Ошибка открытия"));
 
-            assert.equal(rep.lessons[3].status, "Пропущен");
+            assert.equal(rep.lessons[3].technicalResult, "interrupted_unknown");
+            assert.equal(rep.lessons[3].reasonCode, "USER_STOPPED");
         } finally {
             ctx.cleanup();
         }

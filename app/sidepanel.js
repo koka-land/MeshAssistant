@@ -82,10 +82,24 @@ function openReportPage(reportId = null) {
 }
 
 async function refreshLastReportLink() {
-    const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
-    const reports = Array.isArray(reportHistory) ? reportHistory.slice(0, 9) : [];
-
     const countMeta = document.getElementById("reportsCountMeta");
+    let reports = [];
+    try {
+        const res = await sendMessageToBackground({ action: "reports:list" });
+        if (!res?.ok) {
+            throw new Error(res?.error || "Не удалось загрузить историю отчётов");
+        }
+        reports = Array.isArray(res.reports) ? res.reports : [];
+    } catch (err) {
+        if (countMeta) {
+            countMeta.textContent = err?.message || "Ошибка загрузки отчётов";
+        }
+        if (typeof renderReportsGrid === "function") {
+            renderReportsGrid([]);
+        }
+        return;
+    }
+
     if (countMeta) {
         if (!reports.length) {
             countMeta.textContent = "Нет сохранённых отчётов";
@@ -102,7 +116,7 @@ async function refreshLastReportLink() {
     }
 
     if (typeof renderReportsGrid === "function") {
-        renderReportsGrid(reports);
+        renderReportsGrid(reports.slice(0, 9));
     }
 }
 
@@ -963,6 +977,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         return;
     }
 
+    if (msg.type === "reports:updated") {
+        refreshLastReportLink();
+        return;
+    }
+
     if (msg.type === "page_context") {
         clearTimeout(contextRetryTimer);
         const tabUrl = msg.url || sender?.tab?.url || "";
@@ -1484,13 +1503,31 @@ document.getElementById("reportsBackBtn")?.addEventListener("click", () => {
     showDashScreen("home");
 });
 
+function showReportsOperationError(message) {
+    const countMeta = document.getElementById("reportsCountMeta");
+    if (countMeta) {
+        countMeta.textContent = `Ошибка: ${message}`;
+    }
+}
+
 async function deleteReportItem(rep) {
-    const { reportHistory = [] } = await chrome.storage.local.get("reportHistory");
-    const next = reportHistory.filter(item =>
-        rep.id ? item.id !== rep.id : item.createdAt !== rep.createdAt
-    );
-    await chrome.storage.local.set({ reportHistory: next });
-    await refreshLastReportLink();
+    if (!rep?.id) {
+        showReportsOperationError("Отсутствует ID отчёта");
+        return;
+    }
+    try {
+        const res = await sendMessageToBackground({
+            action: "reports:delete",
+            id: rep.id
+        });
+        if (!res?.ok) {
+            showReportsOperationError(res?.error || "Не удалось удалить отчёт");
+            return;
+        }
+        await refreshLastReportLink();
+    } catch (err) {
+        showReportsOperationError(err?.message || "Не удалось удалить отчёт");
+    }
 }
 
 function renderReportsGrid(reports = []) {
@@ -1512,7 +1549,16 @@ function renderReportsGrid(reports = []) {
         const timeStr = dt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const assistantId = rep.assistantId || "skills";
         const classes = rep.summary?.classes ?? 0;
-        const infoText = classes ? `Классов обработано: ${classes}` : "Готовый отчёт";
+        let infoText = "Готовый отчёт";
+        if (assistantId === "lessons" && rep.summaryStats) {
+            const st = rep.summaryStats;
+            infoText = `Таймеров: ${st.timerCompleted ?? 0} из ${st.total ?? 0}`;
+            if ((st.openFailed ?? 0) > 0) infoText += ` · ошибок: ${st.openFailed}`;
+            if ((st.interruptedUnknown ?? 0) > 0) infoText += ` · прервано: ${st.interruptedUnknown}`;
+        } else {
+            const classes = rep.summary?.classes ?? 0;
+            infoText = classes ? `Классов обработано: ${classes}` : "Готовый отчёт";
+        }
 
         const wrap = document.createElement("div");
         wrap.className = "report-row-wrap";
@@ -1565,8 +1611,16 @@ clearReportsBtn?.addEventListener("click", async () => {
         return;
     }
     resetClearReportsArm();
-    await chrome.storage.local.set({ reportHistory: [] });
-    await refreshLastReportLink();
+    try {
+        const res = await sendMessageToBackground({ action: "reports:clear" });
+        if (!res?.ok) {
+            showReportsOperationError(res?.error || "Не удалось очистить отчёты");
+            return;
+        }
+        await refreshLastReportLink();
+    } catch (err) {
+        showReportsOperationError(err?.message || "Не удалось очистить отчёты");
+    }
 });
 
 function replayMetricsGaugeAnimation(root = document.getElementById("metricsDashboardSection"), alreadyArmed = false) {
