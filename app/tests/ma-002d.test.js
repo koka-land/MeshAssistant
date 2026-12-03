@@ -1,5 +1,5 @@
 /**
- * Синтетические тесты этапа MA-002D (достоверная отчётность v2, единый владелец истории R-013, R-028 — R-032).
+ * Синтетические тесты этапа MA-002D (достоверная отчётность v2, единый владелец истории R-013, R-028 — R-037).
  * Запуск: node app/tests/ma-002d.test.js
  */
 const assert = require("node:assert/strict");
@@ -255,7 +255,7 @@ async function main() {
             assert.equal(s.skipped, 1);
             assert.equal(s.legacyUnknown, 1);
             assert.equal(s.timerCompleted + s.openFailed + s.interruptedUnknown + s.skipped + s.legacyUnknown, s.total);
-            assert.equal(s.scenarioPicked, 2); // только u1, у u2 launchOpened === false
+            assert.equal(s.scenarioPicked, 2); // R-029: u1 и u2 (подтверждённый подбор независимо от открытия вкладки)
             assert.equal(s.stopped, true);
 
             // R-028: неизвестные факты хранятся как null
@@ -489,6 +489,197 @@ async function main() {
             // Исходная запись в storage не перезаписана принудительно
             const stored = ctx.env.localStore.get("reportHistory");
             assert.equal(stored[0].schemaVersion, undefined);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 7. Фактическая очистка через reports:clear и конкурентное сохранение + очистка
+    await runTest("7. R-031/R-032: reports:clear очищает историю и сериализуется с конкурентным сохранением", async () => {
+        const ctx = loadBackground({ storageDelayMs: 10 });
+        try {
+            await ctx.dispatchMessage(
+                { action: "reports:save", report: { assistantId: "skills", summary: { classes: 1 }, items: [] } },
+                { tab: { url: "https://school.mos.ru/journal" } }
+            );
+            const clearRes = await ctx.dispatchMessage({ action: "reports:clear" });
+            assert.equal(clearRes.ok, true);
+            const afterClear = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(afterClear.reports.length, 0);
+
+            // Конкурентные save -> clear -> save сериализуются без потери последнего отчёта
+            const [s1, clr, s2] = await Promise.all([
+                ctx.dispatchMessage(
+                    { action: "reports:save", report: { assistantId: "skills", summary: { classes: 10 }, items: [] } },
+                    { tab: { url: "https://school.mos.ru/journal" } }
+                ),
+                ctx.dispatchMessage({ action: "reports:clear" }),
+                ctx.dispatchMessage(
+                    { action: "reports:save", report: { assistantId: "skills", summary: { classes: 20 }, items: [] } },
+                    { tab: { url: "https://school.mos.ru/journal" } }
+                )
+            ]);
+            assert.equal(s1.ok, true);
+            assert.equal(clr.ok, true);
+            assert.equal(s2.ok, true);
+            const finalList = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(finalList.reports.length, 1);
+            assert.equal(finalList.reports[0].summary.classes, 20);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 8. R-037: повторное сохранение удалённого финального отчёта не создаёт дубликат
+    await runTest("8. R-037: повторное сохранение удалённого финального отчёта блокируется через meshFinalizedRunIds", async () => {
+        const ctx = loadBackground();
+        try {
+            const state = {
+                runId: "run_deleted_final_1",
+                revision: 3,
+                queue: [
+                    { id: "l1", state: "timer_completed", launchOpened: true, timerCompleted: true, openFailed: false }
+                ]
+            };
+            const repId = await ctx.sandbox.saveLessonsReport(state, { stopped: false, finalized: true });
+            assert.ok(repId);
+
+            const delRes = await ctx.dispatchMessage({ action: "reports:delete", id: repId });
+            assert.equal(delRes.ok, true);
+
+            // Повторная попытка сохранить тот же runId после удаления отчёта
+            const reSaveId = await ctx.sandbox.saveLessonsReport(
+                { ...state, revision: 4 },
+                { stopped: false, finalized: true }
+            );
+            assert.equal(reSaveId, null);
+
+            const listRes = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(listRes.reports.length, 0);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 9. R-034: нормализация legacy-отчёта непосредственно из MA-002C + повреждённые элементы + стабильный ID
+    await runTest("9. R-034: нормализация отчёта формата MA-002C (legacyUnknown до technicalResult), null-элементов и стабильного ID", async () => {
+        const ma002cReport = {
+            // Без id -> проверяем стабильность детерминированного ID между вызовами и при изменении истории
+            runId: "run_ma002c_legacy",
+            assistantId: "lessons",
+            assistant: "Запуск уроков",
+            createdAt: "2026-12-03T10:00:00.000Z",
+            lessons: [
+                {
+                    className: "6-А",
+                    state: "interrupted_unknown",
+                    technicalResult: "interrupted_unknown",
+                    launchOpened: false,
+                    timerCompleted: false,
+                    legacyUnknown: true,
+                    status: "Неизвестный результат (legacy)"
+                },
+                {
+                    className: "6-Б",
+                    technicalResult: "timer_completed",
+                    // Неподтверждённые флаги -> не должны повышаться до true
+                    launchOpened: false,
+                    timerCompleted: false
+                },
+                null
+            ]
+        };
+
+        const ctx = loadBackground({ initialLocal: { reportHistory: [ma002cReport] } });
+        try {
+            const list1 = await ctx.dispatchMessage({ action: "reports:list" });
+            const list2 = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(list1.reports.length, 1);
+            assert.equal(list1.reports[0].id, list2.reports[0].id);
+
+            const rep = list1.reports[0];
+            assert.equal(rep.summaryStats.total, 3);
+            assert.equal(rep.summaryStats.legacyUnknown, 3);
+            assert.equal(rep.lessons[0].technicalResult, "legacy_unknown");
+            assert.equal(rep.lessons[0].launchOpened, null);
+            assert.equal(rep.lessons[0].timerCompleted, null);
+            assert.equal(rep.lessons[1].technicalResult, "legacy_unknown");
+            assert.equal(rep.lessons[1].launchOpened, null);
+            assert.equal(rep.lessons[1].timerCompleted, null);
+            assert.equal(rep.lessons[2].technicalResult, "legacy_unknown");
+            assert.equal(rep.lessons[2].reasonCode, "corrupted_item");
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    // 10. R-036: allowlist полей, валидация числовых полей summary, некорректный payload и отказ хранилища
+    await runTest("10. R-036: reports:save валидирует summary, применяет allowlist полей, отклоняет битый payload и обрабатывает ошибки storage", async () => {
+        const ctx = loadBackground();
+        try {
+            // Попытка передать служебные и произвольные поля -> сохраняются только разрешённые
+            const res = await ctx.dispatchMessage(
+                {
+                    action: "reports:save",
+                    report: {
+                        assistantId: "skills",
+                        runId: "injected_run",
+                        finalized: true,
+                        revision: 99,
+                        extraField: "must_be_dropped",
+                        summary: { classes: 1, success: 5, extraMetric: 42 },
+                        items: [{ student: "Петров П.", status: "success", injectedKey: "nope" }]
+                    }
+                },
+                { tab: { url: "https://school.mos.ru/journal" } }
+            );
+            assert.equal(res.ok, true);
+            assert.equal(res.report.runId, undefined);
+            assert.equal(res.report.finalized, undefined);
+            assert.equal(res.report.revision, undefined);
+            assert.equal(res.report.extraField, undefined);
+            assert.equal(res.report.summary.classes, 1);
+            assert.equal(res.report.summary.success, 5);
+            assert.equal(res.report.summary.extraMetric, undefined);
+            assert.equal(res.report.items[0].student, "Петров П.");
+            assert.equal(res.report.items[0].injectedKey, undefined);
+
+            // Нечисловое или отрицательное значение в summary -> отказ
+            const badSummaryStr = await ctx.dispatchMessage(
+                { action: "reports:save", report: { assistantId: "skills", summary: { classes: "2" }, items: [] } },
+                { tab: { url: "https://school.mos.ru/journal" } }
+            );
+            assert.equal(badSummaryStr.ok, false);
+            assert.equal(badSummaryStr.code, "INVALID_PAYLOAD");
+
+            const badSummaryNeg = await ctx.dispatchMessage(
+                { action: "reports:save", report: { assistantId: "skills", summary: { disputed: -1 }, items: [] } },
+                { tab: { url: "https://school.mos.ru/journal" } }
+            );
+            assert.equal(badSummaryNeg.ok, false);
+            assert.equal(badSummaryNeg.code, "INVALID_PAYLOAD");
+
+            // Некорректный тип items
+            const badItems = await ctx.dispatchMessage(
+                { action: "reports:save", report: { assistantId: "skills", items: "not-an-array" } },
+                { tab: { url: "https://school.mos.ru/journal" } }
+            );
+            assert.equal(badItems.ok, false);
+            assert.equal(badItems.code, "INVALID_PAYLOAD");
+
+            // Неизвестная команда reports:*
+            const unknownAction = await ctx.dispatchMessage({ action: "reports:unknown" });
+            assert.equal(unknownAction.ok, false);
+            assert.equal(unknownAction.code, "UNKNOWN_ACTION");
+
+            // Имитация отказа storage.local.get
+            ctx.env.chrome.storage.local.get = async () => {
+                throw new Error("QUOTA_BYTES exceeded");
+            };
+            const errRes = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(errRes.ok, false);
+            assert.equal(errRes.code, "STORAGE_ERROR");
+            assert.ok(errRes.error.includes("QUOTA_BYTES"));
         } finally {
             ctx.cleanup();
         }

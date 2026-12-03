@@ -2007,34 +2007,64 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    if (raw.items !== undefined && (!Array.isArray(raw.items) || raw.items.some((i) => !i || typeof i !== "object" || Array.isArray(i)))) {
-                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле items должно быть массивом объектов" });
-                        return;
-                    }
-                    if (raw.summary !== undefined && (!raw.summary || typeof raw.summary !== "object" || Array.isArray(raw.summary))) {
-                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле summary должно быть объектом" });
+                    if (raw.mode !== undefined && raw.mode !== "background" && raw.mode !== "realtime") {
+                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле mode должно быть 'background' или 'realtime'" });
                         return;
                     }
 
-                    // R-036: не принимаем служебные поля отчётов lessons от других помощников
-                    const {
-                        runId: _r,
-                        finalized: _f,
-                        revision: _rev,
-                        schemaVersion: _sv,
-                        id: _id,
-                        ...safePayload
-                    } = raw;
+                    // R-036: валидация числовых полей summary и allowlist полей
+                    const ALLOWED_SUMMARY_KEYS = ["classes", "success", "skipped", "noData", "errors", "disputed"];
+                    let cleanSummary;
+                    if (raw.summary !== undefined) {
+                        if (!raw.summary || typeof raw.summary !== "object" || Array.isArray(raw.summary)) {
+                            sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле summary должно быть объектом" });
+                            return;
+                        }
+                        cleanSummary = {};
+                        for (const key of ALLOWED_SUMMARY_KEYS) {
+                            if (raw.summary[key] !== undefined) {
+                                const val = raw.summary[key];
+                                if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
+                                    sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: `Поле summary.${key} должно быть конечным неотрицательным числом` });
+                                    return;
+                                }
+                                cleanSummary[key] = val;
+                            }
+                        }
+                    }
+
+                    // R-036: allowlist полей элементов items
+                    const ALLOWED_ITEM_KEYS = ["className", "student", "status", "avg", "absencePct", "note", "disputed"];
+                    let cleanItems;
+                    if (raw.items !== undefined) {
+                        if (!Array.isArray(raw.items) || raw.items.some((i) => !i || typeof i !== "object" || Array.isArray(i))) {
+                            sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле items должно быть массивом объектов" });
+                            return;
+                        }
+                        cleanItems = raw.items.map((item) => {
+                            const out = {};
+                            for (const key of ALLOWED_ITEM_KEYS) {
+                                if (item[key] !== undefined) {
+                                    out[key] = item[key];
+                                }
+                            }
+                            return out;
+                        });
+                    }
 
                     const saved = await withReportHistoryLock(async () => {
                         const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
                         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        // R-036: сохраняем только разрешённые поля отчёта (allowlist)
                         const entry = {
-                            ...safePayload,
                             id: generateReportId(),
                             assistantId,
                             assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
-                            createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString()
+                            createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString(),
+                            ...(raw.mode !== undefined ? { mode: raw.mode } : {}),
+                            ...(raw.stopped !== undefined ? { stopped: Boolean(raw.stopped) } : {}),
+                            ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
+                            ...(cleanItems !== undefined ? { items: cleanItems } : {})
                         };
                         history.unshift(entry);
                         if (history.length > REPORT_HISTORY_LIMIT) {
