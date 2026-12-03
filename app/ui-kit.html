@@ -6,6 +6,7 @@
     <title>KGC UI — Component Laboratory</title>
     <link rel="stylesheet" href="css/kgc-ui/kgc-ui.css">
     <link rel="stylesheet" href="css/kgc-mesh-theme.css">
+    <link rel="stylesheet" href="css/kgc-mesh-select.css">
     <link rel="stylesheet" href="css/ui-kit.css">
     <script src="js/ui-kit.js" defer></script>
 </head>
@@ -204,7 +205,17 @@
                             <option>Первый вариант</option>
                             <option>Второй вариант</option>
                             <option>Третий вариант</option>
+                            <option disabled>Недоступный вариант</option>
                         </select>
+                    </div>
+                    <div class="kgc-field">
+                        <label class="kgc-label" for="kit-period">Период (пример оформления)</label>
+                        <select class="kgc-select" id="kit-period">
+                            <option value="previous">16.10 — 15.11</option>
+                            <option value="current" selected>16.11 — 15.12 · текущий</option>
+                            <option value="next">16.12 — 15.01</option>
+                        </select>
+                        <p class="kgc-field__hint">Обычный select и выбор периода используют один профиль.</p>
                     </div>
                     <div class="kgc-field">
                         <label class="kgc-label" for="kit-select-disabled">Недоступный список</label>

@@ -7,7 +7,7 @@ KoKa · Gemini · Chat — Built together.
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
 
 - Core: `app/css/kgc-ui/kgc-ui.css` (tokens, typography, buttons, cards, badges, dividers, forms).
-- Application adapter: `app/css/kgc-mesh-theme.css` (Manrope and Mesh palette).
+- Application adapters: `app/css/kgc-mesh-theme.css` (Manrope and Mesh palette), `app/css/kgc-mesh-select.css` (shared single-choice select styling in all three themes).
 - Laboratory: `app/ui-kit.html`, `app/css/ui-kit.css`, `app/js/ui-kit.js`. Open the HTML directly in a modern browser; no login or extension APIs needed.
 - Three laboratory themes: Light, Mesh, Dark. The core itself provides Light (default) and Dark; Mesh is an application adapter.
 - The class `kgc` and `data-theme` belong on the application root. Public CSS classes and variables use `kgc-` and `--kgc-` respectively. The core must not depend on MeshAssistant-specific data, CSS, or JS.
@@ -49,3 +49,11 @@ No merge to main until review and approval.
 - Stepper buttons, email example and range output are laboratory JS only. No library JS dependency; consuming applications own interaction and validation. The range example displays a value, not actual font scaling.
 - [ ] Verify keyboard Tab/Space/arrow behavior, disabled/read-only, indeterminate checkbox, min/max stepper limits, editable input, range output and the three themes.
 - [ ] Verify forced-colors, reduced motion and narrow viewport. Review existing contrast concerns before migration.
+
+## KGC-003 follow-up / MeshAssistant select profile
+
+- Load `kgc-mesh-select.css` after the core and the theme adapter. No additional modifier or JS is needed for single-choice `select.kgc-select` controls.
+- The profile is inspired by the existing period selector in controls.css: rounded trigger and picker, softly highlighted options, selected checkmark and compact spacing. It is intentionally independent of the selected color theme.
+- Progressive enhancement: `appearance: base-select` and `::picker(select)` are supported in Chrome 135+. Older browsers and forced-colors mode retain a native dropdown. Multiple selection and listbox controls are outside the profile.
+- [ ] Check the two sample dropdowns in all themes, including keyboard focus, arrow keys, Escape, disabled options, long labels and narrow viewport. Verify native fallback on an older browser if supported.
+- Existing production controls and their JS are untouched until integration. No change to minimum browser version.
