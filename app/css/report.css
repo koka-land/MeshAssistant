@@ -938,3 +938,55 @@ html[data-style="editorial"] .report-summary.summary-cols-4 .stat-item:nth-child
         border-color: #111 !important;
     }
 }
+
+/* MA-002D: новые статусы отчёта запуска уроков */
+.ev-failed {
+    background: rgba(217, 48, 37, 0.12);
+    color: #b3261e;
+}
+.st-lesson-failed {
+    background: #d93025;
+}
+.row-lesson-failed td {
+    background: rgba(217, 48, 37, 0.04);
+}
+
+.ev-interrupted {
+    background: rgba(227, 116, 0, 0.14);
+    color: #a85200;
+}
+.st-lesson-interrupted {
+    background: #e37400;
+}
+.row-lesson-interrupted td {
+    background: rgba(227, 116, 0, 0.04);
+}
+
+.ev-legacy {
+    background: rgba(110, 118, 129, 0.14);
+    color: var(--muted, #5f6368);
+}
+.st-lesson-legacy {
+    background: #80868b;
+}
+
+[data-style="bw"] .ev-failed,
+[data-style="bw"] .ev-interrupted,
+[data-style="bw"] .ev-legacy {
+    background: transparent;
+    color: #111;
+    border: 1px solid #111;
+}
+[data-style="bw"] .row-lesson-failed td,
+[data-style="bw"] .row-lesson-interrupted td {
+    background: transparent;
+}
+
+@media print {
+    .ev-failed,
+    .ev-interrupted,
+    .ev-legacy {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+}

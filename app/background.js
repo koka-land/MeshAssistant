@@ -840,7 +840,6 @@ function mapQueueLessonToReportItem(lesson) {
         timerCompleted = false;
         reasonCode = lesson?.errorReason || "OPEN_TAB_FAILED";
     } else if (lesson?.legacyUnknown === true) {
-        // R-028: неизвестный legacy-факт -> null, а не false
         technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
         launchOpened = null;
         timerCompleted = null;
@@ -850,7 +849,6 @@ function mapQueueLessonToReportItem(lesson) {
         launchOpened = true;
         timerCompleted = true;
     } else if (state === LESSON_ITEM_STATES.STOPPED) {
-        // R-030: явная семантика прерванного пользователем элемента
         reasonCode = "USER_STOPPED";
         if (lesson?.launchOpened === true) {
             technicalResult = REPORT_RESULTS.INTERRUPTED_UNKNOWN;
@@ -878,8 +876,8 @@ function mapQueueLessonToReportItem(lesson) {
         reasonCode = lesson?.skippedReason || "";
     }
 
-    // R-029: scenarioPicked вместо scenarioAdded
-    const scenarioPicked = Boolean(lesson?.pickedBySmartPick) && launchOpened === true;
+    // R-029: подтверждённый подбор сценария не зависит от результата открытия вкладки
+    const scenarioPicked = Boolean(lesson?.pickedBySmartPick);
     const status = formatReportLessonStatus(technicalResult, { reasonCode, scenarioPicked });
 
     return {
@@ -900,56 +898,71 @@ function mapQueueLessonToReportItem(lesson) {
     };
 }
 
-function normalizeLegacyLessonItem(raw = {}) {
-    const validResults = new Set(Object.values(REPORT_RESULTS));
-    if (validResults.has(raw.technicalResult)) {
-        const scenarioPicked = Boolean(raw.scenarioPicked ?? raw.scenarioAdded);
-        const reasonCode = raw.reasonCode || raw.errorReason || "";
+function normalizeLegacyLessonItem(raw) {
+    // R-034: защита от null и повреждённых элементов
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         return {
-            ...raw,
-            launchOpened: typeof raw.launchOpened === "boolean" ? raw.launchOpened : null,
-            timerCompleted: typeof raw.timerCompleted === "boolean" ? raw.timerCompleted : null,
-            scenarioPicked,
-            ...(reasonCode ? { reasonCode } : {}),
-            status: formatReportLessonStatus(raw.technicalResult, { reasonCode, scenarioPicked })
+            startTime: "",
+            endTime: "",
+            className: "Без названия",
+            subjectName: "",
+            displayTitle: "",
+            technicalResult: REPORT_RESULTS.LEGACY_UNKNOWN,
+            launchOpened: null,
+            timerCompleted: null,
+            scenarioPicked: false,
+            scenarioTitle: "",
+            reasonCode: "corrupted_item",
+            legacyUnknown: true,
+            status: formatReportLessonStatus(REPORT_RESULTS.LEGACY_UNKNOWN)
         };
     }
 
+    const validResults = new Set(Object.values(REPORT_RESULTS));
     let technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
-    let launchOpened = typeof raw.launchOpened === "boolean" ? raw.launchOpened : null;
-    let timerCompleted = typeof raw.timerCompleted === "boolean" ? raw.timerCompleted : null;
-    let reasonCode = raw.reasonCode || raw.errorReason || "";
+    let reasonCode = raw.reasonCode || raw.errorReason || raw.interruptedReason || raw.skippedReason || "";
 
-    if (raw.openFailed === true || raw.state === LESSON_ITEM_STATES.OPEN_FAILED) {
+    // R-034: legacyUnknown проверяем ДО раннего возврата по technicalResult
+    if (raw.legacyUnknown === true || raw.interruptedReason === "legacy_unknown") {
+        technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
+        reasonCode = "legacy_unknown";
+    } else if (raw.openFailed === true || raw.state === LESSON_ITEM_STATES.OPEN_FAILED || raw.technicalResult === REPORT_RESULTS.OPEN_FAILED) {
         technicalResult = REPORT_RESULTS.OPEN_FAILED;
-        launchOpened = false;
-        timerCompleted = false;
         reasonCode = reasonCode || "OPEN_TAB_FAILED";
+    } else if (validResults.has(raw.technicalResult)) {
+        technicalResult = raw.technicalResult;
     } else if (raw.launchOpened === true && raw.timerCompleted === true) {
         technicalResult = REPORT_RESULTS.TIMER_COMPLETED;
-        launchOpened = true;
-        timerCompleted = true;
-    } else if (raw.legacyUnknown === true) {
-        technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
-        launchOpened = null;
-        timerCompleted = null;
-        reasonCode = "legacy_unknown";
     } else if (raw.state === LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN) {
         technicalResult = REPORT_RESULTS.INTERRUPTED_UNKNOWN;
         reasonCode = reasonCode || "INTERRUPTED_UNKNOWN";
     } else if (raw.state === LESSON_ITEM_STATES.SKIPPED || raw.status === "Пропущен") {
         technicalResult = REPORT_RESULTS.SKIPPED;
-        launchOpened = false;
-        timerCompleted = false;
     } else {
-        // Консервативная миграция: без явных флагов не повышаем до timer_completed
         technicalResult = REPORT_RESULTS.LEGACY_UNKNOWN;
-        launchOpened = null;
-        timerCompleted = null;
         reasonCode = "legacy_unknown";
     }
 
-    const scenarioPicked = Boolean(raw.scenarioPicked ?? raw.scenarioAdded) && launchOpened === true;
+    // R-034: строгая согласованность флагов launchOpened / timerCompleted с technicalResult
+    let launchOpened = null;
+    let timerCompleted = null;
+    if (technicalResult === REPORT_RESULTS.TIMER_COMPLETED) {
+        launchOpened = true;
+        timerCompleted = true;
+    } else if (technicalResult === REPORT_RESULTS.OPEN_FAILED || technicalResult === REPORT_RESULTS.SKIPPED) {
+        launchOpened = false;
+        timerCompleted = false;
+    } else if (technicalResult === REPORT_RESULTS.INTERRUPTED_UNKNOWN) {
+        launchOpened = typeof raw.launchOpened === "boolean" ? raw.launchOpened : null;
+        timerCompleted = raw.timerCompleted === false ? false : null;
+    } else {
+        launchOpened = null;
+        timerCompleted = null;
+    }
+
+    // R-029: scenarioPicked независимо от launchOpened
+    const scenarioPicked = Boolean(raw.scenarioPicked ?? raw.scenarioAdded ?? raw.pickedBySmartPick);
+
     return {
         startTime: raw.startTime || "",
         endTime: raw.endTime || "",
@@ -963,19 +976,30 @@ function normalizeLegacyLessonItem(raw = {}) {
         scenarioTitle: raw.scenarioTitle || "",
         ...(reasonCode ? { reasonCode } : {}),
         ...(technicalResult === REPORT_RESULTS.OPEN_FAILED ? { openFailed: true, errorReason: reasonCode } : {}),
-        ...(technicalResult === REPORT_RESULTS.LEGACY_UNKNOWN ? { legacyUnknown: true, legacyStatus: raw.status || "" } : {}),
+        ...(technicalResult === REPORT_RESULTS.LEGACY_UNKNOWN ? { legacyUnknown: true, ...(raw.status ? { legacyStatus: raw.status } : {}) } : {}),
         status: formatReportLessonStatus(technicalResult, { reasonCode, scenarioPicked })
     };
 }
 
-function normalizeReportRecord(raw) {
-    if (!raw || typeof raw !== "object") return null;
+function buildStableLegacyId(raw, fallbackIndex = 0) {
+    if (raw.id !== undefined && raw.id !== null && String(raw.id).trim()) {
+        return String(raw.id);
+    }
+    if (raw.runId) return `legacy_${String(raw.runId)}`;
+    const prefix = raw.assistantId || "report";
+    const stamp = raw.createdAt ? String(raw.createdAt) : `idx_${fallbackIndex}`;
+    return `legacy_${prefix}_${stamp}`;
+}
+
+function normalizeReportRecord(raw, fallbackIndex = 0) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const stableId = buildStableLegacyId(raw, fallbackIndex);
+
     if (raw.assistantId !== "lessons") {
-        // R-031: сохраняем собственную структуру отчётов «Учебных умений» и прочих ассистентов
         return {
             ...raw,
-            id: String(raw.id || generateReportId()),
-            createdAt: raw.createdAt || new Date().toISOString()
+            id: stableId,
+            createdAt: raw.createdAt || ""
         };
     }
 
@@ -985,7 +1009,7 @@ function normalizeReportRecord(raw) {
         ...raw,
         schemaVersion: Number(raw.schemaVersion) >= REPORT_SCHEMA_VERSION ? Number(raw.schemaVersion) : REPORT_SCHEMA_VERSION,
         legacyMigrated: !(Number(raw.schemaVersion) >= REPORT_SCHEMA_VERSION),
-        id: String(raw.id || generateReportId()),
+        id: stableId,
         lessons,
         stopped,
         summaryStats: computeLessonsSummaryStats(lessons, stopped)
@@ -1048,9 +1072,23 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
                 broadcastReportsUpdated("saved", updated.id);
                 return updated.id;
             }
+
+            // R-037: если запуск уже был финализирован (даже после удаления отчёта), не создаём дубликат
+            const finalizedIds = await readFinalizedRunIdsUnlocked();
+            if (finalizedIds.includes(runId)) {
+                return null;
+            }
         }
 
         history.unshift(report);
+        if (history.length > REPORT_HISTORY_LIMIT) {
+            const evicted = history.slice(REPORT_HISTORY_LIMIT);
+            for (const old of evicted) {
+                if (old?.runId && old.finalized === true) {
+                    await markRunIdFinalizedUnlocked(old.runId);
+                }
+            }
+        }
         await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT) });
         if (report.finalized && runId) {
             await markRunIdFinalizedUnlocked(runId);
@@ -1902,6 +1940,166 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const action = msg?.action;
 
+    if (action && action.startsWith("reports:")) {
+        (async () => {
+            try {
+                if (action === "reports:list") {
+                    const reports = await withReportHistoryLock(async () => {
+                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        return history.map((r, idx) => normalizeReportRecord(r, idx)).filter(Boolean);
+                    });
+                    sendResponse?.({ ok: true, reports });
+                    return;
+                }
+
+                if (action === "reports:get") {
+                    const targetId = String(msg.id || "");
+                    if (!targetId) {
+                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
+                        return;
+                    }
+                    const report = await withReportHistoryLock(async () => {
+                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        const idx = history.findIndex((r, i) => r && (buildStableLegacyId(r, i) === targetId || String(r.id) === targetId || (r.runId && String(r.runId) === targetId)));
+                        return idx >= 0 ? normalizeReportRecord(history[idx], idx) : null;
+                    });
+                    if (!report) {
+                        sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт не найден или был удалён" });
+                        return;
+                    }
+                    sendResponse?.({ ok: true, report });
+                    return;
+                }
+
+                if (action === "reports:save") {
+                    // R-036: проверка отправителя
+                    const senderUrl = String(sender?.url || sender?.tab?.url || "");
+                    const isAllowedSender =
+                        !sender?.tab ||
+                        senderUrl.startsWith("chrome-extension://") ||
+                        senderUrl.startsWith(`${MOS_SCHOOL_ORIGIN}/`);
+                    if (!isAllowedSender) {
+                        sendResponse?.({ ok: false, code: "UNAUTHORIZED_SENDER", error: "Недопустимый источник отчёта" });
+                        return;
+                    }
+
+                    const raw = msg.report;
+                    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Некорректные данные отчёта" });
+                        return;
+                    }
+
+                    const assistantId = typeof raw.assistantId === "string" ? raw.assistantId.trim() : "";
+                    if (!assistantId || assistantId === "lessons" || !/^[a-z0-9_-]{2,40}$/i.test(assistantId)) {
+                        sendResponse?.({ ok: false, code: "INVALID_ASSISTANT", error: "Недопустимый тип отчёта для reports:save" });
+                        return;
+                    }
+
+                    if (raw.items !== undefined && !Array.isArray(raw.items)) {
+                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле items должно быть массивом" });
+                        return;
+                    }
+                    if (raw.summary !== undefined && (!raw.summary || typeof raw.summary !== "object" || Array.isArray(raw.summary))) {
+                        sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Поле summary должно быть объектом" });
+                        return;
+                    }
+
+                    // R-036: не принимаем служебные поля отчётов lessons от других помощников
+                    const {
+                        runId: _r,
+                        finalized: _f,
+                        revision: _rev,
+                        schemaVersion: _sv,
+                        id: _id,
+                        ...safePayload
+                    } = raw;
+
+                    const saved = await withReportHistoryLock(async () => {
+                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        const entry = {
+                            ...safePayload,
+                            id: generateReportId(),
+                            assistantId,
+                            assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
+                            createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString()
+                        };
+                        history.unshift(entry);
+                        if (history.length > REPORT_HISTORY_LIMIT) {
+                            const evicted = history.slice(REPORT_HISTORY_LIMIT);
+                            for (const old of evicted) {
+                                if (old?.runId && old.finalized === true) {
+                                    await markRunIdFinalizedUnlocked(old.runId);
+                                }
+                            }
+                        }
+                        await chrome.storage.local.set({
+                            [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT)
+                        });
+                        return entry;
+                        });
+                    broadcastReportsUpdated("saved", saved.id);
+                    sendResponse?.({ ok: true, id: saved.id, report: saved });
+                    return;
+                }
+
+                if (action === "reports:delete") {
+                    const targetId = String(msg.id || "");
+                    if (!targetId) {
+                        sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
+                        return;
+                    }
+                    const result = await withReportHistoryLock(async () => {
+                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        const target = history.find((r, idx) => r && (String(r.id) === targetId || buildStableLegacyId(r, idx) === targetId));
+                        if (!target) {
+                            return { deleted: false };
+                        }
+                        if (target.runId && target.finalized === true) {
+                            await markRunIdFinalizedUnlocked(target.runId);
+                        }
+                        const next = history.filter((r) => r !== target);
+                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: next });
+                        return { deleted: true };
+                    });
+                    if (!result.deleted) {
+                        sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт уже удалён" });
+                        return;
+                    }
+                    broadcastReportsUpdated("deleted", targetId);
+                    sendResponse?.({ ok: true, deletedId: targetId });
+                    return;
+                }
+
+                if (action === "reports:clear") {
+                    await withReportHistoryLock(async () => {
+                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
+                        for (const item of history) {
+                            if (item?.runId && item.finalized === true) {
+                                await markRunIdFinalizedUnlocked(item.runId);
+                            }
+                        }
+                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: [] });
+                    });
+                    broadcastReportsUpdated("cleared", null);
+                    sendResponse?.({ ok: true });
+                    return;
+                }
+            } catch (err) {
+                sendResponse?.({
+                    ok: false,
+                    code: "STORAGE_ERROR",
+                    error: err?.message || "Ошибка работы с хранилищем отчётов"
+                });
+            }
+        })();
+        return true;
+    }
+
     if (action === "smart_pick:lesson" || msg?.type === "PICK_SCENARIO_FOR_LESSON") {
         (async () => {
             try {
@@ -2097,7 +2295,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     if (state.status === RUN_STATUSES.RUNNING && !state.paused && computeRemainingSeconds(state, now) <= 0) {
-                        // Отмечаем завершение таймера для открытого элемента, но не засчитываем в completedCount до штатного advanceLessonsQueue
                         const idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
                         const cur = state.queue[idx];
                         if (cur && cur.launchOpened === true && !cur.openFailed && !cur.timerCompleted) {
@@ -2170,7 +2367,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     const now = Date.now();
-                    // Восстановление до обработки resume: сбойный opening -> interrupted_unknown, не переоткрываем его повторно
                     state = await reconcileStateAfterRestart(state, now);
                     if (!state) {
                         sendResponse?.({ ok: false });
@@ -2184,7 +2380,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     let item = state.queue[idx];
                     let switchedItem = false;
 
-                    // R-022: проверяем актуальность расписания при resume (включая длительную паузу)
                     const pauseDurationMs = state.updatedAt ? Math.max(0, now - Number(state.updatedAt)) : 0;
                     const currentExpired = item ? isLessonExpiredBySchedule(item, now, state.createdAt) === true : false;
                     if (item && !TERMINAL_ITEM_STATES.has(item.state) && (currentExpired || (state.status === RUN_STATUSES.PAUSED && pauseDurationMs >= LONG_ABSENCE_THRESHOLD_MS))) {
@@ -2205,7 +2400,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         }
                     }
 
-                    // R-021: не уничтожаем interrupted_unknown и не переоткрываем терминальные состояния
                     if (!item || TERMINAL_ITEM_STATES.has(item.state) || item.openFailed || !item.launchOpened) {
                         const startSearchIdx = (item && TERMINAL_ITEM_STATES.has(item.state)) ? idx + 1 : idx;
                         const picked = await findNextOpenableLessonIndex(state, startSearchIdx, { allowBgTab: true, now });
@@ -2227,7 +2421,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         item.state = LESSON_ITEM_STATES.RUNNING;
                     }
 
-                    // R-024: при переходе на новый элемент не наследуем remainingSec предыдущего
                     const rem = (wasAwaitingResume || switchedItem)
                         ? durationSec
                         : Math.max(1, Math.min(durationSec, Number(state.remainingSec) || durationSec));
@@ -2271,10 +2464,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     const now = Date.now();
+                    // R-035: присваиваем USER_STOPPED соответствующим элементам
                     for (const item of state.queue) {
                         if (!item) continue;
                         if (item.state === LESSON_ITEM_STATES.OPENING) {
                             item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+                            item.interruptedReason = "USER_STOPPED";
                         } else if (
                             item.state === LESSON_ITEM_STATES.RUNNING ||
                             item.state === LESSON_ITEM_STATES.PAUSED
@@ -2282,6 +2477,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             item.state = LESSON_ITEM_STATES.STOPPED;
                         } else if (item.state === LESSON_ITEM_STATES.PENDING) {
                             item.state = LESSON_ITEM_STATES.SKIPPED;
+                            item.skippedReason = "USER_STOPPED";
                         }
                     }
 
@@ -2310,7 +2506,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     broadcastLessonsPanelUpdate({
                         type: "finish",
                         title: "Остановлено пользователем",
-                        summary: `Завершено уроков: ${completed} из ${total}`,
+                        summary: `Подтверждённых завершений таймера: ${completed} из ${total}.`,
                         isError: false,
                         isStopped: true,
                         reportId
@@ -2428,130 +2624,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         })();
         return true;
     }
-    if (action && action.startsWith("reports:")) {
-        (async () => {
-            if (action === "reports:list") {
-                const reports = await withReportHistoryLock(async () => {
-                    const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                    const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                    return history.map(normalizeReportRecord).filter(Boolean);
-                });
-                sendResponse?.({ ok: true, reports });
-                return;
-            }
 
-            if (action === "reports:get") {
-                const targetId = String(msg.id || "");
-                if (!targetId) {
-                    sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
-                    return;
-                }
-                const report = await withReportHistoryLock(async () => {
-                    const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                    const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                    const found = history.find((r) => r && (String(r.id) === targetId || (r.runId && String(r.runId) === targetId)));
-                    return found ? normalizeReportRecord(found) : null;
-                });
-                if (!report) {
-                    sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт не найден или был удалён" });
-                    return;
-                }
-                sendResponse?.({ ok: true, report });
-                return;
-            }
-
-            if (action === "reports:save") {
-                // R-031: проверка отправителя (страницы расширения или school.mos.ru)
-                const senderUrl = String(sender?.url || sender?.tab?.url || "");
-                const isAllowedSender =
-                    !sender?.tab ||
-                    senderUrl.startsWith("chrome-extension://") ||
-                    senderUrl.startsWith(`${MOS_SCHOOL_ORIGIN}/`);
-                if (!isAllowedSender) {
-                    sendResponse?.({ ok: false, code: "UNAUTHORIZED_SENDER", error: "Недопустимый источник отчёта" });
-                    return;
-                }
-
-                const raw = msg.report;
-                if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-                    sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Некорректные данные отчёта" });
-                    return;
-                }
-                const assistantId = typeof raw.assistantId === "string" ? raw.assistantId.trim() : "";
-                if (!assistantId || assistantId === "lessons") {
-                    sendResponse?.({ ok: false, code: "INVALID_ASSISTANT", error: "Недопустимый тип отчёта для reports:save" });
-                    return;
-                }
-
-                const saved = await withReportHistoryLock(async () => {
-                    const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                    const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                    const entry = {
-                        ...raw,
-                        id: generateReportId(),
-                        assistantId,
-                        assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
-                        createdAt: raw.createdAt || new Date().toISOString()
-                    };
-                    history.unshift(entry);
-                    await chrome.storage.local.set({
-                        [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT)
-                    });
-                    return entry;
-                });
-                broadcastReportsUpdated("saved", saved.id);
-                sendResponse?.({ ok: true, id: saved.id, report: saved });
-                return;
-            }
-
-            if (action === "reports:delete") {
-                const targetId = String(msg.id || "");
-                if (!targetId) {
-                    sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан ID отчёта" });
-                    return;
-                }
-                const result = await withReportHistoryLock(async () => {
-                    const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                    const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                    const target = history.find((r) => r && String(r.id) === targetId);
-                    if (!target) {
-                        return { deleted: false };
-                    }
-                    // R-032: фиксируем runId в meshFinalizedRunIds перед удалением, чтобы R-012 не сломался
-                    if (target.runId && target.finalized === true) {
-                        await markRunIdFinalizedUnlocked(target.runId);
-                    }
-                    const next = history.filter((r) => !r || String(r.id) !== targetId);
-                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: next });
-                    return { deleted: true };
-                });
-                if (!result.deleted) {
-                    sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт уже удалён" });
-                    return;
-                }
-                broadcastReportsUpdated("deleted", targetId);
-                sendResponse?.({ ok: true, deletedId: targetId });
-                return;
-            }
-
-            if (action === "reports:clear") {
-                await withReportHistoryLock(async () => {
-                    const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                    const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                    for (const item of history) {
-                        if (item?.runId && item.finalized === true) {
-                            await markRunIdFinalizedUnlocked(item.runId);
-                        }
-                    }
-                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: [] });
-                });
-                broadcastReportsUpdated("cleared", null);
-                sendResponse?.({ ok: true });
-                return;
-            }
-        })();
-        return true;
-    }
     if (msg?.target === "sidepanel") {
         chrome.runtime.sendMessage({
             ...msg,

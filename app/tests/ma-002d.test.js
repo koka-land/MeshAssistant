@@ -255,7 +255,7 @@ async function main() {
             assert.equal(s.skipped, 1);
             assert.equal(s.legacyUnknown, 1);
             assert.equal(s.timerCompleted + s.openFailed + s.interruptedUnknown + s.skipped + s.legacyUnknown, s.total);
-            assert.equal(s.scenarioPicked, 1); // только u1, у u2 launchOpened === false
+            assert.equal(s.scenarioPicked, 2); // только u1, у u2 launchOpened === false
             assert.equal(s.stopped, true);
 
             // R-028: неизвестные факты хранятся как null
