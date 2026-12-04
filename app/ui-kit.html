@@ -538,6 +538,61 @@
                 </figure>
             </div>
         </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">14. Animated Gauges</h2>
+            <p class="kgc-text kgc-text--muted">Сначала показываем базовый минимум, затем фактический показатель. Минимум — ориентир, а не достигнутый результат. Все данные условные.</p>
+            <div class="kgc-row kgc-row--between">
+                <p class="kgc-text kgc-text--sm kgc-text--muted">Анимация проигрывается один раз при первом появлении примеров.</p>
+                <button class="kgc-btn kgc-btn--outline" type="button" id="kit-gauge-replay">Повторить анимацию</button>
+            </div>
+            <div class="kgc-grid kgc-grid--stretch" id="kit-gauge-samples">
+                <figure class="kgc-card kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--warning" data-kit-gauge>
+                    <figcaption class="kgc-heading kgc-heading--md">Минимум пока не достигнут</figcaption>
+                    <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
+                        <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
+                        <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
+                        <path class="kgc-gauge__value" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 75"/>
+                        <path class="kgc-gauge__marker" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-marker-offset: -40"/>
+                        <text class="kgc-gauge__number" x="44" y="43">25%</text>
+                    </svg>
+                    <p class="kgc-text kgc-numeric">Факт: 25% · минимум 40%</p>
+                </figure>
+                <figure class="kgc-card kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--success" data-kit-gauge>
+                    <figcaption class="kgc-heading kgc-heading--md">Минимум достигнут</figcaption>
+                    <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
+                        <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
+                        <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
+                        <path class="kgc-gauge__value" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 35"/>
+                        <path class="kgc-gauge__marker" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-marker-offset: -40"/>
+                        <text class="kgc-gauge__number" x="44" y="43">65%</text>
+                    </svg>
+                    <p class="kgc-text kgc-numeric">Факт: 65% · минимум 40%</p>
+                </figure>
+                <figure class="kgc-card kgc-chart kgc-stack kgc-gap-2 kgc-gauge" data-kit-gauge>
+                    <figcaption class="kgc-heading kgc-heading--md">Нет фактических данных</figcaption>
+                    <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
+                        <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
+                        <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
+                        <path class="kgc-gauge__marker" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-marker-offset: -40"/>
+                        <text class="kgc-gauge__number" x="44" y="43">—</text>
+                    </svg>
+                    <p class="kgc-text kgc-numeric">Факт: нет данных · минимум 40%</p>
+                </figure>
+                <figure class="kgc-card kgc-chart kgc-stack kgc-gap-2 kgc-gauge" data-kit-gauge>
+                    <figcaption class="kgc-heading kgc-heading--md">Круговой вариант</figcaption>
+                    <svg class="kgc-gauge__svg" viewBox="0 0 88 88" aria-hidden="true" focusable="false">
+                        <path class="kgc-gauge__track" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100"/>
+                        <path class="kgc-gauge__target" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100" style="--kgc-gauge-offset: 60"/>
+                        <path class="kgc-gauge__value" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100" style="--kgc-gauge-offset: 35"/>
+                        <path class="kgc-gauge__marker" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100" style="--kgc-gauge-marker-offset: -40"/>
+                        <text class="kgc-gauge__number" x="44" y="49">65%</text>
+                    </svg>
+                    <p class="kgc-text kgc-numeric">Факт: 65% · минимум 40%</p>
+                </figure>
+            </div>
+            <p class="kgc-text kgc-text--sm kgc-text--muted">Полупрозрачная дуга — минимум; отметка — его граница; сплошная дуга — фактическое значение. Числа видны сразу. При отключённой анимации показано конечное состояние.</p>
+            <code class="kit-code">kgc-gauge · kgc-gauge__target · kgc-gauge__value · kgc-gauge--animate</code>
+        </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>
 </body>

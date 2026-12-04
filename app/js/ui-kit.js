@@ -118,3 +118,26 @@ function syncProgressExample() {
 }
 progressSlider.addEventListener("input", syncProgressExample);
 syncProgressExample();
+
+/* Replay an optional one-shot visual reveal. The numerical data never changes. */
+const gaugeSamples = document.getElementById("kit-gauge-samples");
+const sampleGauges = gaugeSamples.querySelectorAll("[data-kit-gauge]");
+function playGaugeSamples() {
+    sampleGauges.forEach(gauge => gauge.classList.remove("kgc-gauge--animate"));
+    // Flush removal before reapplying the animation class, including rapid replay.
+    void gaugeSamples.offsetWidth;
+    sampleGauges.forEach(gauge => gauge.classList.add("kgc-gauge--animate"));
+}
+let gaugeObserver = null;
+if ("IntersectionObserver" in window) {
+    gaugeObserver = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        gaugeObserver.disconnect();
+        playGaugeSamples();
+    }, { threshold: .1 });
+    gaugeObserver.observe(gaugeSamples);
+}
+document.getElementById("kit-gauge-replay").addEventListener("click", () => {
+    gaugeObserver?.disconnect();
+    playGaugeSamples();
+});

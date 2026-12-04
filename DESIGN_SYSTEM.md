@@ -109,3 +109,10 @@ Architecture:
 - [ ] Verify 0/42/100%, indeterminate progress, ring value, chart scale, missing vs zero, visible labels and keyboard access to values.
 - [ ] Check all three palettes, narrow and wide layouts, enlarged text, forced colors, reduced motion and accessible names. Check native progress and SVG rendering in the target Chrome version.
 - [ ] Confirm production files unchanged; visual acceptance pending.
+
+## KGC-006 follow-up / staged gauge reveal
+
+- `gauges.css`: optional `kgc-gauge--animate`, default static final state, normalized SVG paths and independent target/actual offsets (100 minus the displayed percentage). Preserve the original Mesh sequence: target .30s, actual .46s with .54s delay, original cubic-bezier easing. A visible threshold marker stays on the common scale. Text values remain visible throughout; missing actual data has no actual path.
+- Laboratory section 14 demonstrates below-minimum, above-minimum, unknown and circular variants with synthetic data. IntersectionObserver plays once on first appearance, visible Replay button restarts explicitly, without changing data. Reduced-motion disables all three animations.
+- [ ] Verify first reveal and repeated replay in all themes; compare below, above, zero, exactly at target, 100% and unknown values; check marker and forced colors. Check reduced-motion and JS-free static rendering.
+- No production metrics CSS/JS, palette, global token or dependency changes. Browser acceptance pending.

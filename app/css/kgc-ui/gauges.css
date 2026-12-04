@@ -1,0 +1,79 @@
+/* Target and measured value share the same 0–100 path.
+   Static final state is the default. Opt in to a single reveal via the modifier.
+   The target is a reference, never part of the measured value. */
+.kgc-gauge {
+    --kgc-gauge-actual: var(--kgc-primary);
+    --kgc-gauge-target-duration: .30s;
+    --kgc-gauge-actual-duration: .46s;
+    --kgc-gauge-actual-delay: .54s;
+    --kgc-gauge-ease: cubic-bezier(.22, 1, .36, 1);
+    min-width: 0;
+    text-align: center;
+}
+.kgc-gauge--success { --kgc-gauge-actual: var(--kgc-success); }
+.kgc-gauge--warning { --kgc-gauge-actual: var(--kgc-warning); }
+.kgc-gauge__svg {
+    display: block;
+    width: min(100%, 8rem);
+    height: auto;
+    margin-inline: auto;
+    overflow: visible;
+}
+.kgc-gauge__track,
+.kgc-gauge__target,
+.kgc-gauge__value,
+.kgc-gauge__marker {
+    fill: none;
+    stroke-width: 6;
+}
+.kgc-gauge__track { stroke: var(--kgc-track); }
+.kgc-gauge__target,
+.kgc-gauge__value {
+    stroke-dasharray: 100 100;
+    stroke-dashoffset: var(--kgc-gauge-offset, 100);
+}
+.kgc-gauge__target { stroke: var(--kgc-primary); opacity: .35; }
+.kgc-gauge__value { stroke: var(--kgc-gauge-actual); }
+/* A narrow threshold mark remains visible when actual overlaps the target. */
+.kgc-gauge__marker {
+    stroke: var(--kgc-text);
+    stroke-width: 9;
+    stroke-dasharray: 1 99;
+    stroke-dashoffset: var(--kgc-gauge-marker-offset, 0);
+}
+.kgc-gauge__number {
+    fill: var(--kgc-text);
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-anchor: middle;
+}
+.kgc-gauge--animate .kgc-gauge__target {
+    animation: kgc-gauge-reveal var(--kgc-gauge-target-duration) var(--kgc-gauge-ease) both;
+}
+.kgc-gauge--animate .kgc-gauge__value {
+    animation: kgc-gauge-reveal var(--kgc-gauge-actual-duration) var(--kgc-gauge-ease) var(--kgc-gauge-actual-delay) both;
+}
+.kgc-gauge--animate .kgc-gauge__marker {
+    animation: kgc-gauge-marker-in var(--kgc-tr-fast) var(--kgc-gauge-target-duration) both;
+}
+@keyframes kgc-gauge-reveal {
+    from { stroke-dashoffset: 100; }
+    to { stroke-dashoffset: var(--kgc-gauge-offset, 100); }
+}
+@keyframes kgc-gauge-marker-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .kgc-gauge--animate .kgc-gauge__target,
+    .kgc-gauge--animate .kgc-gauge__value,
+    .kgc-gauge--animate .kgc-gauge__marker { animation: none; }
+}
+@media (forced-colors: active) {
+    .kgc-gauge__track { stroke: GrayText; }
+    .kgc-gauge__target { stroke: CanvasText; opacity: .65; }
+    .kgc-gauge__value { stroke: Highlight; }
+    .kgc-gauge__marker { stroke: CanvasText; }
+    .kgc-gauge__number { fill: CanvasText; }
+}
