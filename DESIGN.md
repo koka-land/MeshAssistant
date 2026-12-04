@@ -2,7 +2,7 @@
 
 KoKa · Gemini · Chat — Built together.
 
-Status: living design standard for KGC UI v0.1.0 (prototype, through KGC-005).
+Status: living design standard for KGC UI v0.1.0 (prototype, through KGC-006).
 Scope: the reusable UI kit and its future MeshAssistant integration. This is not a claim that the existing production UI has been migrated.
 
 ## 1. Design direction
@@ -88,6 +88,7 @@ Prefer composition from existing primitives. Every public selector and token bel
 | Lists | kgc-list, plain/divided modifiers, kgc-list__title/description | Keep ordered/unordered list semantics. Use plain/divided lists for short groups with descriptions. |
 | Dialogs | kgc-dialog, wide/top/warning/danger modifiers, header/body/footer | Native modal behavior; explicit dismissal and confirmation. Base width 24rem, wide 42rem, constrained by viewport. |
 | Accordions | kgc-accordion, kgc-accordion__summary, kgc-accordion__body | Native details/summary. Use independent sections by default; exclusive groups only if useful. |
+| Progress and charts | kgc-progress, kgc-progress--lg, kgc-ring, kgc-chart and parts | Label values and units, distinguish unknown from zero, provide text equivalents. See section 7. |
 
 For modifiers use the complete CSS class name, e.g. `kgc-btn--primary` or `kgc-dialog--wide`. Consult the lab and module files for markup examples and exact supported combinations. The optional `kgc-mesh-select.css` profile is shared across Light, Mesh and Dark, with native fallback for browsers lacking customizable select support or in forced-colors mode. Do not replace native selects with custom JS widgets merely for appearance.
 
@@ -101,9 +102,11 @@ For modifiers use the complete CSS class name, e.g. `kgc-btn--primary` or `kgc-d
 - Reports: distinguish confirmed timer completion, opening failure, interrupted/unknown, skipped and legacy unknown. Scenario selection is independent of opening or timer completion. Do not label technical events as proof of completed teaching. Keep student/teacher data out of examples; use synthetic fixtures.
 - Language: use natural Russian for MeshAssistant user-facing copy. Avoid internal codes and English technical labels in user messages when a plain-language description is available.
 
-## 7. Next components (planned, not implemented)
+## 7. Progress, charts and next components
 
-KGC-006 — progress and charts: distinguish determinate from indeterminate progress; label values and units, show uncertainty and missing data, use meaningful scales and readable legends, avoid implying success from animation. Keep visualizations calm and compact, with an accessible text equivalent. Do not introduce a charting dependency or new palette without an agreed need.
+KGC-006 prototype — progress and charts: use native `progress.kgc-progress` with an associated label and visible value, omit the value attribute for unknown progress, use `kgc-progress--lg` only where a stronger hierarchy is useful. A static pattern distinguishes indeterminate progress without fabricating a percentage. `kgc-ring` shows a measured proportion (not a success claim). `kgc-chart` groups a caption, scale, bars or SVG plot, and accessible text values. Use `kgc-chart__bar--unknown` and explicit missing-data text; break line segments for missing values. Use a common zero-based scale for comparable non-negative values and label units. No charting dependency or additional palette. Geometry and text must be updated together by the application; the lab uses synthetic values only. Visual acceptance pending.
+
+The following stages remain planned, not implemented:
 
 KGC-007 — tables and print: readable numeric alignment, stable headings, accessible table semantics, clear empty states, predictable filtering. Print is a separate profile; preserve legibility and information without relying solely on color. Validate actual browser print output before migration.
 
@@ -120,5 +123,5 @@ For KoKa, Gemini and Chat (and any other contributor):
 4. Check all three palettes, narrow and wide layouts, enlarged text, long labels, native keyboard navigation, visible focus, disabled/invalid states, reduced motion and forced colors where applicable. Dialogs require explicit confirmation/cancellation, Escape, focus return and scroll checks. Print needs its own acceptance.
 5. Distinguish static checks from actual browser tests. Document unresolved limitations and obtain visual acceptance before calling a component ready for integration.
 
-Current state: KGC-004 visually accepted by KoKa. KGC-005 implemented; browser acceptance pending. No new design changes are introduced by this document.
+Current state: KGC-004 visually accepted by KoKa. KGC-005 and KGC-006 implemented; browser acceptance pending. KGC-006 component contracts are provisional until visual review.
 

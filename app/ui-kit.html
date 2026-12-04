@@ -440,6 +440,104 @@
             </div>
             <code class="kit-code">details.kgc-accordion · summary.kgc-accordion__summary · kgc-accordion__body</code>
         </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">12. Progress &amp; Indicators</h2>
+            <p class="kgc-text kgc-text--muted">Условные значения. Индикатор не подтверждает результат операции.</p>
+            <div class="kgc-grid">
+                <div class="kgc-stack kgc-gap-3">
+                    <div class="kgc-stack kgc-gap-1">
+                        <div class="kgc-row kgc-row--between">
+                            <label class="kgc-label" for="kit-progress">Прогресс (демо)</label>
+                            <output class="kgc-text kgc-numeric" id="kit-progress-value" for="kit-progress-slider">42%</output>
+                        </div>
+                        <progress class="kgc-progress kgc-progress--lg" id="kit-progress" max="100" value="42">42%</progress>
+                        <label class="kgc-label" for="kit-progress-slider">Изменить значение</label>
+                        <input class="kgc-range" type="range" id="kit-progress-slider" min="0" max="100" value="42">
+                    </div>
+                    <div class="kgc-stack kgc-gap-1">
+                        <label class="kgc-label" for="kit-progress-zero">Начальный прогресс · 0%</label>
+                        <progress class="kgc-progress" id="kit-progress-zero" max="100" value="0">0%</progress>
+                    </div>
+                    <div class="kgc-stack kgc-gap-1">
+                        <label class="kgc-label" for="kit-progress-full">Достигнут предел шкалы · 100%</label>
+                        <progress class="kgc-progress" id="kit-progress-full" max="100" value="100">100%</progress>
+                    </div>
+                    <div class="kgc-stack kgc-gap-1">
+                        <label class="kgc-label" for="kit-progress-unknown">Загрузка · прогресс неизвестен</label>
+                        <progress class="kgc-progress" id="kit-progress-unknown" max="100">Прогресс неизвестен</progress>
+                    </div>
+                    <code class="kit-code">progress.kgc-progress · kgc-progress--lg</code>
+                </div>
+                <figure class="kgc-chart kgc-stack kgc-gap-2">
+                    <figcaption class="kgc-heading kgc-heading--md">Доля заполненных полей</figcaption>
+                    <div class="kgc-ring">
+                        <svg class="kgc-ring__svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+                            <circle class="kgc-ring__track" cx="50" cy="50" r="42" pathLength="100"/>
+                            <circle class="kgc-ring__value" cx="50" cy="50" r="42" pathLength="100" stroke-dasharray="65 35" transform="rotate(-90 50 50)"/>
+                        </svg>
+                        <span class="kgc-ring__label">65%</span>
+                    </div>
+                    <p class="kgc-text kgc-text--sm kgc-text--muted">13 из 20 полей. Синтетические данные.</p>
+                    <code class="kit-code">kgc-ring · kgc-ring__track · kgc-ring__value</code>
+                </figure>
+            </div>
+        </section>
+        <section class="kit-section kgc-stack">
+            <h2 class="kgc-heading">13. Charts</h2>
+            <p class="kgc-text kgc-text--muted">Демонстрационные данные. Все значения доступны в тексте; отсутствие данных не означает ноль.</p>
+            <div class="kgc-grid kgc-grid--stretch">
+                <figure class="kgc-card kgc-chart kgc-stack">
+                    <figcaption class="kgc-heading kgc-heading--md">Количество элементов</figcaption>
+                    <p class="kgc-text kgc-text--sm kgc-text--muted">Единая шкала: 0–20 шт.</p>
+                    <ul class="kgc-chart__bars" role="list">
+                        <li class="kgc-stack kgc-gap-1">
+                            <div class="kgc-row kgc-row--between"><span class="kgc-text">Раздел А</span><span class="kgc-text kgc-numeric">16 шт.</span></div>
+                            <span class="kgc-chart__bar" style="--kgc-chart-value: 80%" aria-hidden="true"></span>
+                        </li>
+                        <li class="kgc-stack kgc-gap-1">
+                            <div class="kgc-row kgc-row--between"><span class="kgc-text">Раздел Б</span><span class="kgc-text kgc-numeric">10 шт.</span></div>
+                            <span class="kgc-chart__bar" style="--kgc-chart-value: 50%" aria-hidden="true"></span>
+                        </li>
+                        <li class="kgc-stack kgc-gap-1">
+                            <div class="kgc-row kgc-row--between"><span class="kgc-text">Раздел В</span><span class="kgc-text kgc-numeric">0 шт.</span></div>
+                            <span class="kgc-chart__bar" style="--kgc-chart-value: 0%" aria-hidden="true"></span>
+                        </li>
+                        <li class="kgc-stack kgc-gap-1">
+                            <div class="kgc-row kgc-row--between"><span class="kgc-text">Раздел Г</span><span class="kgc-text kgc-text--muted">Нет данных</span></div>
+                            <span class="kgc-chart__bar kgc-chart__bar--unknown" aria-hidden="true"></span>
+                        </li>
+                    </ul>
+                    <code class="kit-code">kgc-chart__bars · kgc-chart__bar</code>
+                </figure>
+                <figure class="kgc-card kgc-chart kgc-stack">
+                    <figcaption class="kgc-heading kgc-heading--md">Динамика за пять дней</figcaption>
+                    <p class="kgc-text kgc-text--sm kgc-text--muted">Шкала: 0–20 шт. Середина шкалы: 10 шт.</p>
+                    <svg class="kgc-chart__plot" viewBox="0 0 320 120" aria-hidden="true" focusable="false">
+                        <path class="kgc-chart__gridline" d="M 4 10 H 316 M 4 60 H 316 M 4 110 H 316"/>
+                        <path class="kgc-chart__line" d="M 4 80 L 82 50 M 238 65 L 316 30"/>
+                        <circle class="kgc-chart__point" cx="4" cy="80" r="3"/>
+                        <circle class="kgc-chart__point" cx="82" cy="50" r="3"/>
+                        <circle class="kgc-chart__point" cx="238" cy="65" r="3"/>
+                        <circle class="kgc-chart__point" cx="316" cy="30" r="3"/>
+                    </svg>
+                    <div class="kgc-chart__axis" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span></div>
+                    <p class="kgc-text kgc-text--sm kgc-text--muted">Среда: данных нет, поэтому линия прерывается.</p>
+                    <details class="kgc-accordion">
+                        <summary class="kgc-accordion__summary">Все значения</summary>
+                        <div class="kgc-accordion__body">
+                            <ul class="kgc-list kgc-list--plain" role="list">
+                                <li>Понедельник — 6 шт.</li>
+                                <li>Вторник — 12 шт.</li>
+                                <li>Среда — нет данных.</li>
+                                <li>Четверг — 9 шт.</li>
+                                <li>Пятница — 16 шт.</li>
+                            </ul>
+                        </div>
+                    </details>
+                    <code class="kit-code">kgc-chart__plot · kgc-chart__line · kgc-chart__point</code>
+                </figure>
+            </div>
+        </section>
     </main>
     <footer class="kit-footer kgc-text kgc-text--xs kgc-text--muted">KGC UI · Built together</footer>
 </body>

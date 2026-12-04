@@ -8,7 +8,7 @@ This file records technical architecture, implementation history and acceptance 
 
 A small reusable Vanilla CSS design system, developed initially beside MeshAssistant. No external dependencies and no change to the production UI in this step.
 
-- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, themes, typography, buttons, cards, badges, dividers, forms, layout, lists, dialogs, accordions).
+- Core: `app/css/kgc-ui/kgc-ui.css` (tokens, themes, typography, buttons, cards, badges, dividers, forms, layout, lists, dialogs, accordions, progress, charts).
 - Application adapters: `app/css/app-themes/mesh.css` (Manrope and Mesh palette; old path remains a compatibility import), `app/css/kgc-mesh-select.css` (shared single-choice select styling in all three themes).
 - Laboratory: `app/ui-kit.html`, `app/css/ui-kit.css`, `app/js/ui-kit.js`. Open the HTML directly in a modern browser; no login or extension APIs needed.
 - Three laboratory themes: Light, Mesh, Dark. The core itself provides Light (default) and Dark; Mesh is an application adapter.
@@ -100,3 +100,12 @@ Architecture:
 
 - Added `DESIGN.md` as the living design contract for human and AI contributors. Preserve the KGC identity; external references (including Refero Styles) are inspiration only.
 - This file remains the technical architecture and stage-by-stage record. Existing acceptance checklists are preserved. No palettes, component CSS, laboratory behavior or production files change in this documentation-only step.
+
+## KGC-006 / progress, indicators and charts
+
+- `progress.css`: labelled native progress in two thicknesses using existing spacing tokens. Explicit zero and full scale are distinct from indeterminate (no value attribute). Indeterminate uses a static pattern, no simulated percentage or added animation; forced colors restore native progress rendering.
+- `charts.css`: measured-share ring, horizontal bars with an explicit scale and unknown state, and a single-series SVG line plot with missing-data gaps. Geometry is decorative (`aria-hidden`); accessible names, numeric values and units remain in HTML. The bar's local `--kgc-chart-value` is a percentage of the shared maximum, not a raw count. Ring stroke dash values use a 100-unit path length. SVG geometry is supplied by the consuming application, not computed by CSS. Keep visual and textual data synchronized.
+- The lab adds sections 12 and 13 with synthetic data. A range input adjusts only the sample progress, not any application operation. No new palette, global design token, dependency, production code, or business logic.
+- [ ] Verify 0/42/100%, indeterminate progress, ring value, chart scale, missing vs zero, visible labels and keyboard access to values.
+- [ ] Check all three palettes, narrow and wide layouts, enlarged text, forced colors, reduced motion and accessible names. Check native progress and SVG rendering in the target Chrome version.
+- [ ] Confirm production files unchanged; visual acceptance pending.

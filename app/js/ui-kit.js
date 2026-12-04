@@ -105,3 +105,16 @@ document.querySelectorAll("[data-kit-dialog]").forEach((dialog) => {
         dialogFeedback.textContent = messages[dialog.returnValue] || messages.cancel;
     });
 });
+
+/* Manual demonstration, not an actual operation. */
+const progressSlider = document.getElementById("kit-progress-slider");
+const progressExample = document.getElementById("kit-progress");
+const progressOutput = document.getElementById("kit-progress-value");
+function syncProgressExample() {
+    const value = progressSlider.valueAsNumber;
+    progressExample.value = value;
+    progressExample.textContent = `${value}%`;
+    progressOutput.value = `${value}%`;
+}
+progressSlider.addEventListener("input", syncProgressExample);
+syncProgressExample();
