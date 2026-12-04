@@ -3,17 +3,20 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const source = fs.readFileSync(path.resolve(__dirname, "..", "background.js"), "utf8");
-const marker = "// MA-003A: pure subject/year contract. Wiring to callers is a later step.";
-const start = source.indexOf(marker);
-const end = source.indexOf("const CONTENT_SCRIPT_FILES = [", start);
-assert.ok(start >= 0 && end > start, "MA-003A contract block not found");
+const APP = path.resolve(__dirname, "..");
+const load = name => fs.readFileSync(path.join(APP, name), "utf8");
 const sandbox = vm.createContext({});
-vm.runInContext(source.slice(start, end), sandbox, {filename: "background.js:MA-003A"});
-const api = {resolveAcademicYearId: sandbox.resolveAcademicYearId, normalizeSubjectContext: sandbox.normalizeSubjectContext};
+vm.runInContext(load("js/subject-context.js"), sandbox, {filename: "subject-context.js"});
+const api = sandbox.MeshSubjectContext;
 
 function runContractTests(api, eq, report) {
     const tests = [
+        ["invalid explicit reason and class-level warning", () => {
+            eq(api.resolveAcademicYearId({explicit:"2026",profile:15}).reason,"INVALID_EXPLICIT");
+            eq(api.resolveAcademicYearId({}).reason,"MISSING_OR_INVALID_SOURCES");
+            const r=api.normalizeSubjectContext({academicYearId:15,subjectId:701,source:"explicit",classLevelId:"abc",classNumber:7});
+            eq(r.warnings,["CLASS_LEVEL_ID_INVALID"]); eq(r.context.classLevelId,null);
+        }],
         ["explicit before profile and cookie", () => {
             eq(api.resolveAcademicYearId({explicit:"15",profile:14,cookieAid:"13"}), {ok:true,academicYearId:"15",source:"explicit",warnings:["ACADEMIC_YEAR_SOURCE_MISMATCH"]});
         }],
@@ -76,3 +79,46 @@ function runContractTests(api, eq, report) {
 
 const count = runContractTests(api, (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected)), name => console.log("PASS: " + name));
 console.log("ALL " + count + " MA-003A CONTRACT TESTS PASSED");
+
+// Exercise actual content-core and read-only schedule entry points using synthetic fetches.
+async function integrationTests() {
+    const calls = [];
+    const env = vm.createContext({
+        document: { cookie: "aupd_token=test_token; profile_id=701; aid=15" },
+        window: {},
+        URL,
+        console: { log() {}, warn() {}, error() {} },
+        fetch: async (url, options) => {
+            calls.push({url: String(url), options});
+            return {ok:true, json:async () => String(url).includes("/acl/v1/sessions")
+                ? {profiles:[{id:701,type:"teacher"}]} : []};
+        }
+    });
+    vm.runInContext(load("js/subject-context.js"), env, {filename:"subject-context.js"});
+    vm.runInContext(load("js/content-core.js"), env, {filename:"content-core.js"});
+    vm.runInContext(load("js/assistants/lessons.js"), env, {filename:"lessons.js"});
+    const core = env.window.MeshCore;
+    const lessons = env.window.MeshLessons;
+    await core.apiFetch("https://school.mos.ru/synthetic");
+    assert.equal(calls.at(-1).options.headers.aid,"15");
+    env.document.cookie = "aupd_token=test_token; profile_id=701; aid=16";
+    await core.apiFetch("https://school.mos.ru/synthetic");
+    assert.equal(calls.at(-1).options.headers.aid,"16");
+    console.log("PASS: actual content API headers follow the current validated year");
+    env.document.cookie = "aupd_token=test_token; profile_id=701";
+    let n=calls.length;
+    await assert.rejects(() => core.apiFetch("https://school.mos.ru/synthetic"), e => e.code === "ACADEMIC_YEAR_MISSING");
+    assert.equal(calls.length,n);
+    assert.equal((await lessons.syncTodaySchedule()).ok,false);
+    assert.equal(calls.length,n);
+    console.log("PASS: missing year stops content and schedule requests before fetch");
+    for (const year of ["15","16"]) {
+        env.document.cookie = "aupd_token=test_token; profile_id=701; aid="+year;
+        assert.equal((await lessons.syncTodaySchedule()).ok,true);
+        assert.equal(new URL(calls.at(-1).url).searchParams.get("academic_year_id"),year);
+    }
+    assert.equal(calls.filter(c=>c.url.includes("/acl/v1/sessions")).length,2);
+    console.log("PASS: read-only schedule follows year changes without stale teacher cache");
+    console.log("ALL 3 MA-003A INTEGRATION TESTS PASSED");
+}
+integrationTests().catch(error => { console.error(error); process.exitCode = 1; });

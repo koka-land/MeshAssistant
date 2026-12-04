@@ -233,10 +233,15 @@
         return match ? decodeURIComponent(match[2]) : null;
     }
 
+    // Until the profile API schema is confirmed, use only the validated aid cookie.
+    function getAcademicYearId() {
+        return globalThis.MeshSubjectContext.requireAcademicYearId({ cookieAid: getCookie("aid") });
+    }
+
     function getApiHeaders() {
         const token = getCookie('aupd_token');
         const profileId = getCookie('profile_id');
-        const aid = getCookie('aid') || '14';
+        const aid = getAcademicYearId();
         const subsystemId = getCookie('subsystem_id') || '9';
 
         if (!token || !profileId) {
@@ -387,6 +392,7 @@
         detectJournalContext,
         reportJournalContext,
         getCookie,
+        getAcademicYearId,
         apiFetch,
         getGroupIdFromUrl,
         getElementByExactText,

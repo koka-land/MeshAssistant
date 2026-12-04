@@ -42,6 +42,7 @@
         "https://school.mos.ru/*"
       ],
       "js": [
+        "js/subject-context.js",
         "js/content-core.js",
         "js/teacher-metrics.js",
         "js/journal-static.js",

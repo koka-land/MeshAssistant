@@ -45,6 +45,7 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
     sandbox.globalThis = sandbox;
 
     vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js/subject-context.js"), "utf8"), sandbox, { filename: "subject-context.js" });
     vm.runInContext(LESSONS_SOURCE, sandbox, { filename: "lessons.js" });
 
     return {
@@ -122,7 +123,7 @@ async function main() {
         const futureEnd = new Date(nowMs + 105 * 60 * 1000).toISOString();
 
         const { MeshLessons, sentBgMessages } = loadLessons({
-            cookies: "aupd_token=test_tok",
+            cookies: "aupd_token=test_tok; aid=15",
             fetchImpl: async (url) => {
                 const u = String(url);
                 if (u.includes("/acl/v1/sessions")) {
@@ -134,6 +135,7 @@ async function main() {
                     };
                 }
                 if (u.includes("schedule_items")) {
+                    assert.equal(new URL(u).searchParams.get("academic_year_id"), "15");
                     return {
                         ok: true,
                         json: async () => ([

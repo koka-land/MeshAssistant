@@ -211,6 +211,10 @@ function loadBackground(mockOpts = {}) {
     sandbox.globalThis = sandbox;
 
     vm.createContext(sandbox);
+    sandbox.importScripts = name => {
+        assert.equal(name, "js/subject-context.js");
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", name), "utf8"), sandbox, { filename: name });
+    };
     vm.runInContext(BACKGROUND_SOURCE, sandbox, { filename: "background.js" });
 
     function dispatchMessage(msg) {

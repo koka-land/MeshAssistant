@@ -1,8 +1,6 @@
 (() => {
     if (window.MeshLessons) return;
 
-    let cachedTeacherContext = null;
-
     function getCookieValue(name) {
         const prefix = `${name}=`;
         for (const part of document.cookie.split(";")) {
@@ -15,10 +13,10 @@
     }
 
     async function resolveTeacherContext() {
-        if (cachedTeacherContext?.teacherId) {
-            return cachedTeacherContext;
-        }
-
+        // Resolve fresh identity and year; never retain an old profile or year across calls.
+        const academicYearId = globalThis.MeshSubjectContext.requireAcademicYearId({
+            cookieAid: getCookieValue("aid")
+        });
         const token = getCookieValue("aupd_token");
         const headers = {
             "accept": "application/json",
@@ -55,8 +53,14 @@
         }
 
         headers["profile-id"] = String(teacherId);
-        cachedTeacherContext = { teacherId, academicYearId: 14, headers };
-        return cachedTeacherContext;
+        // Stop if the active account or year changed during the session read.
+        const currentYear = globalThis.MeshSubjectContext.requireAcademicYearId({
+            cookieAid: getCookieValue("aid")
+        });
+        if (currentYear !== academicYearId || getCookieValue("aupd_token") !== token) {
+            throw new Error("Контекст авторизации или учебного года изменился. Обновите расписание.");
+        }
+        return { teacherId, academicYearId, headers };
     }
 
     function pad2(n) {
@@ -213,12 +217,12 @@
         };
     }
 
-    async function fetchTodaySchedule({ teacherId, academicYearId = 14, headers = {} }) {
-        const now = new Date();
+    async function fetchTodaySchedule({ teacherId, academicYearId, headers = {} }) {
+        const year = globalThis.MeshSubjectContext.requireAcademicYearId({ explicit: academicYearId });
         const { dateStr: today } = getMoscowDateParts(Date.now());
 
         const url = new URL("https://school.mos.ru/api/ej/plan/teacher/v1/schedule_items");
-        url.searchParams.set("academic_year_id", String(academicYearId));
+        url.searchParams.set("academic_year_id", year);
         url.searchParams.set("teacher_id", String(teacherId));
         url.searchParams.set("from", today);
         url.searchParams.set("to", today);

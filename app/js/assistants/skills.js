@@ -7,6 +7,7 @@
         DEFAULT_SETTINGS,
         sendPanelUpdate,
         getCookie,
+        getAcademicYearId,
         apiFetch,
         getGroupIdFromUrl,
         waitIfPaused
@@ -271,7 +272,7 @@
 
     async function fetchTeacherClasses() {
         const token = getCookie("aupd_token");
-        const aid = getCookie("aid") || "14";
+        const aid = getAcademicYearId();
         const headers = {
             "accept": "application/json",
             "x-mes-subsystem": "teacherweb"
@@ -365,7 +366,7 @@
             throw new Error("Не удалось определить ID группы класса.");
         }
 
-        const aid = getCookie('aid') || '14';
+        const aid = getAcademicYearId();
         sendPanelUpdate({ type: "progress", className: currentClassName, studentName: "Загрузка списка класса...", current: 0, total: 0 });
 
         const studentsUrl = `https://school.mos.ru/api/ej/core/teacher/v1/student_profiles?academic_year_id=${aid}&group_ids=${groupId}&with_groups=true&with_deleted=false&with_transferred=false&per_page=150&page=1`;

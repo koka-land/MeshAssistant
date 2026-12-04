@@ -1,0 +1,104 @@
+/* Shared MA-003 contract: classic content scripts and MV3 worker. No I/O. */
+(() => {
+    if (globalThis.MeshSubjectContext) return;
+
+    function normalizeMa003Id(value) {
+        if (typeof value !== "string" && typeof value !== "number") return null;
+        const raw = String(value).trim();
+        if (!/^\d+$/.test(raw)) return null;
+        const id = Number(raw);
+        return Number.isSafeInteger(id) && id > 0 ? id : null;
+    }
+
+    function normalizeAcademicYearId(value) {
+        const id = normalizeMa003Id(value);
+        // Calendar years are not confirmed academic-year IDs.
+        return id !== null && !(id >= 1900 && id <= 2199) ? String(id) : null;
+    }
+
+    function resolveAcademicYearId({ explicit, profile, cookieAid } = {}) {
+        const explicitId = normalizeAcademicYearId(explicit);
+        const profileId = normalizeAcademicYearId(profile);
+        const cookieId = normalizeAcademicYearId(cookieAid);
+        const warnings = profileId && cookieId && profileId !== cookieId
+            ? ["ACADEMIC_YEAR_SOURCE_MISMATCH"] : [];
+        // An explicitly supplied but invalid ID is a caller error, not a fallback request.
+        if (explicit !== undefined && explicit !== null && explicitId === null) {
+            return { ok: false, code: "ACADEMIC_YEAR_MISSING", reason: "INVALID_EXPLICIT", warnings };
+        }
+        for (const [academicYearId, source] of [
+            [explicitId, "explicit"], [profileId, "api_profile"], [cookieId, "cookie_aid"]
+        ]) {
+            if (academicYearId !== null) return { ok: true, academicYearId, source, warnings };
+        }
+        return { ok: false, code: "ACADEMIC_YEAR_MISSING", reason: "MISSING_OR_INVALID_SOURCES", warnings };
+    }
+
+    function normalizeSubjectContext(input) {
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+            return { ok: false, code: "SUBJECT_CONTEXT_MISSING" };
+        }
+        const academicYearId = normalizeAcademicYearId(input.academicYearId);
+        if (!academicYearId) return { ok: false, code: "ACADEMIC_YEAR_MISSING" };
+        const subjectId = normalizeMa003Id(input.subjectId);
+        const source = ["api_ktp", "api_schedule", "api_profile", "explicit"].includes(input.source)
+            ? input.source : null;
+        if (subjectId === null || source === null) {
+            return { ok: false, code: "SUBJECT_CONTEXT_MISSING" };
+        }
+        // A program status must be based on a confirmed response.
+        // Unknown, malformed or contradictory responses are never "empty".
+        let programStatus = "unknown";
+        let subjectProgramIds = [];
+        if (Array.isArray(input.subjectProgramIds)) {
+            const ids = input.subjectProgramIds.map(normalizeMa003Id);
+            if (input.programStatus === "known" && ids.length > 0 && ids.every(id => id !== null)) {
+                subjectProgramIds = [...new Set(ids)].sort((a, b) => a - b);
+                programStatus = "known";
+            } else if (input.programStatus === "empty" && ids.length === 0) {
+                programStatus = "empty";
+            }
+        }
+        const classLevelId = normalizeMa003Id(input.classLevelId);
+        const warnings = input.classLevelId != null && classLevelId === null ? ["CLASS_LEVEL_ID_INVALID"] : [];
+        const classNumber = normalizeMa003Id(input.classNumber);
+        const groupId = normalizeMa003Id(input.groupId);
+        const teacherId = normalizeMa003Id(input.teacherId);
+        return {
+            ok: true,
+            warnings,
+            context: {
+                academicYearId,
+                subjectId,
+                subjectName: typeof input.subjectName === "string" ? input.subjectName.trim() : "",
+                subjectProgramIds,
+                programStatus,
+                // Never infer the dictionary ID from the human-readable class number.
+                classLevelId,
+                classNumber,
+                groupId: groupId === null ? null : String(groupId),
+                teacherId: teacherId === null ? null : String(teacherId),
+                source
+            }
+        };
+    }
+
+    function requireAcademicYearId(sources) {
+        const result = resolveAcademicYearId(sources);
+        if (!result.ok) {
+            const error = new Error("Не удалось определить ID учебного года. Обновите страницу МЭШ.");
+            error.code = result.code;
+            error.reason = result.reason;
+            throw error;
+        }
+        return result.academicYearId;
+    }
+
+    globalThis.MeshSubjectContext = Object.freeze({
+        normalizeMa003Id,
+        normalizeAcademicYearId,
+        resolveAcademicYearId,
+        requireAcademicYearId,
+        normalizeSubjectContext
+    });
+})();
