@@ -22,7 +22,7 @@ function createHarness() {
     let listener;
 
     const hooks = {
-        afterPanel: null, wait: null, read: null,
+        afterPanel: null, wait: null, read: null, reportReply: { ok: true, id: "synthetic-report" },
         async fetch(url) {
             switch (url.pathname.split("/").at(-1)) {
             case "sessions": return response({ profiles: [{ id: 700, type: "teacher" }] });
@@ -55,7 +55,7 @@ function createHarness() {
                 async sendMessage(message, callback) {
                     traffic.push(structuredClone(message));
                     hooks.afterPanel?.(message);
-                    callback?.({ ok: true, id: "synthetic-report" });
+                    callback?.(hooks.reportReply);
                 }
             }
         },
@@ -86,13 +86,13 @@ function createHarness() {
                 action: "fetch_skills_classes", profileContext: { profileId, academicYearId: "15" }
             }, {}, resolve));
         },
-        startClasses(profileId = "901") {
+        startClasses(profileId = "901", includeSecond = true) {
             return listener({
                 action: "start",
                 profileContext: { profileId, academicYearId: "15" },
                 selectedClasses: [
                     { className: "7-A", groupIds: [21] },
-                    { className: "7-B", groupIds: [22] }
+                    ...(includeSecond ? [{ className: "7-B", groupIds: [22] }] : [])
                 ]
             }, {});
         }
@@ -137,6 +137,26 @@ const tests = [
         };
         await assert.rejects(h.processSkills(), { code: "PROFILE_CONTEXT_CHANGED" });
         assert.equal(writes(h).length, 0);
+    }],
+    ["Profile switch after the first learner write prevents a second submission", async () => {
+        const h = createHarness();
+        const original = h.hooks.fetch;
+        h.hooks.fetch = url => {
+            if (url.pathname.endsWith("/student_profiles")) {
+                return response([student, { ...student, id: 34, person_id: 45 }]);
+            }
+            if (url.pathname.endsWith("/marks")) {
+                return response([33, 34].map(id => ({
+                    student_profile_id: id, values: [{ grade: { five: 4 } }]
+                })));
+            }
+            return original(url);
+        };
+        h.hooks.read = url => {
+            if (url.pathname.endsWith("/survey")) h.changeProfile(902);
+        };
+        await assert.rejects(h.processSkills(), { code: "PROFILE_CONTEXT_CHANGED" });
+        assert.deepEqual(writes(h).map(call => JSON.parse(call.options.body).student_person_id), [44]);
     }],
     ["Controller pins one profile across classes and does not save a report under the next profile", async () => {
         const h = createHarness();
@@ -194,6 +214,20 @@ const tests = [
             assert.match(h.traffic.find(message => message.type === "error").summary, expected);
             assert.doesNotMatch(JSON.stringify([h.traffic, h.logs]), /synthetic-private|student_profiles|synthetic-token/);
         }
+    }],
+    ["Skills preserves completed writes but signals that the report failed to save", async () => {
+        const h = createHarness();
+        h.hooks.reportReply = { ok: false, code: "STORAGE_ERROR", error: privateMarker };
+        h.startClasses("901", false);
+        await tick();
+        const finish = h.traffic.find(message => message.type === "finish");
+        assert.equal(writes(h).length, 1);
+        assert.equal(h.traffic.filter(message => message.action === "reports:save").length, 1);
+        assert.equal(finish.reportErrorCode, "REPORT_STORAGE_ERROR");
+        assert.equal(finish.isError, true);
+        assert.notEqual(finish.title, "Готово!");
+        assert.match(finish.summary, /Не удалось сохранить отчёт/);
+        assert.doesNotMatch(JSON.stringify([finish, h.logs]), /synthetic-private/);
     }],
     ["Report-save messages carry the verified profile and year, with authorization kept local", async () => {
         const h = createHarness();

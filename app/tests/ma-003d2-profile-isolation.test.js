@@ -69,6 +69,7 @@ function createHarness() {
         return {
             async get(key) { return { [key]: structuredClone(map.get(key)) }; },
             async set(values) {
+                io.beforeStorageWrite?.(values);
                 for (const [key, value] of Object.entries(values)) map.set(key, structuredClone(value));
                 io.onStorageWrite?.(values);
             },
@@ -109,7 +110,7 @@ function createHarness() {
             create(options, callback) {
                 assert.equal(options.windowId, 7);
                 if (io.failOpening) {
-                    workerChrome.runtime.lastError = { message: "Synthetic create failure" };
+                    workerChrome.runtime.lastError = { message: "Synthetic create failure " + token };
                     callback();
                     delete workerChrome.runtime.lastError;
                     return;
@@ -849,12 +850,14 @@ const tests = [
     }],
     ["Routing selects the active tab and reports when its content receiver is missing", async () => {
         const h = createHarness();
+        h.tabs[0].url += "?synthetic-private-route";
         let otherReads = 0;
         h.attachContent(h.tabs[1], () => { otherReads += 1; return ok([row("Other tab")]); });
         const request = { windowId: 7, target: "content", payload: { action: "fetch_today_schedule" } };
         const unavailable = await h.send(request);
         assert.equal(unavailable.ok, false);
         assert.match(unavailable.error, /Нет связи/);
+        assert.doesNotMatch(JSON.stringify(unavailable), /synthetic-private-route/);
         assert.equal(otherReads, 0);
         h.activate(12);
         const recovered = await h.send(request);
@@ -866,6 +869,8 @@ const tests = [
         h.io.failOpening = true;
         const reply = await start(h);
         assert.equal(reply.code, "OPEN_TAB_FAILED");
+        assert.equal(reply.error, "TAB_CREATE_FAILED");
+        assert.doesNotMatch(JSON.stringify([reply, h.traffic.filter(message => message.target === "sidepanel"), [...h.local]]), /synthetic-secret/);
         assert.ok(reply.reportId);
         const page = { action: "reports:get", windowId: 7, id: reply.reportId };
         assert.equal((await h.send(page)).report.id, reply.reportId);
@@ -881,6 +886,86 @@ const tests = [
         assert.equal((await h.send(request)).code, "PROFILE_CONTEXT_CHANGED");
         const withoutSource = await h.send({ ...request, windowId: 999 });
         assert.equal(withoutSource.isSchoolMos, false);
+    }],
+    ["Report quota errors never keep a terminal lessons queue active", async () => {
+        for (const action of ["stop", "timer", "failed-start"]) {
+            const h = createHarness();
+            const old = [{ id: "legacy-unowned", assistantId: "lessons" }];
+            h.local.set("reportHistory", old);
+            let rejected = 0;
+            h.io.beforeStorageWrite = values => {
+                if (values.reportHistory) {
+                    rejected += 1;
+                    assert.ok(Array.isArray(values.meshFinalizedRunIds));
+                    throw Error("QUOTA_BYTES " + token);
+                }
+            };
+            let result;
+            if (action === "failed-start") {
+                h.io.failOpening = true;
+                result = await start(h);
+                assert.equal(result.code, "OPEN_TAB_FAILED");
+            } else {
+                const started = await h.send({
+                    action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
+                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: now + 2700000 }]
+                }, h.tabs[0]);
+                assert.equal(started.ok, true);
+                if (action === "stop") {
+                    result = await h.send({ action: "lessons_run:stop", windowId: 7 });
+                    assert.equal(result.ok, true);
+                } else {
+                    h.io.clock = now + 601000;
+                    await h.worker.tickLessonsRun();
+                }
+            }
+            const notice = h.traffic.find(message => message.reportErrorCode === "REPORT_STORAGE_ERROR");
+            assert.match(notice.summary, /Не удалось сохранить отчёт/);
+            assert.equal(notice.reportId, null);
+            if (result) {
+                assert.equal(result.reportErrorCode, "REPORT_STORAGE_ERROR");
+                assert.equal(result.reportId, null);
+            }
+            assert.equal(h.local.has(runKey), false);
+            assert.deepEqual(h.local.get("reportHistory"), old);
+            assert.equal(h.local.has("meshFinalizedRunIds"), false);
+            assert.equal(rejected, 1);
+            assert.doesNotMatch(JSON.stringify([notice, result]), /QUOTA_BYTES|synthetic-secret/);
+        }
+    }],
+    ["A profile change during final report storage withholds old run metadata", async () => {
+        for (const action of ["stop", "timer", "failed-start"]) {
+            const h = createHarness();
+            h.io.beforeStorageWrite = values => {
+                if (values.reportHistory) h.changeProfile("902");
+            };
+            let result;
+            if (action === "failed-start") {
+                h.io.failOpening = true;
+                result = await start(h);
+            } else {
+                const started = await h.send({
+                    action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
+                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: now + 2700000 }]
+                }, h.tabs[0]);
+                assert.equal(started.ok, true);
+                if (action === "stop") result = await h.send({ action: "lessons_run:stop", windowId: 7 });
+                else {
+                    h.io.clock = now + 601000;
+                    await h.worker.tickLessonsRun();
+                }
+            }
+            const stored = h.local.get("reportHistory")[0];
+            assert.equal(stored.owner.profileId, "901");
+            if (result) {
+                assert.equal(result.code, "PROFILE_CONTEXT_CHANGED");
+                assert.equal(result.reportId, undefined);
+            }
+            assert.ok(!h.traffic.some(message => message.type === "finish" || message.reportId));
+            assert.equal(h.local.has(runKey), false);
+            const view = await h.send({ action: "reports:list", windowId: 7 });
+            assert.equal(view.reports.length, 0);
+        }
     }],
     ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
         const h = createHarness();

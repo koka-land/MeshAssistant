@@ -831,6 +831,38 @@ async function main() {
         assert.equal(grids.at(-1)[0].id, "report-902");
     });
 
+    await runTest("15. Rejected report write keeps own, foreign and ownerless records intact", async () => {
+        const records = [
+            { id: "mine", owner: reportOwner, assistantId: "skills" },
+            { id: "foreign", owner: { profileId: "902", storeId: "0" }, assistantId: "skills" },
+            { id: "legacy", assistantId: "skills" }
+        ];
+        const ctx = loadBackground({ initialLocal: { reportHistory: records } });
+        try {
+            const set = ctx.env.chrome.storage.local.set;
+            ctx.env.chrome.storage.local.set = async data => {
+                if (data.reportHistory) throw Error("QUOTA_BYTES synthetic-private");
+                await set(data);
+            };
+            const payload = { action: "reports:save", report: { assistantId: "skills", items: [] } };
+            const rejected = await ctx.dispatchMessage(payload);
+            assert.equal(rejected.ok, false);
+            assert.equal(rejected.code, "STORAGE_ERROR");
+            assert.equal(rejected.id, undefined);
+            assert.doesNotMatch(JSON.stringify(rejected), /QUOTA_BYTES|synthetic-private/);
+            assert.deepEqual(ctx.env.localStore.get("reportHistory"), records);
+            assert.ok(!ctx.env.sentMessages.some(msg => msg.type === "reports:updated"));
+            assert.deepEqual(Array.from((await ctx.dispatchMessage({ action: "reports:list" })).reports, r => r.id), ["mine"]);
+            ctx.env.identity.profileId = "902";
+            assert.deepEqual(Array.from((await ctx.dispatchMessage({ action: "reports:list" })).reports, r => r.id), ["foreign"]);
+            ctx.env.chrome.storage.local.set = set;
+            assert.equal((await ctx.dispatchMessage(payload)).ok, true);
+            assert.equal(ctx.env.localStore.get("reportHistory").length, 4);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
     if (!process.exitCode) console.log("\nALL MA-002D TESTS PASSED");
 
 }

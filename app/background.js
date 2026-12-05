@@ -140,7 +140,7 @@ function sendMessageToTabOnce(tabId, payload) {
     return new Promise((resolve) => {
         chrome.tabs.sendMessage(tabId, payload, (res) => {
             if (chrome.runtime.lastError) {
-                resolve({ ok: false, lastError: chrome.runtime.lastError.message });
+                resolve({ ok: false });
                 return;
             }
             resolve({ ok: true, res });
@@ -337,14 +337,16 @@ async function readFinalizedRunIdsUnlocked() {
         : [];
 }
 
-async function markRunIdFinalizedUnlocked(runId) {
-    if (!runId) return;
-    const list = await readFinalizedRunIdsUnlocked();
-    if (list.includes(runId)) return;
-    list.unshift(runId);
-    await chrome.storage.local.set({
-        [FINALIZED_RUN_IDS_STORAGE_KEY]: list.slice(0, FINALIZED_RUN_IDS_LIMIT)
-    });
+async function prepareReportHistoryWrite(history, finalizedRunIds = []) {
+    const data = { [REPORT_HISTORY_STORAGE_KEY]: history };
+    if (finalizedRunIds.length) {
+        const ids = await readFinalizedRunIdsUnlocked();
+        for (const runId of finalizedRunIds) {
+            if (!ids.includes(runId)) ids.unshift(runId);
+        }
+        data[FINALIZED_RUN_IDS_STORAGE_KEY] = ids.slice(0, FINALIZED_RUN_IDS_LIMIT);
+    }
+    return data;
 }
 
 async function hasFinalizedReportForRun(runId) {
@@ -579,10 +581,10 @@ function removeTabSafe(tabId) {
             }
             const msg = String(chrome.runtime.lastError.message || "");
             if (/no tab with id/i.test(msg)) {
-                resolve({ status: "missing", error: msg });
+                resolve({ status: "missing" });
                 return;
             }
-            resolve({ status: "error", error: msg || "TABS_REMOVE_ERROR" });
+            resolve({ status: "error", error: "TABS_REMOVE_ERROR" });
         });
     });
 }
@@ -736,7 +738,7 @@ async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_
             url: validation.normalizedUrl, active: Boolean(active), windowId: owner.windowId
         }, (tab) => {
             if (chrome.runtime.lastError) {
-                resolve({ ok: false, error: chrome.runtime.lastError.message || "TABS_CREATE_ERROR" });
+                resolve({ ok: false, error: "TAB_CREATE_FAILED" });
                 return;
             }
             if (!tab?.id) {
@@ -1132,15 +1134,11 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
                 const existing = history[existingIdx];
                 const existingRevision = Number(existing?.revision) || 0;
                 if (existing?.finalized === true || incomingRevision <= existingRevision) {
-                    if (existing?.finalized === true) {
-                        await markRunIdFinalizedUnlocked(runId);
-                    }
                     return existing.id;
                 }
                 const updated = { ...report, id: existing.id };
                 history[existingIdx] = updated;
-                await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
-                if (updated.finalized) await markRunIdFinalizedUnlocked(runId);
+                await chrome.storage.local.set(await prepareReportHistoryWrite(history, updated.finalized ? [runId] : []));
                 broadcastReportsUpdated();
                 return updated.id;
             }
@@ -1153,17 +1151,27 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
         }
 
         history.unshift(report);
-        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
-        if (report.finalized && runId) {
-            await markRunIdFinalizedUnlocked(runId);
-        }
+        await chrome.storage.local.set(await prepareReportHistoryWrite(
+            history, report.finalized && runId ? [runId] : []
+        ));
         broadcastReportsUpdated();
         return report.id;
     });
 }
 
+const REPORT_STORAGE_NOTICE = "Не удалось сохранить отчёт в локальном хранилище.";
+
+async function trySaveFinalLessonsReport(state, options) {
+    try {
+        return { reportId: await saveLessonsReport(state, options) };
+    } catch {
+        return { reportId: null, reportErrorCode: "REPORT_STORAGE_ERROR" };
+    }
+}
+
 async function finishEntireRun(state) {
     const normalized = migrateLessonsRunState(state);
+    const initiating = normalized.owner ? await requireRunOwner(normalized.owner, normalized.runId) : null;
     const queue = normalized.queue;
     const total = queue.length;
     const conducted = queue.filter(isLessonConducted).length;
@@ -1178,7 +1186,7 @@ async function finishEntireRun(state) {
         revision: nextRevision(normalized),
         updatedAt: Date.now()
     };
-    const reportId = await saveLessonsReport(finalState, {
+    const report = await trySaveFinalLessonsReport(finalState, {
         completedCount: conducted,
         stopped: false,
         finalized: true
@@ -1201,12 +1209,13 @@ async function finishEntireRun(state) {
         summary = `Завершено по таймеру: ${conducted} из ${total} (ошибок: ${failed}, пропущено: ${skipped}, прервано: ${interrupted}).`;
     }
 
+    if (initiating) await requireRunOwner(normalized.owner, normalized.runId, undefined, initiating);
     broadcastLessonsPanelUpdate(state.owner, {
         type: "finish",
         title,
-        summary,
-        isError,
-        reportId
+        summary: report.reportErrorCode ? summary + " " + REPORT_STORAGE_NOTICE : summary,
+        isError: isError || Boolean(report.reportErrorCode),
+        ...report
     });
 }
 
@@ -2365,12 +2374,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт уже удалён" });
                         return;
                     }
-                    if (target.runId && target.finalized === true) {
-                        await assertReportsContext(context);
-                        await markRunIdFinalizedUnlocked(target.runId);
-                    }
+                    const update = await prepareReportHistoryWrite(
+                        history.filter(r => r !== target), target.runId && target.finalized === true ? [target.runId] : []
+                    );
                     await assertReportsContext(context);
-                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history.filter(r => r !== target) });
+                    await chrome.storage.local.set(update);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true, deletedId: targetId });
@@ -2379,16 +2387,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                 if (action === "reports:clear") {
                     requireInitiatingProfile(msg.profileContext, context.owner);
-                    for (const item of history.filter(record => ownsReport(record, owner))) {
-                        if (item?.runId && item.finalized === true) {
-                            await assertReportsContext(context);
-                            await markRunIdFinalizedUnlocked(item.runId);
-                        }
+                    const retained = [];
+                    const finalizedRunIds = [];
+                    for (const record of history) {
+                        if (!ownsReport(record, owner)) retained.push(record);
+                        else if (record.runId && record.finalized === true) finalizedRunIds.push(record.runId);
                     }
+                    const update = await prepareReportHistoryWrite(retained, finalizedRunIds);
                     await assertReportsContext(context);
-                    await chrome.storage.local.set({
-                        [REPORT_HISTORY_STORAGE_KEY]: history.filter(record => !ownsReport(record, owner))
-                    });
+                    await chrome.storage.local.set(update);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true });
@@ -2562,24 +2569,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             status: RUN_STATUSES.FAILED,
                             queue
                         };
-                        const reportId = await saveLessonsReport(failedState, {
+                        const report = await trySaveFinalLessonsReport(failedState, {
                             completedCount: 0,
                             stopped: false,
                             finalized: true
                         });
                         await writeLessonsRunState(null);
+                        await requireRunOwner(owner, runId, windowId, initiating);
                         broadcastLessonsPanelUpdate(owner, {
                             type: "error",
                             title: "Ошибка запуска урока",
-                            summary: `Не удалось открыть ни один сценарий (${lastOpenError}).`,
+                            summary: `Не удалось открыть ни один сценарий (${lastOpenError}).` +
+                                (report.reportErrorCode ? " " + REPORT_STORAGE_NOTICE : ""),
                             isError: true,
-                            reportId
+                            ...report
                         });
                         sendResponse?.({
                             ok: false,
                             code: "OPEN_TAB_FAILED",
                             error: lastOpenError,
-                            reportId
+                            ...report
                         });
                         return;
                     }
@@ -2821,7 +2830,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     const now = Date.now();
-                    await requireRunOwner(state.owner, state.runId, windowId);
+                    const initiating = await requireRunOwner(state.owner, state.runId, windowId);
                     // R-035: присваиваем USER_STOPPED соответствующим элементам
                     for (const item of state.queue) {
                         if (!item) continue;
@@ -2850,7 +2859,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         updatedAt: now
                     };
 
-                    const reportId = await saveLessonsReport(stoppedState, {
+                    const report = await trySaveFinalLessonsReport(stoppedState, {
                         completedCount: completed,
                         stopped: true,
                         finalized: true
@@ -2861,15 +2870,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
                     await writeLessonsRunState(null);
                     stopLessonsLoopIfIdle(false);
+                    await requireRunOwner(stoppedState.owner, stoppedState.runId, windowId, initiating);
                     broadcastLessonsPanelUpdate(stoppedState.owner, {
                         type: "finish",
                         title: "Остановлено пользователем",
-                        summary: `Подтверждённых завершений таймера: ${completed} из ${total}.`,
+                        summary: `Подтверждённых завершений таймера: ${completed} из ${total}.` +
+                            (report.reportErrorCode ? " " + REPORT_STORAGE_NOTICE : ""),
                         isError: false,
                         isStopped: true,
-                        reportId
+                        ...report
                     });
-                    sendResponse?.({ ok: true, reportId });
+                    sendResponse?.({ ok: true, ...report });
                 });
                 return;
             }
@@ -2987,7 +2998,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     ok: false,
                     isSchoolMos: true,
                     isClassJournal: false,
-                    url: tabUrl,
+                    url: "",
                     error: "Нет связи со страницей МЭШ"
                 });
                 return;

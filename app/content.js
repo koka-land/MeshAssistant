@@ -126,9 +126,10 @@
                 }
             }
 
+            let reportStorageError = false;
             if (allReportItems.length > 0) {
                 const disputedCount = allReportItems.filter(i => i.disputed).length;
-                await saveReportToHistory({
+                const result = await saveReportToHistory({
                     assistantId: assistantId || "skills",
                     createdAt: new Date().toISOString(),
                     assistant: assistant.title || assistantId,
@@ -144,13 +145,15 @@
                     },
                     items: allReportItems
                 }, context);
+                reportStorageError = !result?.ok;
             }
 
             const summaryText =
                 `Классов пройдено: ${globalStats.classes}\n` +
                 `Успешно обработано: ${globalStats.processed}\n` +
                 `Пропущено (уже стоят): ${globalStats.alreadySet}\n` +
-                `Нет данных: ${globalStats.skipped}`;
+                `Нет данных: ${globalStats.skipped}` +
+                (reportStorageError ? "\nНе удалось сохранить отчёт в локальном хранилище." : "");
 
             if (window.meshRobotStopRequested) {
                 sendPanelUpdate({
@@ -160,15 +163,17 @@
                     summary: summaryText,
                     isError: false,
                     isStopped: true,
+                    ...(reportStorageError && { reportErrorCode: "REPORT_STORAGE_ERROR" }),
                     showReload: globalStats.processed > 0
                 });
             } else {
                 sendPanelUpdate({
                     type: "finish",
                     assistantId,
-                    title: "Готово!",
+                    title: reportStorageError ? "Обработка завершена, отчёт не сохранён" : "Готово!",
                     summary: summaryText,
-                    isError: false,
+                    isError: reportStorageError,
+                    ...(reportStorageError && { reportErrorCode: "REPORT_STORAGE_ERROR" }),
                     showReload: true
                 });
             }

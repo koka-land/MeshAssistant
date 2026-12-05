@@ -610,7 +610,7 @@ assert.equal(rep.lessons[1].scenarioPicked, true);
             assert.equal(afterFail.length, 1);
             assert.equal(afterFail[0].retryCount, 1);
             assert.ok(afterFail[0].closeAt > now);
-            assert.equal(afterFail[0].lastRemoveError, "Tabs cannot be edited right now");
+            assert.equal(afterFail[0].lastRemoveError, "TABS_REMOVE_ERROR");
 
             // Повторная попытка после снятия ошибки -> вкладка успешно закрывается и удаляется из реестра
             failRemove = false;
