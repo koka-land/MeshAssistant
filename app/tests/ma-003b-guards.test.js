@@ -48,7 +48,8 @@ async function main(){
     console.log("PASS: unknown and empty program lists never query catalog");
     response={unexpected:true};
     const cache=env.createSmartPickCache();
-    await assert.rejects(()=>env.fetchKtpLessonPlans("801","15",cache,{}),/INVALID_KTP_RESPONSE/);
+    const headers=await env.getSmartPickSchoolHeaders(false);
+    await assert.rejects(()=>env.fetchKtpLessonPlans("801","15",cache,headers),/INVALID_KTP_RESPONSE/);
     assert.equal(cache.plansByGroup.size,0);
     console.log("PASS: malformed response not cached as empty");
     console.log("ALL 5 MA-003B1 GUARD TESTS PASSED");
