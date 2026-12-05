@@ -11,8 +11,12 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
+const sourceTab = { id: 901, windowId: 7, active: true, url: "https://school.mos.ru/journal" };
+const reportOwner = { profileId: "901", storeId: "0" };
+
 function createMockChrome({ initialLocal = null, storageDelayMs = 0 } = {}) {
     const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+    const identity = { profileId: "901" };
     const localStore = new Map();
     if (initialLocal && typeof initialLocal === "object") {
         for (const [k, v] of Object.entries(initialLocal)) {
@@ -94,18 +98,25 @@ function createMockChrome({ initialLocal = null, storageDelayMs = 0 } = {}) {
                 createdTabs.push(tab);
                 cb?.(tab);
             },
-            get: (_id, cb) => cb?.(null),
+            get: (id, cb) => cb?.(id === sourceTab.id ? sourceTab : null),
             remove: (_id, cb) => cb?.(),
-            query: async () => [],
+            query: async () => [sourceTab],
             onActivated: { addListener: (fn) => listeners.onActivated.push(fn) },
             onUpdated: { addListener: (fn) => listeners.onUpdated.push(fn) },
             onRemoved: { addListener: (fn) => listeners.onRemoved.push(fn) }
         },
-        cookies: { get: (_details, cb) => cb?.(null) },
+        cookies: {
+            getAllCookieStores: async () => [{ id: "0", tabIds: [sourceTab.id] }],
+            get: ({ name, url }, cb) => {
+                const profileId = url === sourceTab.url ? (identity.documentProfile ?? identity.profileId) : identity.profileId;
+                const value = { aupd_token: "synthetic-token", profile_id: profileId, aid: "15" }[name];
+                cb(value ? { value, storeId: "0" } : null);
+            }
+        },
         sidePanel: { setPanelBehavior: async () => {} }
     };
 
-    return { chrome, localStore, createdTabs, sentMessages, listeners };
+    return { chrome, localStore, createdTabs, sentMessages, listeners, identity };
 }
 
 function loadBackground(mockOpts = {}) {
@@ -154,7 +165,16 @@ function loadBackground(mockOpts = {}) {
                     resolve(res);
                 }
             };
-            const isAsync = handler(msg, sender, done);
+            const startingSave = msg.action === "reports:save";
+            const actualSender = startingSave
+                ? { frameId: 0, ...sender, tab: { ...sourceTab, ...sender.tab } }
+                : sender;
+            const payload = {
+                windowId: 7,
+                profileContext: { profileId: env.identity.profileId, academicYearId: "15" },
+                ...msg
+            };
+            const isAsync = handler(payload, actualSender, done);
             if (!isAsync) done(undefined);
         });
     }
@@ -184,6 +204,7 @@ async function main() {
         const ctx = loadBackground();
         try {
             const state = {
+                owner: reportOwner,
                 runId: "run_v2_all_outcomes",
                 revision: 4,
                 status: "stopped",
@@ -327,7 +348,7 @@ async function main() {
     });
 
     // 3. R-031: Лимит истории — 50 записей, уникальные стабильные ID
-    await runTest("3. R-031: лимит истории reportHistory ограничен 50 записями с уникальными ID", async () => {
+    await runTest("3. R-031: выдача ограничена 50 записями без удаления хранимой истории", async () => {
         const ctx = loadBackground();
         try {
             const ids = new Set();
@@ -348,6 +369,7 @@ async function main() {
             assert.equal(listRes.reports.length, 50);
             assert.equal(listRes.reports[0].summary.classes, 55);
             assert.equal(listRes.reports[49].summary.classes, 6);
+            assert.equal(ctx.env.localStore.get("reportHistory").length, 55);
         } finally {
             ctx.cleanup();
         }
@@ -402,6 +424,7 @@ async function main() {
                     {
                         schemaVersion: 2,
                         id: "rep_fin_1",
+                        owner: reportOwner,
                         runId,
                         revision: 5,
                         finalized: true,
@@ -454,6 +477,7 @@ async function main() {
     // 6. Совместимость со старыми отчётами v1 (консервативная нормализация без ложного повышения статуса)
     await runTest("6. Совместимость со старыми отчётами v1: консервативная нормализация без перезаписи хранилища", async () => {
         const rawV1 = {
+            owner: reportOwner,
             id: "1700000000000",
             assistantId: "lessons",
             assistant: "Запуск уроков",
@@ -539,6 +563,7 @@ async function main() {
         const ctx = loadBackground();
         try {
             const state = {
+                owner: reportOwner,
                 runId: "run_deleted_final_1",
                 revision: 3,
                 queue: [
@@ -568,6 +593,7 @@ async function main() {
     // 9. R-034: нормализация legacy-отчёта непосредственно из MA-002C + повреждённые элементы + стабильный ID
     await runTest("9. R-034: нормализация отчёта формата MA-002C (legacyUnknown до technicalResult), null-элементов и стабильного ID", async () => {
         const ma002cReport = {
+            owner: reportOwner,
             // Без id -> проверяем стабильность детерминированного ID между вызовами и при изменении истории
             runId: "run_ma002c_legacy",
             assistantId: "lessons",
@@ -683,15 +709,130 @@ async function main() {
             const errRes = await ctx.dispatchMessage({ action: "reports:list" });
             assert.equal(errRes.ok, false);
             assert.equal(errRes.code, "STORAGE_ERROR");
-            assert.ok(errRes.error.includes("QUOTA_BYTES"));
+            assert.ok(!errRes.error.includes("QUOTA_BYTES"));
         } finally {
             ctx.cleanup();
         }
     });
 
-    if (!process.exitCode) {
-        console.log("\nALL MA-002D TESTS PASSED");
-    }
+    await runTest("11. Per-profile history excludes old and foreign data from reads, delete and clear", async () => {
+        const old = { id: "legacy-unowned", assistantId: "skills", items: [{ student: "Synthetic legacy" }] };
+        const ctx = loadBackground({ initialLocal: { reportHistory: [old] } });
+        try {
+            const save = student => ctx.dispatchMessage({
+                action: "reports:save", report: { assistantId: "skills", items: [{ student }] }
+            });
+            const a = await save("Synthetic first");
+            assert.equal(a.ok, true);
+            assert.equal(a.report.owner, undefined);
+            ctx.env.identity.profileId = "902";
+            const b = await save("Synthetic second");
+            assert.equal(b.ok, true);
+            const list = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.deepEqual(Array.from(list.reports, report => report.id), [b.id]);
+            for (const id of [a.id, old.id]) {
+                assert.equal((await ctx.dispatchMessage({ action: "reports:get", id })).code, "REPORT_NOT_FOUND");
+                assert.equal((await ctx.dispatchMessage({ action: "reports:delete", id })).code, "REPORT_NOT_FOUND");
+            }
+            const staleClear = await ctx.dispatchMessage({
+                action: "reports:clear", profileContext: { profileId: "901", academicYearId: "15" }
+            });
+            assert.equal(staleClear.code, "PROFILE_CONTEXT_CHANGED");
+            assert.equal((await ctx.dispatchMessage({ action: "reports:clear" })).ok, true);
+            const stored = ctx.env.localStore.get("reportHistory");
+            assert.deepEqual(stored.map(report => report.id), [a.id, old.id]);
+            assert.deepEqual(stored[1], old);
+            ctx.env.identity.profileId = "901";
+            assert.equal((await ctx.dispatchMessage({ action: "reports:get", id: a.id })).report.items[0].student,
+                "Synthetic first");
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    await runTest("12. Report responses are withheld after a profile change during storage reads", async () => {
+        const ctx = loadBackground();
+        try {
+            const save = await ctx.dispatchMessage({
+                action: "reports:save", report: { assistantId: "skills", items: [{ student: "Synthetic first" }] }
+            });
+            assert.equal(save.ok, true);
+            const read = ctx.env.chrome.storage.local.get;
+            ctx.env.chrome.storage.local.get = async keys => {
+                const result = await read(keys);
+                if (keys === "reportHistory") ctx.env.identity.profileId = "902";
+                return result;
+            };
+            const reply = await ctx.dispatchMessage({ action: "reports:get", id: save.id });
+            assert.equal(reply.code, "PROFILE_CONTEXT_CHANGED");
+            assert.equal(reply.report, undefined);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    await runTest("13. Report history refuses disagreement between root and selected document cookies", async () => {
+        const ctx = loadBackground();
+        try {
+            const saved = await ctx.dispatchMessage({
+                action: "reports:save", report: { assistantId: "skills", items: [{ student: "Synthetic first" }] }
+            });
+            assert.equal(saved.ok, true);
+            ctx.env.identity.documentProfile = "902";
+            const listed = await ctx.dispatchMessage({ action: "reports:list" });
+            assert.equal(listed.code, "PROFILE_CONTEXT_CHANGED");
+            assert.equal(listed.reports, undefined);
+            assert.equal((await ctx.dispatchMessage({ action: "reports:get", id: saved.id })).report, undefined);
+            assert.equal(ctx.env.localStore.get("reportHistory").length, 1);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    await runTest("14. Side panel requires a new confirmation after the report profile changes", async () => {
+        const source = fs.readFileSync(path.resolve(__dirname, "..", "sidepanel.js"), "utf8");
+        const actions = [];
+        const grids = [];
+        let account = { profileId: "901", academicYearId: "15" };
+        let click;
+        let transport = async message => {
+            actions.push(message);
+            return { ok: true, profileContext: account, reports: [{ id: "report-" + account.profileId }] };
+        };
+        const env = vm.createContext({
+            clearReportsBtn: { addEventListener(_type, callback) { click = callback; } },
+            document: { getElementById() { return null; } },
+            renderReportsGrid(reports) { grids.push(reports); },
+            sendMessageToBackground(message) { return transport(message); },
+            setTimeout() { return 1; }, clearTimeout() {}
+        });
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js/subject-context.js"), "utf8"), env);
+        vm.runInContext("let clearReportsArmed = null; let clearReportsTimer = null;\n" +
+            source.slice(source.indexOf("let reportsRequest"), source.indexOf("async function refreshSchoolRulesUI")) +
+            source.slice(source.indexOf("function resetClearReportsArm"), source.indexOf("function replayMetricsGaugeAnimation")), env);
+        await env.refreshLastReportLink();
+        await click();
+        account = { profileId: "902", academicYearId: "15" };
+        await env.refreshLastReportLink();
+        await click();
+        assert.equal(actions.filter(message => message.action === "reports:clear").length, 0);
+        await click();
+        assert.equal(actions.find(message => message.action === "reports:clear").profileContext.profileId, "902");
+
+        let release;
+        const old = new Promise(resolve => { release = resolve; });
+        const ordinary = transport;
+        transport = () => old;
+        const pending = env.refreshLastReportLink();
+        transport = ordinary;
+        await env.refreshLastReportLink();
+        release({ ok: true, profileContext: { profileId: "901", academicYearId: "15" }, reports: [{ id: "late-old" }] });
+        await pending;
+        assert.equal(grids.at(-1)[0].id, "report-902");
+    });
+
+    if (!process.exitCode) console.log("\nALL MA-002D TESTS PASSED");
+
 }
 
 main();

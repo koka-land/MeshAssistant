@@ -108,6 +108,12 @@ function createHarness() {
             get(id, callback) { callback(tabs.find(tab => tab.id === id)); },
             create(options, callback) {
                 assert.equal(options.windowId, 7);
+                if (io.failOpening) {
+                    workerChrome.runtime.lastError = { message: "Synthetic create failure" };
+                    callback();
+                    delete workerChrome.runtime.lastError;
+                    return;
+                }
                 created.push(structuredClone(options));
                 io.onCreateTab?.();
                 callback({ id: 100 + created.length });
@@ -854,6 +860,27 @@ const tests = [
         const recovered = await h.send(request);
         assert.equal(recovered.ok, true);
         assert.equal(otherReads, 1);
+    }],
+    ["An all-failed lessons report is readable only by the verified owner", async () => {
+        const h = createHarness();
+        h.io.failOpening = true;
+        const reply = await start(h);
+        assert.equal(reply.code, "OPEN_TAB_FAILED");
+        assert.ok(reply.reportId);
+        const page = { action: "reports:get", windowId: 7, id: reply.reportId };
+        assert.equal((await h.send(page)).report.id, reply.reportId);
+        h.changeProfile("902");
+        assert.equal((await h.send(page)).code, "REPORT_NOT_FOUND");
+    }],
+    ["Skills start refuses a different profile or missing source window before forwarding", async () => {
+        const h = createHarness();
+        const request = { target: "content", windowId: 7, payload: {
+            action: "start", profileContext, selectedClasses: [{ groupIds: [21] }]
+        } };
+        h.changeProfile("902");
+        assert.equal((await h.send(request)).code, "PROFILE_CONTEXT_CHANGED");
+        const withoutSource = await h.send({ ...request, windowId: 999 });
+        assert.equal(withoutSource.isSchoolMos, false);
     }],
     ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
         const h = createHarness();

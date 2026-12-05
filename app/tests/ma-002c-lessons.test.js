@@ -41,7 +41,6 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
         Date: TestDate,
         chrome,
         URL,
-        Date,
         Map,
         Set,
         Promise,

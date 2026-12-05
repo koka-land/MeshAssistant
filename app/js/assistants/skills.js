@@ -7,7 +7,8 @@
         DEFAULT_SETTINGS,
         sendPanelUpdate,
         getCookie,
-        getAcademicYearId,
+        captureApiContext,
+        assertApiContext,
         apiFetch,
         getGroupIdFromUrl,
         waitIfPaused
@@ -270,9 +271,10 @@
         return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
     }
 
-    async function fetchTeacherClasses() {
+    async function fetchTeacherClasses(context) {
+        assertApiContext(context);
         const token = getCookie("aupd_token");
-        const aid = getAcademicYearId();
+        const aid = context.profileContext.academicYearId;
         const headers = {
             "accept": "application/json",
             "x-mes-subsystem": "teacherweb"
@@ -292,15 +294,18 @@
             });
             if (sessionRes.ok) {
                 const session = await sessionRes.json();
-                const teacherProfile =
-                    session?.profiles?.find(p => p.type === "teacher" || p.role === "teacher") ||
-                    session?.profiles?.[0];
-                teacherId = teacherProfile?.id || session?.profile_id || session?.id || null;
+                const profiles = Array.isArray(session?.profiles)
+                    ? session.profiles.filter(profile => profile?.type === "teacher" || profile?.role === "teacher")
+                    : [];
+                if (profiles.length === 1) {
+                    teacherId = globalThis.MeshSubjectContext.normalizeMa003Id(profiles[0].id);
+                }
             }
-        } catch (err) {
-            console.warn("[МЭШ Ассистент] Не удалось получить сессию для списка классов:", err);
+        } catch {
+            console.warn("[МЭШ Ассистент] Не удалось получить сессию для списка классов.");
         }
 
+        assertApiContext(context);
         if (!teacherId) {
             throw new Error("Не удалось определить ID учителя. Обновите страницу МЭШ.");
         }
@@ -333,6 +338,7 @@
         }
 
         const data = await res.json();
+        assertApiContext(context);
         const items = Array.isArray(data) ? data : (data.items || data.data || []);
 
         const byClass = new Map();
@@ -359,18 +365,23 @@
         );
     }
 
-    async function processClassAPI(forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null) {
+    async function processClassAPI(
+        forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null,
+        context = captureApiContext()
+    ) {
+        const assertContext = () => assertApiContext(context);
+        assertContext();
         const items = [];
         const groupId = explicitGroupId || getGroupIdFromUrl();
         if (!groupId) {
             throw new Error("Не удалось определить ID группы класса.");
         }
 
-        const aid = getAcademicYearId();
+        const aid = context.profileContext.academicYearId;
         sendPanelUpdate({ type: "progress", className: currentClassName, studentName: "Загрузка списка класса...", current: 0, total: 0 });
 
         const studentsUrl = `https://school.mos.ru/api/ej/core/teacher/v1/student_profiles?academic_year_id=${aid}&group_ids=${groupId}&with_groups=true&with_deleted=false&with_transferred=false&per_page=150&page=1`;
-        const students = await apiFetch(studentsUrl);
+        const students = await apiFetch(studentsUrl, {}, context);
 
         if (!Array.isArray(students) || students.length === 0) {
             return { processed: 0, alreadySet: 0, skipped: 0, aborted: false, items };
@@ -395,9 +406,9 @@
         const controlFormsUrl = `https://school.mos.ru/api/ej/core/teacher/v1/control_forms?academic_year_id=${aid}&school_id=${schoolId}&subject_id=${subjectId}&with_grade_system=true&with_deleted=false&education_level_id=${educationLevelId}&page=1&per_page=1000`;
 
         const [marks, attendances, controlForms] = await Promise.all([
-            apiFetch(marksUrl),
-            apiFetch(attendancesUrl),
-            apiFetch(controlFormsUrl)
+            apiFetch(marksUrl, {}, context),
+            apiFetch(attendancesUrl, {}, context),
+            apiFetch(controlFormsUrl, {}, context)
         ]);
 
         const hwControlFormIds = new Set();
@@ -419,7 +430,7 @@
         let skippedCount = 0;
 
         for (let i = 0; i < students.length; i++) {
-            await waitIfPaused();
+            await waitIfPaused(assertContext);
             if (window.meshRobotStopRequested) {
                 return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
             }
@@ -440,7 +451,7 @@
                 continue;
             }
 
-            const periodsData = await apiFetch(`https://school.mos.ru/api/soft_skills/v1/periods?student_person_id=${student.person_id}`);
+            const periodsData = await apiFetch(`https://school.mos.ru/api/soft_skills/v1/periods?student_person_id=${student.person_id}`, {}, context);
             const currentPeriod = (periodsData.periods || []).find(p => p.is_current);
 
             if (!currentPeriod) {
@@ -522,7 +533,7 @@
                     period_id: currentPeriod.period_id,
                     answers
                 })
-            });
+            }, context);
 
             const check = buildStudentNoteAndDispute(studentStats, settings);
             items.push({
@@ -535,10 +546,9 @@
                 note: check.note
             });
 
-            console.log(`[МЭШ Ассистент] Выставлено: ${studentName} (ср. ${average.toFixed(2)}, пропуски ${(absenceRatio * 100).toFixed(0)}%)`);
             processedCount++;
             await delay(250);
-            await waitIfPaused();
+            await waitIfPaused(assertContext);
             if (window.meshRobotStopRequested) {
                 return { processed: processedCount, alreadySet: alreadySetCount, skipped: skippedCount, aborted: true, items };
             }

@@ -25,6 +25,12 @@
         };
     }
 
+    function sameProfileContext(left, right) {
+        const a = normalizeProfileContext(left);
+        const b = normalizeProfileContext(right);
+        return Boolean(a && b && a.profileId === b.profileId && a.academicYearId === b.academicYearId);
+    }
+
     function resolveAcademicYearId({ explicit, profile, cookieAid } = {}) {
         const explicitId = normalizeAcademicYearId(explicit);
         const profileId = normalizeAcademicYearId(profile);
@@ -142,6 +148,7 @@
         normalizeMa003Id,
         normalizeAcademicYearId,
         normalizeProfileContext,
+        sameProfileContext,
         resolveAcademicYearId,
         requireAcademicYearId,
         normalizeSubjectContext,

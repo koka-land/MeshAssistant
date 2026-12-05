@@ -1055,14 +1055,46 @@ function normalizeReportRecord(raw, fallbackIndex = 0) {
     };
 }
 
-function broadcastReportsUpdated(reason = "changed", reportId = null) {
+function reportOwner(context) {
+    return { profileId: context.profileId, storeId: context.storeId };
+}
+
+function ownsReport(report, owner) {
+    return report?.owner?.profileId === owner.profileId && report.owner.storeId === owner.storeId;
+}
+
+function publicReport(record, index) {
+    const { owner, ...report } = normalizeReportRecord(record, index);
+    return report;
+}
+
+async function readReportsContext(action, msg, sender) {
+    if (action === "reports:save") {
+        if (sender?.frameId !== 0 || !sender.tab?.url?.startsWith(MOS_SCHOOL_ORIGIN + "/")) {
+            throw smartPickReadError("UNAUTHORIZED_SENDER");
+        }
+        const context = await readLessonTabContext(sender.tab);
+        requireInitiatingProfile(msg.profileContext, context.owner);
+        return context;
+    }
+    const windowId = sender?.tab?.windowId ?? msg.windowId;
+    if (!Number.isInteger(windowId)) throw smartPickReadError("PROFILE_CONTEXT_MISSING");
+    const tab = await findSchoolMosTab(windowId, { requireWindow: true });
+    const context = await readLessonTabContext(tab);
+    return { ...context, requireSelectedTab: true };
+}
+
+async function assertReportsContext(context) {
+    if (context.requireSelectedTab) {
+        const tab = await findSchoolMosTab(context.owner.windowId, { requireWindow: true });
+        if (tab?.id !== context.owner.tabId) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+    }
+    await assertLessonTabContext(context);
+}
+
+function broadcastReportsUpdated() {
     try {
-        chrome.runtime.sendMessage({
-            target: "sidepanel",
-            type: "reports:updated",
-            reason,
-            reportId
-        }).catch(() => {});
+        chrome.runtime.sendMessage({ target: "sidepanel", type: "reports:updated" }).catch(() => {});
     } catch {}
 }
 
@@ -1081,6 +1113,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
         runId,
         revision: incomingRevision,
         finalized: Boolean(finalized),
+        ...(normalizedState.owner && { owner: reportOwner(normalizedState.owner) }),
         assistantId: "lessons",
         assistant: "Запуск уроков",
         createdAt: new Date().toISOString(),
@@ -1106,9 +1139,9 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
                 }
                 const updated = { ...report, id: existing.id };
                 history[existingIdx] = updated;
-                await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT) });
+                await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
                 if (updated.finalized) await markRunIdFinalizedUnlocked(runId);
-                broadcastReportsUpdated("saved", updated.id);
+                broadcastReportsUpdated();
                 return updated.id;
             }
 
@@ -1120,19 +1153,11 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
         }
 
         history.unshift(report);
-        if (history.length > REPORT_HISTORY_LIMIT) {
-            const evicted = history.slice(REPORT_HISTORY_LIMIT);
-            for (const old of evicted) {
-                if (old?.runId && old.finalized === true) {
-                    await markRunIdFinalizedUnlocked(old.runId);
-                }
-            }
-        }
-        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT) });
+        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
         if (report.finalized && runId) {
             await markRunIdFinalizedUnlocked(runId);
         }
-        broadcastReportsUpdated("saved", report.id);
+        broadcastReportsUpdated();
         return report.id;
     });
 }
@@ -1525,7 +1550,10 @@ async function readLessonTabContext(tab) {
     }
 
     const headers = await getSmartPickSchoolHeaders(false, store.id);
-    if (lessonContextRevision !== revision || !defaultToken.value ||
+    const documentHeaders = tab.url === MOS_SCHOOL_ORIGIN || tab.url === MOS_SCHOOL_ORIGIN + "/"
+        ? headers : await getSmartPickSchoolHeaders(false, store.id, tab.url);
+    if (lessonContextRevision !== revision || Object.keys(headers).some(key => documentHeaders[key] !== headers[key]) ||
+        !defaultToken.value ||
         headers.Authorization !== "Bearer " + decodeURIComponent(defaultToken.value)) {
         throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
     }
@@ -1595,12 +1623,12 @@ async function requireRunOwner(owner, runId, windowId, initiating) {
     }
 }
 
-async function getSmartPickSchoolHeaders(includeJson = false, storeId) {
+async function getSmartPickSchoolHeaders(includeJson = false, storeId, url = MOS_SCHOOL_ORIGIN) {
     const [token, profileId, aid, subsystemId] = await Promise.all([
-        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "aupd_token", storeId),
-        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "profile_id", storeId),
-        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "aid", storeId),
-        getSmartPickCookie(MOS_SCHOOL_ORIGIN, "subsystem_id", storeId)
+        getSmartPickCookie(url, "aupd_token", storeId),
+        getSmartPickCookie(url, "profile_id", storeId),
+        getSmartPickCookie(url, "aid", storeId),
+        getSmartPickCookie(url, "subsystem_id", storeId)
     ]);
     const year = globalThis.MeshSubjectContext.requireAcademicYearId({ cookieAid: aid });
     if (!token || !globalThis.MeshSubjectContext.normalizeMa003Id(profileId)) {
@@ -1628,13 +1656,20 @@ function smartPickReadError(code) {
     return error;
 }
 
+async function assertLessonTabContext(expected) {
+    const current = await readOwnedLessonContext(expected.owner);
+    if (current.revision !== expected.revision || Object.keys(expected.headers).some(key =>
+        current.headers[key] !== expected.headers[key]
+    )) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+}
+
 async function assertSmartPickContext(expected) {
     const initiating = smartPickContexts.get(expected);
-    const verified = initiating ? await readOwnedLessonContext(initiating.owner) : null;
-    if (verified && verified.revision !== initiating.revision) {
-        throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+    if (initiating) {
+        await assertLessonTabContext(initiating);
+        return;
     }
-    const current = verified?.headers ?? await getSmartPickSchoolHeaders(false);
+    const current = await getSmartPickSchoolHeaders(false);
     for (const key of ["Authorization", "profile-id", "aid", "x-mes-hostid", "x-mes-roleid"]) {
         if (current[key] !== expected?.[key]) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
     }
@@ -2159,6 +2194,7 @@ function invalidateLessonsSchedule(windowId) {
     chrome.runtime.sendMessage({
         target: "sidepanel", type: "lessons_schedule_invalidated", windowId
     }).catch(() => {});
+    chrome.runtime.sendMessage({ target: "sidepanel", type: "mesh_context_changed", windowId }).catch(() => {});
 }
 
 chrome.cookies?.onChanged?.addListener(({ cookie }) => {
@@ -2201,15 +2237,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const action = msg?.action;
 
     if (action && action.startsWith("reports:")) {
-        (async () => {
+        withReportHistoryLock(async () => {
             try {
+                if (!["reports:list", "reports:get", "reports:save", "reports:delete", "reports:clear"].includes(action)) {
+                    sendResponse?.({ ok: false, code: "UNKNOWN_ACTION", error: "Неизвестная команда отчётов." });
+                    return;
+                }
+                const context = await readReportsContext(action, msg, sender);
+                const owner = reportOwner(context.owner);
+                const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext(context.owner);
+                const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
                 if (action === "reports:list") {
-                    const reports = await withReportHistoryLock(async () => {
-                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                        return history.map((r, idx) => normalizeReportRecord(r, idx)).filter(Boolean);
-                    });
-                    sendResponse?.({ ok: true, reports });
+                    const reports = history.filter(r => ownsReport(r, owner)).slice(0, REPORT_HISTORY_LIMIT).map(publicReport);
+                    await assertReportsContext(context);
+                    sendResponse?.({ ok: true, reports, profileContext });
                     return;
                 }
 
@@ -2219,32 +2261,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
                     const targetId = String(msg.id).trim();
-                    const report = await withReportHistoryLock(async () => {
-                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                        const idx = history.findIndex((r, i) => r && (buildStableLegacyId(r, i) === targetId || String(r.id) === targetId || (r.runId && String(r.runId) === targetId)));
-                        return idx >= 0 ? normalizeReportRecord(history[idx], idx) : null;
-                    });
+                    const idx = history.findIndex((r, i) => ownsReport(r, owner) &&
+                        (buildStableLegacyId(r, i) === targetId || String(r.id) === targetId || String(r.runId) === targetId));
+                    const report = idx >= 0 ? publicReport(history[idx], idx) : null;
+                    await assertReportsContext(context);
                     if (!report) {
                         sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт не найден или был удалён" });
                         return;
                     }
-                    sendResponse?.({ ok: true, report });
+                    sendResponse?.({ ok: true, report, profileContext });
                     return;
                 }
 
                 if (action === "reports:save") {
-                    // R-036: проверка отправителя
-                    const senderUrl = String(sender?.url || sender?.tab?.url || "");
-                    const isAllowedSender =
-                        !sender?.tab ||
-                        senderUrl.startsWith("chrome-extension://") ||
-                        senderUrl.startsWith(`${MOS_SCHOOL_ORIGIN}/`);
-                    if (!isAllowedSender) {
-                        sendResponse?.({ ok: false, code: "UNAUTHORIZED_SENDER", error: "Недопустимый источник отчёта" });
-                        return;
-                    }
-
                     const raw = msg.report;
                     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
                         sendResponse?.({ ok: false, code: "INVALID_PAYLOAD", error: "Некорректные данные отчёта" });
@@ -2302,93 +2331,78 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         });
                     }
 
-                    const saved = await withReportHistoryLock(async () => {
-                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                        // R-036: сохраняем только разрешённые поля отчёта (allowlist)
-                        const entry = {
-                            id: generateReportId(),
-                            assistantId,
-                            assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
-                            createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString(),
-                            ...(raw.mode !== undefined ? { mode: raw.mode } : {}),
-                            ...(raw.stopped !== undefined ? { stopped: Boolean(raw.stopped) } : {}),
-                            ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
-                            ...(cleanItems !== undefined ? { items: cleanItems } : {})
-                        };
-                        history.unshift(entry);
-                        if (history.length > REPORT_HISTORY_LIMIT) {
-                            const evicted = history.slice(REPORT_HISTORY_LIMIT);
-                            for (const old of evicted) {
-                                if (old?.runId && old.finalized === true) {
-                                    await markRunIdFinalizedUnlocked(old.runId);
-                                }
-                            }
-                        }
-                        await chrome.storage.local.set({
-                            [REPORT_HISTORY_STORAGE_KEY]: history.slice(0, REPORT_HISTORY_LIMIT)
-                        });
-                        return entry;
-                        });
-                    broadcastReportsUpdated("saved", saved.id);
-                    sendResponse?.({ ok: true, id: saved.id, report: saved });
+                    // R-036: сохраняем только разрешённые поля отчёта (allowlist)
+                    const entry = {
+                        id: generateReportId(),
+                        owner,
+                        assistantId,
+                        assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
+                        createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString(),
+                        ...(raw.mode !== undefined ? { mode: raw.mode } : {}),
+                        ...(raw.stopped !== undefined ? { stopped: Boolean(raw.stopped) } : {}),
+                        ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
+                        ...(cleanItems !== undefined ? { items: cleanItems } : {})
+                    };
+                    history.unshift(entry);
+                    await assertReportsContext(context);
+                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                    broadcastReportsUpdated();
+                    await assertReportsContext(context);
+                    sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
                     return;
                 }
 
                 if (action === "reports:delete") {
+                    requireInitiatingProfile(msg.profileContext, context.owner);
                     if ((typeof msg.id !== "string" && typeof msg.id !== "number") || !String(msg.id).trim()) {
                         sendResponse?.({ ok: false, code: "INVALID_ID", error: "Не указан корректный ID отчёта" });
                         return;
                     }
                     const targetId = String(msg.id).trim();
-                    const result = await withReportHistoryLock(async () => {
-                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                        const target = history.find((r, idx) => r && (String(r.id) === targetId || buildStableLegacyId(r, idx) === targetId));
-                        if (!target) {
-                            return { deleted: false };
-                        }
-                        if (target.runId && target.finalized === true) {
-                            await markRunIdFinalizedUnlocked(target.runId);
-                        }
-                        const next = history.filter((r) => r !== target);
-                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: next });
-                        return { deleted: true };
-                    });
-                    if (!result.deleted) {
+                    const target = history.find((r, idx) => ownsReport(r, owner) &&
+                        (String(r.id) === targetId || buildStableLegacyId(r, idx) === targetId));
+                    if (!target) {
                         sendResponse?.({ ok: false, code: "REPORT_NOT_FOUND", error: "Отчёт уже удалён" });
                         return;
                     }
-                    broadcastReportsUpdated("deleted", targetId);
+                    if (target.runId && target.finalized === true) {
+                        await assertReportsContext(context);
+                        await markRunIdFinalizedUnlocked(target.runId);
+                    }
+                    await assertReportsContext(context);
+                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history.filter(r => r !== target) });
+                    broadcastReportsUpdated();
+                    await assertReportsContext(context);
                     sendResponse?.({ ok: true, deletedId: targetId });
                     return;
                 }
 
                 if (action === "reports:clear") {
-                    await withReportHistoryLock(async () => {
-                        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
-                        const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
-                        for (const item of history) {
-                            if (item?.runId && item.finalized === true) {
-                                await markRunIdFinalizedUnlocked(item.runId);
-                            }
+                    requireInitiatingProfile(msg.profileContext, context.owner);
+                    for (const item of history.filter(record => ownsReport(record, owner))) {
+                        if (item?.runId && item.finalized === true) {
+                            await assertReportsContext(context);
+                            await markRunIdFinalizedUnlocked(item.runId);
                         }
-                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: [] });
+                    }
+                    await assertReportsContext(context);
+                    await chrome.storage.local.set({
+                        [REPORT_HISTORY_STORAGE_KEY]: history.filter(record => !ownsReport(record, owner))
                     });
-                    broadcastReportsUpdated("cleared", null);
+                    broadcastReportsUpdated();
+                    await assertReportsContext(context);
                     sendResponse?.({ ok: true });
                     return;
                 }
 
-                sendResponse?.({ ok: false, code: "UNKNOWN_ACTION", error: `Неизвестная команда: ${action}` });
             } catch (err) {
-                sendResponse?.({
-                    ok: false,
-                    code: "STORAGE_ERROR",
-                    error: err?.message || "Ошибка работы с хранилищем отчётов"
-                });
+                const code = [
+                    "PROFILE_CONTEXT_MISSING", "PROFILE_CONTEXT_CHANGED", "ACADEMIC_YEAR_MISSING",
+                    "ACADEMIC_YEAR_SOURCE_MISMATCH", "UNAUTHORIZED_SENDER"
+                ].includes(err?.code) ? err.code : "STORAGE_ERROR";
+                sendResponse?.({ ok: false, code, error: "Не удалось выполнить операцию с отчётами." });
             }
-        })();
+        }).catch(() => {});
         return true;
     }
 
@@ -2539,6 +2553,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                     if (startIdx < 0) {
                         const failedState = {
+                            owner,
                             runId,
                             browserSessionId,
                             revision: currentRevision + 1,
@@ -2933,9 +2948,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         (async () => {
             const payload = msg.payload || msg;
             const schedule = payload.action === "fetch_today_schedule";
+            const skillsClasses = payload.action === "fetch_skills_classes";
+            const startSkills = payload.action === "start";
+            const profileBound = schedule || skillsClasses || startSkills;
             const scheduleRevision = schedule ? scheduleWindowRevisions.get(msg.windowId) : undefined;
             const tab = await findSchoolMosTab(msg.windowId, {
-                requireWindow: schedule || payload.action === "start_lessons"
+                requireWindow: profileBound || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
             });
             if (!tab?.id) {
                 sendResponse?.({
@@ -2949,8 +2967,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             const tabUrl = tab.url || "";
 
-            const initiating = schedule ? await readLessonTabContext(tab) : null;
-            const routedPayload = schedule ? {
+            const initiating = profileBound ? await readLessonTabContext(tab) : null;
+            if (startSkills) requireInitiatingProfile(payload.profileContext, initiating.owner);
+            const routedPayload = profileBound ? {
                 ...payload,
                 profileContext: globalThis.MeshSubjectContext.normalizeProfileContext(initiating.owner)
             } : payload;
@@ -2974,14 +2993,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 return;
             }
 
-            if (schedule) {
+            if (schedule || skillsClasses) {
                 const selected = await findSchoolMosTab(msg.windowId, { requireWindow: true });
                 if (selected?.id !== tab.id || selected.url !== tab.url) {
                     throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                 }
-                smartPickContexts.set(initiating.headers, initiating);
-                await assertSmartPickContext(initiating.headers);
-                if (scheduleRevision !== scheduleWindowRevisions.get(msg.windowId)) {
+                await assertLessonTabContext(initiating);
+                if (skillsClasses && attempt.res?.ok) {
+                    requireInitiatingProfile(attempt.res.profileContext, initiating.owner);
+                }
+                if (schedule && scheduleRevision !== scheduleWindowRevisions.get(msg.windowId)) {
                     throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                 }
             }
@@ -2990,8 +3011,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 url: (attempt.res && attempt.res.url) || tabUrl
             });
         })().catch(error => {
-            const code = error?.code || "SCHEDULE_READ_FAILED";
-            sendResponse?.({ ok: false, code, error: code });
+            const code = error?.code || "CONTENT_REQUEST_FAILED";
+            sendResponse?.({ ok: false, code, error: "Не удалось подтвердить контекст запроса." });
         });
         return true;
     }

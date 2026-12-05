@@ -81,16 +81,27 @@ function openReportPage(reportId = null) {
     chrome.tabs.create({ url });
 }
 
+let reportsRequest = 0;
+let reportsViewProfile = null;
+const { sameProfileContext } = globalThis.MeshSubjectContext;
+
 async function refreshLastReportLink() {
+    const request = ++reportsRequest;
     const countMeta = document.getElementById("reportsCountMeta");
     let reports = [];
     try {
         const res = await sendMessageToBackground({ action: "reports:list" });
+        if (request !== reportsRequest) return;
         if (!res?.ok) {
             throw new Error(res?.error || "Не удалось загрузить историю отчётов");
         }
+        if (!sameProfileContext(reportsViewProfile, res.profileContext)) resetClearReportsArm();
+        reportsViewProfile = res.profileContext || null;
         reports = Array.isArray(res.reports) ? res.reports : [];
     } catch (err) {
+        if (request !== reportsRequest) return;
+        reportsViewProfile = null;
+        resetClearReportsArm();
         if (countMeta) {
             countMeta.textContent = err?.message || "Ошибка загрузки отчётов";
         }
@@ -646,27 +657,41 @@ let selectedSkillsClassNames = new Set();
 let completedSkillsClassNames = new Set();
 let skillsClassesLoaded = false;
 let skillsClassesLoading = false;
+let skillsClassesRequest = 0;
+let skillsProfileContext = null;
 
-async function loadCompletedSkillsClasses() {
-    const data = await chrome.storage.local.get({ [SKILLS_COMPLETED_STORAGE_KEY]: [] });
-    const list = Array.isArray(data[SKILLS_COMPLETED_STORAGE_KEY]) ? data[SKILLS_COMPLETED_STORAGE_KEY] : [];
-    completedSkillsClassNames = new Set(list);
+function completedSkillsKey(profile) {
+    return SKILLS_COMPLETED_STORAGE_KEY + ":" + profile.profileId + ":" + profile.academicYearId;
 }
 
-async function markSkillsClassCompleted(className) {
-    if (!className) return;
+async function markSkillsClassCompleted(className, profile) {
+    if (!className || !sameProfileContext(profile, skillsProfileContext)) return;
     completedSkillsClassNames.add(className);
     await chrome.storage.local.set({
-        [SKILLS_COMPLETED_STORAGE_KEY]: Array.from(completedSkillsClassNames)
+        [completedSkillsKey(profile)]: Array.from(completedSkillsClassNames)
     });
-    renderSkillsClassesGrid();
+    if (sameProfileContext(profile, skillsProfileContext)) renderSkillsClassesGrid();
+}
+
+function invalidateSkillsClasses() {
+    const refresh = skillsClassesLoaded || skillsClassesLoading;
+    skillsClassesRequest += 1;
+    skillsClassesList = [];
+    selectedSkillsClassNames.clear();
+    completedSkillsClassNames.clear();
+    skillsProfileContext = null;
+    skillsClassesLoaded = false;
+    skillsClassesLoading = false;
+    if (processAllCheckbox) processAllCheckbox.checked = false;
+    if (refresh) loadSkillsClasses(true);
+    else renderSkillsClassesGrid();
 }
 
 function updateSkillsStartButtonState() {
     if (!startBtn || isTaskRunning) return;
     const allChecked = Boolean(processAllCheckbox?.checked);
     const hasSelection = allChecked ? skillsClassesList.length > 0 : selectedSkillsClassNames.size > 0;
-    startBtn.disabled = !hasSelection;
+    startBtn.disabled = skillsClassesLoading || !skillsProfileContext || !hasSelection;
 }
 
 function renderSkillsClassesGrid(errorText = "") {
@@ -726,19 +751,30 @@ async function loadSkillsClasses(force = false) {
     if (skillsClassesLoading) return;
     if (skillsClassesLoaded && !force) return;
 
+    const request = ++skillsClassesRequest;
     skillsClassesLoading = true;
     if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = true;
     renderSkillsClassesGrid();
 
     let errorText = "";
     try {
-        await loadCompletedSkillsClasses();
         const res = await sendMessageToBackground({
             target: "content",
             payload: { action: "fetch_skills_classes" }
         });
 
-        if (res?.ok && Array.isArray(res.classes)) {
+        if (request !== skillsClassesRequest) return;
+        const profile = globalThis.MeshSubjectContext.normalizeProfileContext(res?.profileContext);
+        if (res?.ok && profile && Array.isArray(res.classes)) {
+            const key = completedSkillsKey(profile);
+            const data = await chrome.storage.local.get({ [key]: [] });
+            if (request !== skillsClassesRequest) return;
+            if (!sameProfileContext(profile, skillsProfileContext)) {
+                selectedSkillsClassNames.clear();
+                if (processAllCheckbox) processAllCheckbox.checked = false;
+            }
+            completedSkillsClassNames = new Set(Array.isArray(data[key]) ? data[key] : []);
+            skillsProfileContext = profile;
             skillsClassesList = res.classes;
             skillsClassesLoaded = true;
             // Убираем из выбранных те классы, которых больше нет в списке
@@ -748,13 +784,25 @@ async function loadSkillsClasses(force = false) {
             );
         } else {
             errorText = res?.error || "Не удалось загрузить классы";
+            skillsProfileContext = null;
+            skillsClassesList = [];
+            skillsClassesLoaded = false;
+            selectedSkillsClassNames.clear();
         }
     } catch {
         errorText = "Ошибка загрузки списка классов";
+        if (request === skillsClassesRequest) {
+            skillsProfileContext = null;
+            skillsClassesList = [];
+            skillsClassesLoaded = false;
+            selectedSkillsClassNames.clear();
+        }
     } finally {
-        skillsClassesLoading = false;
-        if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = false;
-        renderSkillsClassesGrid(errorText);
+        if (request === skillsClassesRequest) {
+            skillsClassesLoading = false;
+            if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = false;
+            renderSkillsClassesGrid(errorText);
+        }
     }
 }
 
@@ -771,7 +819,7 @@ processAllCheckbox?.addEventListener("change", () => {
     }
 });
 
-function startSkillsExecution({ assistantId = "skills", forceRecalc, processAll, selectedClasses = [] }) {
+async function startSkillsExecution({ assistantId = "skills", forceRecalc, processAll, selectedClasses, profileContext }) {
     isTaskPaused = false;
     const card = activeAssistants[assistantId];
 
@@ -791,17 +839,23 @@ function startSkillsExecution({ assistantId = "skills", forceRecalc, processAll,
 
     setRunningState(assistantId, true);
 
-    sendMessageToBackground({
-        target: "content",
-        payload: {
-            action: "start",
-            assistantId,
-            mode: "background",
-            forceRecalc,
-            processAll,
-            selectedClasses
-        }
-    });
+    try {
+        const response = await sendMessageToBackground({
+            target: "content",
+            payload: {
+                action: "start",
+                assistantId,
+                mode: "background",
+                forceRecalc,
+                processAll,
+                selectedClasses,
+                profileContext
+            }
+        });
+        if (response?.ok) return;
+    } catch {}
+    setRunningState(assistantId, false);
+    if (card) card.refs.status.textContent = "Не удалось запустить";
 }
 
 startBtn?.addEventListener("click", async () => {
@@ -817,7 +871,8 @@ startBtn?.addEventListener("click", async () => {
         ? skillsClassesList
         : skillsClassesList.filter(c => selectedSkillsClassNames.has(c.className));
 
-    if (!selectedClasses.length) {
+    const profileContext = skillsProfileContext;
+    if (skillsClassesLoading || !profileContext || !selectedClasses.length) {
         return;
     }
 
@@ -828,7 +883,8 @@ startBtn?.addEventListener("click", async () => {
         assistantId: "skills",
         forceRecalc,
         processAll,
-        selectedClasses
+        selectedClasses,
+        profileContext
     });
 });
 
@@ -979,6 +1035,18 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         return;
     }
 
+    if (msg.type === "mesh_context_changed") {
+        invalidateSkillsClasses();
+        reportsRequest += 1;
+        reportsViewProfile = null;
+        renderReportsGrid([]);
+        resetClearReportsArm();
+        const countMeta = document.getElementById("reportsCountMeta");
+        if (countMeta) countMeta.textContent = "Проверка профиля…";
+        refreshLastReportLink();
+        return;
+    }
+
     if (msg.type === "reports:updated") {
         refreshLastReportLink();
         return;
@@ -1046,7 +1114,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "skills_class_done" && msg.className) {
-        markSkillsClassCompleted(msg.className);
+        markSkillsClassCompleted(msg.className, msg.profileContext);
         return;
     }
 
@@ -1206,7 +1274,7 @@ const closeAssistantModalBtn = document.getElementById("closeAssistantModalBtn")
 
 let activeModalAssistantId = null;
 let activeModalNode = null;
-let clearReportsArmed = false;
+let clearReportsArmed = null;
 let clearReportsTimer = null;
 
 function showDashScreen(screenName) {
@@ -1520,6 +1588,7 @@ async function deleteReportItem(rep) {
     try {
         const res = await sendMessageToBackground({
             action: "reports:delete",
+            profileContext: reportsViewProfile,
             id: rep.id
         });
         if (!res?.ok) {
@@ -1597,7 +1666,7 @@ function renderReportsGrid(reports = []) {
 }
 
 function resetClearReportsArm() {
-    clearReportsArmed = false;
+    clearReportsArmed = null;
     clearTimeout(clearReportsTimer);
     if (clearReportsBtn) {
         clearReportsBtn.textContent = "Очистить отчёты";
@@ -1605,16 +1674,19 @@ function resetClearReportsArm() {
 }
 
 clearReportsBtn?.addEventListener("click", async () => {
-    if (!clearReportsArmed) {
-        clearReportsArmed = true;
+    if (!reportsViewProfile) return;
+    if (!sameProfileContext(clearReportsArmed, reportsViewProfile)) {
+        resetClearReportsArm();
+        clearReportsArmed = reportsViewProfile;
         clearReportsBtn.textContent = "Нажмите ещё раз для очистки";
         clearTimeout(clearReportsTimer);
         clearReportsTimer = setTimeout(resetClearReportsArm, 3500);
         return;
     }
+    const profileContext = clearReportsArmed;
     resetClearReportsArm();
     try {
-        const res = await sendMessageToBackground({ action: "reports:clear" });
+        const res = await sendMessageToBackground({ action: "reports:clear", profileContext });
         if (!res?.ok) {
             showReportsOperationError(res?.error || "Не удалось очистить отчёты");
             return;

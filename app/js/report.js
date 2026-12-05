@@ -18,6 +18,7 @@ const VALID_STYLES = new Set(["calm", "swiss", "bw", "editorial"]);
 let historyList = [];
 let currentReport = null;
 let missingRequestedReportId = null;
+let reportRequest = 0;
 
 function sendBg(message) {
     return new Promise((resolve) => {
@@ -405,40 +406,35 @@ function renderReport() {
     }).join("");
 }
 
-async function init() {
-    const [prefs, listRes] = await Promise.all([
-        chrome.storage.local.get(["settings", "reportStyle"]),
-        sendBg({ action: "reports:list" })
+async function loadReportHistory() {
+    const request = ++reportRequest;
+    const requestedId = new URLSearchParams(window.location.search).get("id");
+    const [list, selected] = await Promise.all([
+        sendBg({ action: "reports:list" }),
+        requestedId ? sendBg({ action: "reports:get", id: requestedId }) : null
     ]);
+    if (request !== reportRequest) return;
 
+    historyList = list?.ok && Array.isArray(list.reports) ? list.reports : [];
+    const sameProfile = list?.profileContext && selected?.profileContext &&
+        list.profileContext.profileId === selected.profileContext.profileId &&
+        list.profileContext.academicYearId === selected.profileContext.academicYearId;
+    currentReport = requestedId ? (sameProfile && selected.ok ? selected.report : null) : historyList[0] || null;
+    missingRequestedReportId = currentReport ? null : requestedId;
+    renderHistorySelect();
+    renderClassFilter();
+    renderReport();
+}
+
+async function init() {
+    const prefs = await chrome.storage.local.get(["settings", "reportStyle"]);
     const themeMode = prefs.settings?.themeMode;
     if (themeMode && themeMode !== "auto") {
         document.documentElement.setAttribute("data-theme", themeMode);
     }
 
     applyReportStyle(prefs.reportStyle || "calm");
-
-    historyList = listRes?.ok && Array.isArray(listRes.reports) ? listRes.reports : [];
-
-    const params = new URLSearchParams(window.location.search);
-    const requestedId = params.get("id");
-    if (requestedId) {
-        const getRes = await sendBg({ action: "reports:get", id: requestedId });
-        if (getRes?.ok && getRes.report) {
-            currentReport = getRes.report;
-            missingRequestedReportId = null;
-        } else {
-            currentReport = null;
-            missingRequestedReportId = requestedId;
-        }
-    } else {
-        currentReport = historyList[0] || null;
-        missingRequestedReportId = null;
-    }
-
-    renderHistorySelect();
-    renderClassFilter();
-    renderReport();
+    loadReportHistory();
 
     document.getElementById("styleSelect").addEventListener("change", async (e) => {
         const nextStyle = e.target.value;
@@ -457,5 +453,18 @@ async function init() {
     document.getElementById("onlyDisputedToggle").addEventListener("change", renderReport);
     document.getElementById("printPdfBtn").addEventListener("click", () => window.print());
 }
+
+chrome.runtime.onMessage.addListener(message => {
+    if (message?.type === "mesh_context_changed") {
+        reportRequest += 1;
+        historyList = [];
+        currentReport = null;
+        missingRequestedReportId = null;
+        renderHistorySelect();
+        renderClassFilter();
+        renderReport();
+        loadReportHistory();
+    }
+});
 
 init();

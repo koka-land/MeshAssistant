@@ -4,6 +4,10 @@
 
     const {
         getSettings,
+        captureApiContext,
+        assertApiContext,
+        requireApiProfile,
+        safeApiMessage,
         saveReportToHistory,
         sendPanelUpdate,
         detectJournalContext,
@@ -38,8 +42,11 @@
         const allReportItems = [];
 
         try {
+            const context = captureApiContext();
+            requireApiProfile(options.profileContext, context);
             const settings = await getSettings();
             const schoolRules = await loadSchoolRules();
+            assertApiContext(context);
 
             const classesQueue = Array.isArray(selectedClasses) && selectedClasses.length > 0
                 ? selectedClasses
@@ -64,7 +71,8 @@
                             className,
                             settings,
                             schoolRules,
-                            groupId
+                            groupId,
+                            context
                         );
 
                         globalStats.processed += stats.processed;
@@ -85,6 +93,7 @@
                         globalStats.classes++;
                         sendPanelUpdate({
                             type: "skills_class_done",
+                            profileContext: context.profileContext,
                             assistantId,
                             className
                         });
@@ -96,7 +105,7 @@
                 const dropdownWrapper = document.querySelector('[data-test-component="leftControlHeadSelectGroup-selectSingleWrapper"]');
                 const currentClass = dropdownWrapper ? dropdownWrapper.textContent.trim() : "Текущий класс";
 
-                const stats = await assistant.processAPI(forceRecalc, currentClass, settings, schoolRules);
+                const stats = await assistant.processAPI(forceRecalc, currentClass, settings, schoolRules, null, context);
 
                 globalStats.processed += stats.processed;
                 globalStats.alreadySet += stats.alreadySet;
@@ -110,6 +119,7 @@
                 if (!stats.aborted && !window.meshRobotStopRequested) {
                     sendPanelUpdate({
                         type: "skills_class_done",
+                        profileContext: context.profileContext,
                         assistantId,
                         className: currentClass
                     });
@@ -133,7 +143,7 @@
                         disputed: disputedCount
                     },
                     items: allReportItems
-                });
+                }, context);
             }
 
             const summaryText =
@@ -163,12 +173,13 @@
                 });
             }
         } catch (err) {
-            console.error("[МЭШ Ассистент] Ошибка:", err);
+            const summary = safeApiMessage(err);
+            console.error("[МЭШ Ассистент]", summary);
             sendPanelUpdate({
                 type: "error",
                 assistantId,
                 title: "Произошла ошибка",
-                summary: `${err.message}\n\nПодробности в консоли (F12).`,
+                summary,
                 isError: true,
                 showReload: false
             });
@@ -186,7 +197,7 @@
         if (action === "sync_school_mark_rules") {
             Promise.resolve(window.MeshJournalStatic?.syncSchoolMarkRules(Boolean(data.force)))
                 .then(rules => sendResponse?.({ ok: true, rules }))
-                .catch(err => sendResponse?.({ ok: false, error: String(err?.message || err) }));
+                .catch(err => sendResponse?.({ ok: false, error: safeApiMessage(err) }));
             return true;
         }
 
@@ -195,9 +206,13 @@
                 sendResponse?.({ ok: false, error: "Модуль умений не загружен. Обновите страницу МЭШ." });
                 return false;
             }
-            window.MeshAssistants.skills.fetchTeacherClasses()
-                .then(classes => sendResponse?.({ ok: true, classes }))
-                .catch(err => sendResponse?.({ ok: false, error: String(err?.message || err) }));
+            (async () => {
+                const context = captureApiContext();
+                requireApiProfile(data.profileContext, context);
+                const classes = await window.MeshAssistants.skills.fetchTeacherClasses(context);
+                assertApiContext(context);
+                sendResponse?.({ ok: true, classes, profileContext: context.profileContext });
+            })().catch(err => sendResponse?.({ ok: false, error: safeApiMessage(err) }));
             return true;
         }
 
@@ -205,8 +220,10 @@
             runRobot(data.assistantId || "skills", {
                 forceRecalc: data.forceRecalc,
                 processAll: data.processAll,
-                selectedClasses: data.selectedClasses
+                selectedClasses: data.selectedClasses,
+                profileContext: data.profileContext
             });
+            sendResponse?.({ ok: true });
         } else if (action === "pause") {
             if (window.isMeshRobotRunning) {
                 window.meshRobotPaused = true;

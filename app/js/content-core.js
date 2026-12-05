@@ -155,25 +155,24 @@
         }
     }
 
-    async function saveReportToHistory(report) {
-        try {
-            const res = await new Promise((resolve) => {
-                chrome.runtime.sendMessage({ action: "reports:save", report }, (response) => {
-                    if (chrome.runtime.lastError) {
-                        resolve({ ok: false, error: chrome.runtime.lastError.message });
-                        return;
-                    }
-                    resolve(response || { ok: false, error: "Нет ответа от background" });
-                });
+    async function saveReportToHistory(report, context) {
+        assertApiContext(context);
+        const result = await new Promise(resolve => {
+            chrome.runtime.sendMessage({
+                action: "reports:save",
+                profileContext: context.profileContext,
+                report
+            }, response => {
+                if (chrome.runtime.lastError || !response) {
+                    resolve({ ok: false, code: "REPORT_STORAGE_ERROR" });
+                    return;
+                }
+                resolve(response);
             });
-            if (!res?.ok) {
-                console.warn("[МЭШ Ассистент] Не удалось сохранить отчёт:", res?.error || res?.code);
-            }
-            return res;
-        } catch (e) {
-            console.warn("[МЭШ Ассистент] Не удалось сохранить отчёт:", e);
-            return { ok: false, error: String(e?.message || e) };
-        }
+        });
+        assertApiContext(context);
+        if (!result.ok) console.warn("[МЭШ Ассистент] Не удалось сохранить отчёт.");
+        return result;
     }
 
     function sendPanelUpdate(data) {
@@ -238,42 +237,93 @@
         return globalThis.MeshSubjectContext.requireAcademicYearId({ cookieAid: getCookie("aid") });
     }
 
-    function getApiHeaders() {
-        const token = getCookie('aupd_token');
-        const profileId = getCookie('profile_id');
-        const aid = getAcademicYearId();
-        const subsystemId = getCookie('subsystem_id') || '9';
+    const apiMessages = {
+        PROFILE_CONTEXT_MISSING: "Не подтверждён профиль. Обновите страницу МЭШ.",
+        PROFILE_CONTEXT_CHANGED: "Профиль или учебный год изменился. Операция остановлена.",
+        ACADEMIC_YEAR_MISSING: "Не удалось определить ID учебного года. Обновите страницу МЭШ.",
+        API_NETWORK_ERROR: "Не удалось связаться с API МЭШ.",
+        API_RESPONSE_INVALID: "Не удалось прочитать ответ API МЭШ."
+    };
 
-        if (!token || !profileId) {
-            throw new Error("Не найдены данные авторизации (aupd_token / profile_id). Обновите страницу журнала.");
+    function safeApiMessage(error) {
+        if (error?.code === "API_HTTP_ERROR" && Number.isInteger(error.status) &&
+            error.status >= 100 && error.status <= 599) {
+            return "Ошибка API МЭШ, HTTP " + error.status + ".";
         }
+        return Object.hasOwn(apiMessages, error?.code) ? apiMessages[error.code] : "Не удалось выполнить операцию.";
+    }
 
+    function apiError(code, status) {
+        const error = { code, status };
+        return Object.assign(new Error(safeApiMessage(error)), error);
+    }
+
+    function captureApiContext() {
+        const token = getCookie("aupd_token");
+        const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext({
+            profileId: getCookie("profile_id"),
+            academicYearId: getAcademicYearId()
+        });
+        if (!token || !profileContext) throw apiError("PROFILE_CONTEXT_MISSING");
+        const subsystem = getCookie("subsystem_id") || "9";
         return {
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`,
-            "profile-id": profileId,
-            "aid": aid,
-            "x-mes-subsystem": "teacherweb",
-            "x-mes-hostid": subsystemId,
-            "x-mes-roleid": subsystemId
+            profileContext,
+            headers: {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + token,
+                "profile-id": profileContext.profileId,
+                "aid": profileContext.academicYearId,
+                "x-mes-subsystem": "teacherweb",
+                "x-mes-hostid": subsystem,
+                "x-mes-roleid": subsystem
+            }
         };
     }
 
-    async function apiFetch(url, options = {}) {
-        const headers = getApiHeaders();
+    function assertApiContext(expected) {
+        let current;
+        try {
+            current = captureApiContext();
+        } catch {
+            throw apiError("PROFILE_CONTEXT_CHANGED");
+        }
+        if (!expected || Object.keys(current.headers).some(key => current.headers[key] !== expected.headers?.[key])) {
+            throw apiError("PROFILE_CONTEXT_CHANGED");
+        }
+    }
+
+    function requireApiProfile(expected, context) {
+        if (!globalThis.MeshSubjectContext.normalizeProfileContext(expected)) {
+            throw apiError("PROFILE_CONTEXT_MISSING");
+        }
+        if (!globalThis.MeshSubjectContext.sameProfileContext(expected, context.profileContext)) {
+            throw apiError("PROFILE_CONTEXT_CHANGED");
+        }
+    }
+
+    async function apiFetch(url, options = {}, context = captureApiContext()) {
+        assertApiContext(context);
+        const headers = { ...options.headers, ...context.headers };
         if (!options.body) delete headers["Content-Type"];
 
-        const res = await fetch(url, {
-            ...options,
-            headers: { ...headers, ...(options.headers || {}) },
-            credentials: "include"
-        });
-        if (!res.ok) {
-            const errText = await res.text().catch(() => "");
-            throw new Error(`Ошибка API ${res.status} (${url}) ${errText}`);
+        let response;
+        try {
+            response = await fetch(url, { ...options, headers, credentials: "include" });
+        } catch {
+            throw apiError("API_NETWORK_ERROR");
         }
-        return res.json();
+        assertApiContext(context);
+        if (!response.ok) throw apiError("API_HTTP_ERROR", response.status);
+
+        let data;
+        try {
+            data = await response.json();
+        } catch {
+            throw apiError("API_RESPONSE_INVALID");
+        }
+        assertApiContext(context);
+        return data;
     }
 
     function getGroupIdFromUrl() {
@@ -304,10 +354,12 @@
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
     }
 
-    async function waitIfPaused() {
+    async function waitIfPaused(assertContext) {
         while (window.meshRobotPaused && !window.meshRobotStopRequested) {
             await delay(150);
+            assertContext?.();
         }
+        assertContext?.();
     }
 
     function closeOpenModalsOnStop() {
@@ -393,6 +445,10 @@
         reportJournalContext,
         getCookie,
         getAcademicYearId,
+        captureApiContext,
+        assertApiContext,
+        requireApiProfile,
+        safeApiMessage,
         apiFetch,
         getGroupIdFromUrl,
         getElementByExactText,
