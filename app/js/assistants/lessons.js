@@ -209,12 +209,60 @@
             subjectName,
             lessonName: item.lesson_name || "",
             isReplaced: Boolean(item.replaced),
+            replacementStatus: typeof item.replaced === "boolean" ? item.replaced : null,
             hasScenario,
             pickedBySmartPick: false,
             pickedSource: null,
             scriptItems,
             scriptUuids: scriptItems.map(s => s.originalUuid || s.uuid)
         };
+    }
+
+    // Read-only diagnostics: retain both records, never merge material or subject data.
+    function diagnoseScheduleSlots(lessons) {
+        const normalizeId = globalThis.MeshSubjectContext.normalizeMa003Id;
+        const issues = [];
+        const valid = [];
+        for (const [index, lesson] of lessons.entries()) {
+            const start = lesson.scheduledStartAt;
+            const end = lesson.scheduledEndAt;
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start) {
+                issues.push({ code: "SCHEDULE_INTERVAL_UNVERIFIED", recordIndexes: [index] });
+                continue;
+            }
+            valid.push({ index, lesson, start, end });
+        }
+        // Connected overlap components; adjacent intervals do not overlap.
+        valid.sort((a,b) => a.start-b.start || a.end-b.end || a.index-b.index);
+        let component = [], maxEnd = -Infinity;
+        function flush() {
+            if (component.length > 1) {
+                const [a,b] = component;
+                const subject = normalizeId(a.lesson.subjectId);
+                const group = normalizeId(a.lesson.groupId);
+                const exactPair = component.length === 2 && a.start === b.start && a.end === b.end &&
+                    subject !== null && group !== null &&
+                    subject === normalizeId(b.lesson.subjectId) && group === normalizeId(b.lesson.groupId) &&
+                    normalizeId(a.lesson.id) !== null && normalizeId(b.lesson.id) !== null &&
+                    normalizeId(a.lesson.id) !== normalizeId(b.lesson.id) &&
+                    ((a.lesson.replacementStatus === false && b.lesson.replacementStatus === true) ||
+                     (a.lesson.replacementStatus === true && b.lesson.replacementStatus === false));
+                issues.push({
+                    code: exactPair ? "REGULAR_REPLACEMENT_REVIEW" : "SCHEDULE_SLOT_CONFLICT",
+                    recordIndexes: component.map(item => item.index),
+                    ...(exactPair ? { preferredRecordIndex: a.lesson.replacementStatus === false ? a.index : b.index } : {})
+                });
+            }
+            component = [];
+            maxEnd = -Infinity;
+        }
+        for (const item of valid) {
+            if (item.start >= maxEnd) flush();
+            component.push(item);
+            maxEnd = Math.max(maxEnd, item.end);
+        }
+        flush();
+        return issues;
     }
 
     function scheduleReadError(code, message) {
@@ -350,8 +398,9 @@
         try {
             const ctx = await resolveTeacherContext();
             const lessons = await fetchTodaySchedule(ctx);
-            sendPanelUpdate?.({ type: "today_schedule", lessons });
-            return { ok: true, lessons };
+            const scheduleIssues = diagnoseScheduleSlots(lessons);
+            sendPanelUpdate?.({ type: "today_schedule", lessons, scheduleIssues });
+            return { ok: true, lessons, scheduleIssues };
         } catch (err) {
             const code = typeof err?.code === "string" ? err.code : "SCHEDULE_READ_FAILED";
             const error = code === "ACADEMIC_YEAR_MISSING" || code === "INVALID_SCHEDULE_RESPONSE" ||
@@ -417,6 +466,17 @@
         try {
             const ctx = await resolveTeacherContext();
             const allLessons = await fetchTodaySchedule(ctx);
+            const scheduleIssues = diagnoseScheduleSlots(allLessons);
+            // Do not automatically act on ambiguous or overlapping records.
+            if (scheduleIssues.length) {
+                const code = "SCHEDULE_REVIEW_REQUIRED";
+                const error = "В расписании есть пересечения или неподтверждённое время. Проверьте записи вручную.";
+                window.MeshCore?.sendPanelUpdate?.({
+                    assistantId: "lessons", type: "error", title: "Требуется проверка расписания",
+                    summary: error, isError: true, code, scheduleIssues
+                });
+                return { ok: false, code, error, scheduleIssues };
+            }
             const selected = pickLessonsToLaunch(allLessons, {
                 allRemaining: Boolean(options.allRemaining),
                 autoAttach: Boolean(options.autoAttach)
@@ -489,6 +549,7 @@
 
     window.MeshLessons = {
         normalizeLessonItem,
+        diagnoseScheduleSlots,
         syncTodaySchedule,
         prepareAndStartLessons,
         getRunState: () => sendBg({ action: "lessons_run:state" }),
