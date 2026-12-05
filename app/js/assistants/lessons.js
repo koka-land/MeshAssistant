@@ -12,12 +12,23 @@
         return "";
     }
 
+    function assertScheduleContext(snapshot) {
+        const year = globalThis.MeshSubjectContext.normalizeAcademicYearId(getCookieValue("aid"));
+        if (year !== snapshot.academicYearId ||
+            getCookieValue("aupd_token") !== snapshot.token ||
+            getCookieValue("profile_id") !== snapshot.profileId) {
+            throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст авторизации или учебного года изменился. Обновите расписание.");
+        }
+    }
+
     async function resolveTeacherContext() {
         // Resolve fresh identity and year; never retain an old profile or year across calls.
         const academicYearId = globalThis.MeshSubjectContext.requireAcademicYearId({
             cookieAid: getCookieValue("aid")
         });
         const token = getCookieValue("aupd_token");
+        const snapshot = { academicYearId, token, profileId: getCookieValue("profile_id") };
+        if (!token) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждена авторизация. Обновите страницу МЭШ.");
         const headers = {
             "accept": "application/json",
             "x-mes-subsystem": "teacherweb"
@@ -39,28 +50,24 @@
             });
             if (res.ok) {
                 const session = await res.json();
-                const teacherProfile =
-                    session?.profiles?.find(p => p.type === "teacher" || p.role === "teacher") ||
-                    session?.profiles?.[0];
-                teacherId = teacherProfile?.id || session?.profile_id || session?.id || null;
+                const teacherProfiles = Array.isArray(session?.profiles)
+                    ? session.profiles.filter(p => p?.type === "teacher" || p?.role === "teacher")
+                    : [];
+                if (teacherProfiles.length === 1) {
+                    teacherId = globalThis.MeshSubjectContext.normalizeMa003Id(teacherProfiles[0].id);
+                }
             }
-        } catch (err) {
-            console.warn("[МЭШ Ассистент] Не удалось получить сессию:", err);
+        } catch {
+            // Do not log raw exceptions or session contents.
+            console.warn("[МЭШ Ассистент] Не удалось получить сессию");
         }
 
+        assertScheduleContext(snapshot);
         if (!teacherId) {
-            throw new Error("Не удалось определить ID учителя. Обновите страницу МЭШ.");
+            throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не удалось однозначно определить профиль учителя. Обновите страницу МЭШ.");
         }
-
         headers["profile-id"] = String(teacherId);
-        // Stop if the active account or year changed during the session read.
-        const currentYear = globalThis.MeshSubjectContext.requireAcademicYearId({
-            cookieAid: getCookieValue("aid")
-        });
-        if (currentYear !== academicYearId || getCookieValue("aupd_token") !== token) {
-            throw new Error("Контекст авторизации или учебного года изменился. Обновите расписание.");
-        }
-        return { teacherId, academicYearId, headers };
+        return { teacherId, academicYearId, headers, snapshot };
     }
 
     function pad2(n) {
@@ -271,8 +278,9 @@
         return error;
     }
 
-    async function fetchTodaySchedule({ teacherId, academicYearId, headers = {} }) {
+    async function fetchTodaySchedule({ teacherId, academicYearId, headers = {}, snapshot }) {
         const year = globalThis.MeshSubjectContext.requireAcademicYearId({ explicit: academicYearId });
+        assertScheduleContext(snapshot);
         const { dateStr: today } = getMoscowDateParts(Date.now());
 
         const url = new URL("https://school.mos.ru/api/ej/plan/teacher/v1/schedule_items");
@@ -311,6 +319,7 @@
         } catch {
             throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Не удалось прочитать ответ расписания.");
         }
+        assertScheduleContext(snapshot);
         const items = Array.isArray(data) ? data : (data?.items ?? data?.data);
         if (!Array.isArray(items) || items.some(item => !item || typeof item !== "object" || Array.isArray(item))) {
             throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Получен некорректный ответ расписания.");
@@ -393,6 +402,19 @@
         return allRemaining ? launchable : [launchable[0]];
     }
 
+    function safeScheduleDiagnostic(err) {
+        const messages = {
+            ACADEMIC_YEAR_MISSING: "Не удалось определить ID учебного года. Обновите страницу МЭШ.",
+            PROFILE_CONTEXT_MISSING: "Не удалось подтвердить профиль учителя. Обновите страницу МЭШ.",
+            PROFILE_CONTEXT_CHANGED: "Контекст авторизации или учебного года изменился. Обновите расписание.",
+            SCHEDULE_READ_FAILED: "Не удалось загрузить расписание. Проверьте соединение.",
+            INVALID_SCHEDULE_RESPONSE: "Получен некорректный ответ расписания."
+        };
+        const code = typeof err?.code === "string" && Object.hasOwn(messages, err.code)
+            ? err.code : "SCHEDULE_READ_FAILED";
+        return { code, error: messages[code] };
+    }
+
     async function syncTodaySchedule() {
         const sendPanelUpdate = window.MeshCore?.sendPanelUpdate;
         try {
@@ -402,11 +424,7 @@
             sendPanelUpdate?.({ type: "today_schedule", lessons, scheduleIssues });
             return { ok: true, lessons, scheduleIssues };
         } catch (err) {
-            const code = typeof err?.code === "string" ? err.code : "SCHEDULE_READ_FAILED";
-            const error = code === "ACADEMIC_YEAR_MISSING" || code === "INVALID_SCHEDULE_RESPONSE" ||
-                code === "SCHEDULE_READ_FAILED"
-                ? (err?.code === code ? err.message : "Ошибка загрузки расписания.")
-                : "Не удалось подтвердить контекст расписания.";
+            const { code, error } = safeScheduleDiagnostic(err);
             console.error("[МЭШ Ассистент] Ошибка расписания:", code);
             sendPanelUpdate?.({ type: "today_schedule", lessons: [], error, code });
             return { ok: false, error, code };
