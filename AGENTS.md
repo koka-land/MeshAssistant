@@ -1,6 +1,6 @@
 # Правила разработки MeshAssistant
 
-Актуальное состояние — [PROJECT_STATUS.md](docs/PROJECT_STATUS.md), постановка задач — [ROADMAP.md](docs/ROADMAP.md), выполненная работа — [WORKLOG.md](docs/WORKLOG.md). Доказательства и решения публикуются в GitHub. После приёмки MA-DOC-001 Google Docs остаётся историческим архивом.
+Актуальное состояние — [PROJECT_STATUS.md](docs/PROJECT_STATUS.md), постановка задач — [ROADMAP.md](docs/ROADMAP.md), выполненная работа — [WORKLOG.md](docs/WORKLOG.md). Рабочие документы, доказательства и решения ведутся в GitHub. Google Docs сохраняется как исторический архив.
 
 ## Полномочия и ограничения
 
