@@ -11,6 +11,7 @@ const load = (env, name) => vm.runInContext(
 const sourceUrl = "https://school.mos.ru/";
 const runKey = "meshLessonsRunState";
 const token = "synthetic-secret-never-in-messages";
+process.env.TZ = "America/Los_Angeles";
 const now = Date.parse("2026-12-05T07:00:00Z");
 const profileContext = { profileId: "901", academicYearId: "15" };
 const scenarioUrl = id => "https://uchebnik.mos.ru/composer3/lesson/" + id + "/management";
@@ -113,7 +114,14 @@ function createHarness() {
             },
             remove(id, callback) { removed.push(id); callback(); },
             sendMessage(id, message, callback) {
-                invoke(content.get(id), message).then(response => {
+                const handler = content.get(id);
+                if (!handler) {
+                    workerChrome.runtime.lastError = { message: "Synthetic tab has no receiver" };
+                    callback();
+                    delete workerChrome.runtime.lastError;
+                    return;
+                }
+                invoke(handler, message).then(response => {
                     io.afterContentReply?.(response);
                     callback(response);
                 });
@@ -185,6 +193,7 @@ function createHarness() {
             get innerHTML() { return this.html; },
             addEventListener() {}, closest() { return null; }
         });
+        let tick;
         const env = vm.createContext({
             window: { addEventListener() {} },
             document: {
@@ -193,8 +202,9 @@ function createHarness() {
             },
             chrome: { runtime: { onMessage: { addListener(fn) { deliverToPanel = fn; } } } },
             currentWindowId: 7,
-            Date: Clock, console, setInterval() { return 1; }
+            Date: Clock, console, setInterval(fn) { tick = fn; return 1; }
         });
+        load(env, "js/subject-context.js");
         load(env, "js/lessons-ui.js");
         const panel = env.window.MeshLessonsUI;
         // Load the actual panel listener. Other UI branches are outside lessons routing.
@@ -207,7 +217,7 @@ function createHarness() {
         panel.init({ onSendRunCommand: message => send({ ...message, windowId: 7 }), onFetchSchedule: () => send({
             windowId: 7, target: "content", payload: { action: "fetch_today_schedule" }
         }) });
-        return { panel, list: nodes.lessonsList };
+        return { panel, list: nodes.lessonsList, nodes, tick: () => tick() };
     }
 
     return {
@@ -248,7 +258,7 @@ function row(title) {
 
 function start(harness) {
     return harness.send({
-        action: "lessons_run:start", profileContext,
+        action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
         queue: [888, 889].map(id => ({
             id, launchUrl: scenarioUrl(id), displayTitle: "Synthetic " + id,
             scheduledEndAt: now + 2700000, headers: { Authorization: token }
@@ -425,10 +435,10 @@ const tests = [
         await entered.promise;
         h.changeProfile("902");
         assert.equal(list.children.length, 0);
+        await panel.requestTodaySchedule(true);
+        assert.match(list.children[0].innerHTML, /Replacement profile/);
         old.resolve(ok([row("Late previous profile")]));
         await pending;
-        assert.equal(list.children.length, 0);
-        await panel.requestTodaySchedule(true);
         assert.match(list.children[0].innerHTML, /Replacement profile/);
     }],
     ["Queue closes a tab created during a profile change and publishes no success", async () => {
@@ -652,6 +662,198 @@ const tests = [
             assert.equal(response.state.queue[0].materialId, "888");
             assert.equal(response.state.queue[0].pickedBySmartPick, refuse);
         }
+    }],
+    ["Moscow midnight refreshes the query, panel date and rows in a different browser timezone", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:15Z");
+        assert.notEqual(new Date(h.io.clock).getHours(), 23);
+        const dates = [];
+        h.attachContent(h.tabs[0], url => {
+            const from = url.searchParams.get("from");
+            assert.equal(url.searchParams.get("to"), from);
+            dates.push(from);
+            const begin = Date.parse(from + "T10:00:00+03:00");
+            return ok([{ ...row("Day " + from), begin_at: begin, end_at: begin + 2700000 }]);
+        });
+        const { panel, nodes, list, tick } = h.attachPanel();
+        await panel.requestTodaySchedule(true);
+        assert.match(nodes.lessonsDateLabel.textContent, /05\.12/);
+        assert.match(list.children[0].innerHTML, /Day 2026-12-05/);
+        h.io.clock = Date.parse("2026-12-05T21:00:00Z");
+        tick();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(dates, ["2026-12-05", "2026-12-06"]);
+        assert.match(nodes.lessonsDateLabel.textContent, /06\.12/);
+        assert.match(list.children[0].innerHTML, /Day 2026-12-06/);
+    }],
+    ["Absolute endpoints control display and launch even when duration disagrees", async () => {
+        const h = createHarness();
+        const fixture = {
+            ...row("Absolute lesson"),
+            begin_at: "2026-12-05T07:00:00Z",
+            end_at: "2026-12-05T07:02:00Z",
+            duration: 45
+        };
+        let materialReads = 0;
+        const lessons = h.attachContent(h.tabs[0], url => {
+            if (url.pathname.endsWith("schedule_items")) return ok([fixture]);
+            materialReads += 1;
+            return ok([material]);
+        });
+        const { panel, nodes, list, tick } = h.attachPanel();
+        await panel.requestTodaySchedule(true);
+        assert.match(list.children[0].innerHTML, /10:00.*10:02/s);
+        assert.match(list.children[0].className, /is-current/);
+        assert.equal(nodes.startLessonsBtn.disabled, false);
+        h.io.clock = now + 120000;
+        tick();
+        assert.match(list.children[0].className, /is-past/);
+        assert.equal(nodes.startLessonsBtn.disabled, true);
+        assert.equal((await lessons.prepareAndStartLessons({ allRemaining: true })).code, "NO_ELIGIBLE_LESSONS");
+        assert.equal(materialReads, 0);
+    }],
+    ["An old-day route reply is dropped and retried once on the new day", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:59Z");
+        const entered = deferred();
+        const old = deferred();
+        const dates = [];
+        h.attachContent(h.tabs[0], url => {
+            const day = url.searchParams.get("from");
+            dates.push(day);
+            if (day === "2026-12-05") { entered.resolve(); return old.promise; }
+            return ok([{ ...row("New-day response"), begin_at: now + 86400000, end_at: now + 89100000 }]);
+        });
+        const { panel, list } = h.attachPanel();
+        const request = panel.requestTodaySchedule(true);
+        await entered.promise;
+        h.io.clock += 1000;
+        old.resolve(ok([row("Late previous day")]));
+        await request;
+        assert.deepEqual(dates, ["2026-12-05", "2026-12-06"]);
+        assert.match(list.children[0].innerHTML, /New-day response/);
+    }],
+    ["Midnight clears displayed rows before a forced refresh settles and blocks start", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:58Z");
+        const old = deferred();
+        const entered = deferred();
+        const fresh = deferred();
+        let calls = 0;
+        h.attachContent(h.tabs[0], () => {
+            calls += 1;
+            if (calls === 1) return ok([row("Old visible row")]);
+            if (calls === 2) { entered.resolve(); return old.promise; }
+            return fresh.promise;
+        });
+        const { panel, nodes, list, tick } = h.attachPanel();
+        await panel.requestTodaySchedule(true);
+        assert.match(list.children[0].innerHTML, /Old visible row/);
+        const pending = panel.requestTodaySchedule(true);
+        await entered.promise;
+        h.io.clock += 2000;
+        tick();
+        assert.equal(list.children.length, 0);
+        assert.equal(nodes.startLessonsBtn.disabled, true);
+        assert.match(nodes.lessonsDateLabel.textContent, /06\.12/);
+        old.resolve(ok([row("Delayed old row")]));
+        await pending;
+        assert.equal(list.children.length, 0);
+        fresh.resolve(ok([{ ...row("New visible row"), begin_at: now + 86400000, end_at: now + 89100000 }]));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.match(list.children[0].innerHTML, /New visible row/);
+    }],
+    ["Malformed calendar/clock/duration and off-day rows cannot reach preparation", async () => {
+        for (const [fields, code] of [
+            [{ begin_at: "2026-02-30T10:00:00+03:00" }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ begin_at: "2026-12-05T24:00:00+03:00" }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ begin_at: null, time: [null, 15] }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ begin_at: null, time: ["", 15] }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ end_at: null, duration: 0 }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ end_at: null, duration: "bad" }, "SCHEDULE_REVIEW_REQUIRED"],
+            [{ begin_at: now + 86400000, end_at: now + 89100000 }, "INVALID_SCHEDULE_RESPONSE"]
+        ]) {
+            const h = createHarness();
+            const lessons = h.attachContent(h.tabs[0], url => {
+                assert.ok(url.pathname.endsWith("schedule_items"));
+                return ok([{ ...row("Wrong interval"), ...fields }]);
+            });
+            assert.equal((await lessons.prepareAndStartLessons({ allRemaining: true })).code, code);
+            assert.equal(h.created.length, 0);
+        }
+    }],
+    ["First opening is refused if the Moscow day changes during worker persistence", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:59Z");
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[0].state === "opening") h.io.clock += 1000;
+        };
+        const response = await h.send({
+            action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
+            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: h.io.clock + 2700000 }]
+        }, h.tabs[0]);
+        assert.equal(response.code, "SCHEDULE_DAY_CHANGED");
+        assert.equal(h.created.length, 0);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Service worker cannot restore an unconfirmed first opening after Moscow midnight", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:59Z");
+        let intermediate;
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[0].state === "opening") intermediate = structuredClone(values[runKey]);
+        };
+        const response = await h.send({
+            action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
+            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: h.io.clock + 2700000 }]
+        }, h.tabs[0]);
+        assert.equal(response.ok, true);
+        assert.equal(intermediate.startingScheduleDate, "2026-12-05");
+        h.local.set(runKey, intermediate);
+        h.io.clock += 1000;
+        h.startWorker();
+        const recovered = await h.send({ action: "lessons_run:resume", windowId: 7 });
+        assert.equal(recovered.ok, false);
+        assert.equal(h.created.length, 1);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Resuming a restored first opening rechecks the draft day at the next opening", async () => {
+        const h = createHarness();
+        h.io.clock = Date.parse("2026-12-05T20:59:58Z");
+        let intermediate;
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[0].state === "opening") intermediate = structuredClone(values[runKey]);
+        };
+        const response = await h.send({
+            action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
+            queue: [888, 889].map(id => ({
+                id, launchUrl: scenarioUrl(id), scheduledEndAt: h.io.clock + 2700000
+            }))
+        }, h.tabs[0]);
+        assert.equal(response.ok, true);
+        h.local.set(runKey, intermediate);
+        h.startWorker();
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[1].state === "opening") h.io.clock += 2000;
+        };
+        const resumed = await h.send({ action: "lessons_run:resume", windowId: 7 });
+        assert.equal(resumed.code, "SCHEDULE_DAY_CHANGED");
+        assert.equal(h.created.length, 1);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Routing selects the active tab and reports when its content receiver is missing", async () => {
+        const h = createHarness();
+        let otherReads = 0;
+        h.attachContent(h.tabs[1], () => { otherReads += 1; return ok([row("Other tab")]); });
+        const request = { windowId: 7, target: "content", payload: { action: "fetch_today_schedule" } };
+        const unavailable = await h.send(request);
+        assert.equal(unavailable.ok, false);
+        assert.match(unavailable.error, /Нет связи/);
+        assert.equal(otherReads, 0);
+        h.activate(12);
+        const recovered = await h.send(request);
+        assert.equal(recovered.ok, true);
+        assert.equal(otherReads, 1);
     }],
     ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
         const h = createHarness();

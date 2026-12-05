@@ -3,6 +3,11 @@
  * Запуск: node app/tests/ma-002c-lessons.test.js
  */
 const assert = require("node:assert/strict");
+const testTime = Date.parse("2026-12-05T07:00:00Z");
+class TestDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [testTime])); }
+    static now() { return testTime; }
+}
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -33,6 +38,7 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
     const sandbox = {
         window: windowObj,
         document: { cookie: cookies },
+        Date: TestDate,
         chrome,
         URL,
         Date,
@@ -116,7 +122,7 @@ async function main() {
 
     // 3. Подготовка очереди и формирование lessons_run:start с подменёнными API и Chrome (без зависимости от времени суток)
     await runTest("3. R-027/R-022: prepareAndStartLessons сохраняет абсолютные timestamps и формирует lessons_run:start", async () => {
-        const nowMs = Date.now();
+        const nowMs = testTime;
         const pastStart = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
         const pastEnd = new Date(nowMs - 75 * 60 * 1000).toISOString();
         const futureStart = new Date(nowMs + 60 * 60 * 1000).toISOString();

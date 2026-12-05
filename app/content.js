@@ -240,7 +240,7 @@
                 sendResponse?.({ ok: false, error: "Модуль запуска уроков не загружен. Обновите страницу МЭШ." });
                 return false;
             }
-            window.MeshLessons.prepareAndStartLessons(data).then(res => sendResponse?.(res));
+            window.MeshLessons.prepareAndStartLessons({ ...data, scheduleDate: data.scheduleDate ?? "" }).then(res => sendResponse?.(res));
             return true;
         } else if (action === "pause_lessons") {
             window.MeshLessons?.pauseRun?.();

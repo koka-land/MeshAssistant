@@ -107,6 +107,26 @@
         return { byUuid };
     }
 
+    function getMoscowScheduleTime(timestamp = Date.now()) {
+        const shifted = new Date(timestamp + 3 * 60 * 60 * 1000);
+        const iso = shifted.toISOString();
+        return {
+            date: iso.slice(0, 10),
+            time: iso.slice(11, 16),
+            minute: shifted.getUTCHours() * 60 + shifted.getUTCMinutes()
+        };
+    }
+
+    function getLessonTimeState(lesson, now = Date.now()) {
+        const start = lesson?.scheduledStartAt;
+        const end = lesson?.scheduledEndAt;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start) {
+            return "unverified";
+        }
+        if (now >= end) return "past";
+        return now >= start ? "current" : "upcoming";
+    }
+
     function requireAcademicYearId(sources) {
         const result = resolveAcademicYearId(sources);
         if (!result.ok) {
@@ -125,6 +145,8 @@
         resolveAcademicYearId,
         requireAcademicYearId,
         normalizeSubjectContext,
-        indexMaterialBatch
+        indexMaterialBatch,
+        getMoscowScheduleTime,
+        getLessonTimeState
     });
 })();

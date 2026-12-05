@@ -29,31 +29,25 @@
     let lastTimeStateKey = "";
     let timeRefreshIntervalId = null;
 
+    const { getMoscowScheduleTime, getLessonTimeState } = globalThis.MeshSubjectContext;
+
     function getTodayDateKey() {
-        const now = new Date();
-        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        return getMoscowScheduleTime().date;
     }
 
-    function computeLessonsTimeStateKey(lessons = []) {
-        const now = new Date();
-        const nowMin = now.getHours() * 60 + now.getMinutes();
-        return lessons.map(lesson => {
-            const startMin = timeToMinutes(lesson.startTime);
-            const endMin = timeToMinutes(lesson.endTime);
-            const isPast = endMin !== null && endMin < nowMin;
-            const isCurrent = startMin !== null && endMin !== null && nowMin >= startMin && nowMin <= endMin;
-            return isPast ? "p" : (isCurrent ? "c" : "u");
-        }).join("");
+    function computeLessonsTimeStateKey(lessons, now = Date.now()) {
+        return lessons.map(lesson => getLessonTimeState(lesson, now)).join(",");
     }
 
     function checkLessonsTimeTransition() {
-        if (!loaded || loading) return;
+        if (!loaded) return;
         const todayKey = getTodayDateKey();
         if (cachedDateKey && cachedDateKey !== todayKey) {
-            requestTodaySchedule(true);
+            invalidateSchedule();
+            if (!visible) requestTodaySchedule(true);
             return;
         }
-        if (!cachedLessons.length) return;
+        if (loading || !cachedLessons.length) return;
         const nextKey = computeLessonsTimeStateKey(cachedLessons);
         if (nextKey !== lastTimeStateKey) {
             renderLessons(cachedLessons);
@@ -87,15 +81,10 @@
             .replace(/"/g, "&quot;");
     }
 
-    function timeToMinutes(hhmm) {
-        const [h, m] = String(hhmm || "").split(":").map(Number);
-        if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-        return h * 60 + m;
-    }
-
     function setLoading(isLoading) {
         loading = Boolean(isLoading);
         refreshBtnEl?.classList.toggle("is-loading", loading);
+        if (loading && startBtnEl) startBtnEl.disabled = true;
     }
 
     function setRunningState(running) {
@@ -242,6 +231,7 @@
         cachedScheduleError = typeof result?.error === "string" ? result.error : "";
         cachedScheduleCode = typeof result?.code === "string" && /^[A-Z_]{1,80}$/.test(result.code) ? result.code : "";
         loaded = !cachedScheduleError && result?.ok !== false;
+        cachedDateKey = loaded ? (result?.scheduleDate) : "";
         if (!loaded) cachedLessons = [];
         renderLessons(loaded ? (result?.lessons || []) : [], cachedScheduleError);
     }
@@ -250,11 +240,8 @@
         if (!listEl) return;
 
         if (dateLabelEl) {
-            const todayStr = new Date().toLocaleDateString("ru-RU", {
-                day: "2-digit",
-                month: "2-digit"
-            });
-            dateLabelEl.textContent = `Уроки на сегодня (${todayStr})`;
+            const [, month, day] = getTodayDateKey().split("-");
+            dateLabelEl.textContent = "Уроки на сегодня (" + day + "." + month + ")";
         }
 
         if (errorText) {
@@ -266,7 +253,6 @@
 
         if (!Array.isArray(lessons) || lessons.length === 0) {
             cachedLessons = [];
-            cachedDateKey = getTodayDateKey();
             lastTimeStateKey = "";
             listEl.innerHTML = `<div class="lessons-empty">На сегодня уроков не найдено</div>`;
             if (startBtnEl && !isRunning) startBtnEl.disabled = true;
@@ -275,11 +261,8 @@
         }
 
         cachedLessons = lessons;
-        cachedDateKey = getTodayDateKey();
-        lastTimeStateKey = computeLessonsTimeStateKey(lessons);
-
-        const now = new Date();
-        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const now = Date.now();
+        lastTimeStateKey = computeLessonsTimeStateKey(lessons, now);
         const allowWithoutScenario = Boolean(autoAttachCheckboxEl?.checked);
 
         listEl.innerHTML = "";
@@ -287,12 +270,11 @@
         let hasLaunchable = false;
 
         lessons.forEach((lesson, index) => {
-            const startMin = timeToMinutes(lesson.startTime);
-            const endMin = timeToMinutes(lesson.endTime);
-            const isPast = endMin !== null && endMin < nowMin;
-            const isCurrent = !isPast && startMin !== null && endMin !== null && nowMin >= startMin && nowMin <= endMin;
+            const state = getLessonTimeState(lesson, now);
+            const isPast = state === "past";
+            const isCurrent = state === "current";
 
-            if (!isPast) {
+            if (state === "upcoming" || isCurrent) {
                 hasRemainingLessons = true;
                 if (lesson.hasScenario || allowWithoutScenario) {
                     hasLaunchable = true;
@@ -330,6 +312,7 @@
     async function requestTodaySchedule(force = false) {
         if (!force && (loaded || loading)) return;
         const request = ++scheduleRequest;
+        const requestedDay = getTodayDateKey();
 
         setLoading(true);
         if (listEl && !loaded) {
@@ -339,7 +322,16 @@
         try {
             const res = await requestScheduleFn?.(Boolean(force));
             if (request !== scheduleRequest) return;
-            if (res?.ok && Array.isArray(res.lessons)) {
+            const day = getTodayDateKey();
+            if (requestedDay !== day) {
+                acceptScheduleResult({ ok: false });
+                return requestTodaySchedule(true);
+            }
+            if (res?.ok && res.scheduleDate !== day) {
+                acceptScheduleResult({
+                    ok: false, code: "SCHEDULE_DAY_CHANGED", error: "Дата расписания изменилась."
+                });
+            } else if (res?.ok && Array.isArray(res.lessons)) {
                 acceptScheduleResult(res);
             } else if (res?.error) {
                 acceptScheduleResult({ ...res, ok: false });
@@ -366,7 +358,7 @@
         if (!card || isRunning || isStarting) return;
 
         checkLessonsTimeTransition();
-        if (startBtnEl?.disabled) return;
+        if (loading || cachedDateKey !== getTodayDateKey() || startBtnEl?.disabled) return;
 
         isStarting = true;
         cachedMaterialIssues = [];
@@ -396,7 +388,7 @@
 
         try {
             const res = await sendCommandFn?.({
-                action: "start_lessons",
+                action: "start_lessons", scheduleDate: cachedDateKey,
                 allRemaining,
                 autoAttach
             });

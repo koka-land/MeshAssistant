@@ -2,6 +2,11 @@
  * Synthetic records only. No material requests, launches, or real network.
  */
 const assert=require("node:assert/strict");
+const testTime = Date.parse("2026-12-05T07:00:00Z");
+class TestDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [testTime])); }
+    static now() { return testTime; }
+}
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
@@ -21,17 +26,20 @@ const node=()=>({children:[],textContent:"",className:"",style:{},_html:"",
     appendChild(n){this.children.push(n)},classList:{toggle(){},add(){},remove(){}},
     addEventListener(){},closest(){return null}});
 const ui=vm.createContext({
+    Date: TestDate,
     window:{addEventListener(){}},
     document:{getElementById(id){return nodes[id]??(nodes[id]=node())},createElement:node,addEventListener(){}},
     chrome:{runtime:{sendMessage(msg,cb){assert.equal(msg.action,"lessons_run:state");cb({ok:false})}}},
     setInterval(){return 1},console
 });
+vm.runInContext(read("js/subject-context.js"),ui);
 vm.runInContext(read("js/lessons-ui.js"),ui);
 const panel=ui.window.MeshLessonsUI;
 const cookie="aupd_token=synthetic; profile_id=901; aid=15";
 const calls=[],events=[];
 let rows=[],mode="ok";
 const content=vm.createContext({
+    Date: TestDate,
     window:{},document:{cookie},URL,console:{log(){},warn(){},error(){}},
     chrome:{runtime:{sendMessage(msg){
         assert.equal(msg.target,"sidepanel");

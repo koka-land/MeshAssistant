@@ -81,47 +81,29 @@
         return { teacherId, academicYearId, headers, snapshot };
     }
 
-    function pad2(n) {
-        return String(n).padStart(2, "0");
-    }
+    const LAST_MOSCOW_TIMESTAMP = Date.UTC(9999, 11, 31, 20, 59, 59, 999);
 
-    const MOSCOW_TZ_OFFSET_MS = 3 * 60 * 60 * 1000;
-
-    function getMoscowDateParts(nowMs = Date.now()) {
-        const msk = new Date(Number(nowMs) + MOSCOW_TZ_OFFSET_MS);
-        const year = msk.getUTCFullYear();
-        const month = msk.getUTCMonth() + 1;
-        const day = msk.getUTCDate();
-        const hours = msk.getUTCHours();
-        const minutes = msk.getUTCMinutes();
-        return {
-            dateStr: `${year}-${pad2(month)}-${pad2(day)}`,
-            minutesOfDay: hours * 60 + minutes
-        };
-    }
-
-    function parseStartMinutes(item) {
-        if (Array.isArray(item.time) && item.time.length >= 2) {
-            const h = Number(item.time[0]);
-            const m = Number(item.time[1]);
-            if (Number.isFinite(h) && Number.isFinite(m)) {
-                return h * 60 + m;
-            }
+    function parseScheduleTimestamp(value) {
+        if (typeof value === "number") {
+            return value > 0 && value <= LAST_MOSCOW_TIMESTAMP ? value : null;
         }
-        if (item.iso_date_time) {
-            const match = String(item.iso_date_time).match(/T(\d{2}):(\d{2})/);
-            if (match) {
-                return Number(match[1]) * 60 + Number(match[2]);
-            }
-        }
-        return null;
+        if (typeof value !== "string") return null;
+        const match = /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
+        if (!match) return null;
+        const midnight = new Date(match[1] + "T00:00:00Z");
+        if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== match[1]) return null;
+        return parseScheduleTimestamp(Date.parse(match[1] + "T" + match[2] + (match[3] || "+03:00")));
     }
 
-    function minutesToHHMM(totalMinutes) {
-        if (!Number.isFinite(totalMinutes)) return "";
-        const h = Math.floor(totalMinutes / 60) % 24;
-        const m = totalMinutes % 60;
-        return `${pad2(h)}:${pad2(m)}`;
+    function scheduledClockTime(item, scheduleDate) {
+        if (!Array.isArray(item.time) || item.time.length < 2) return null;
+        const parts = item.time.slice(0, 2);
+        if (parts.some(value => typeof value !== "string" && typeof value !== "number")) return null;
+        const values = parts.map(String);
+        if (values.some(value => !/^\d{1,2}$/.test(value))) return null;
+        const date = typeof item.date === "string" ? item.date.slice(0, 10) : scheduleDate;
+        const time = values.map(value => value.padStart(2, "0")).join(":");
+        return parseScheduleTimestamp(date + "T" + time);
     }
 
     function extractScripts(item) {
@@ -142,41 +124,21 @@
     function normalizeLessonItem(item, scheduleDate = null) {
         if (!item || item.cancelled) return null;
 
-        const startMin = parseStartMinutes(item);
-        const duration = Number(item.duration) || 45;
-        const endMin = startMin !== null ? startMin + duration : null;
-
-        const startTime = minutesToHHMM(startMin);
-        const endTime = minutesToHHMM(endMin);
-
-        const parseIsoMs = (val) => {
-            if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
-            if (typeof val === "string" && val.trim()) {
-                const ms = Date.parse(val);
-                if (Number.isFinite(ms)) return ms;
-            }
-            return null;
-        };
-
-        const dateStr = (typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.date))
-            ? item.date.slice(0, 10)
-            : scheduleDate;
-
-        const minutesOnDate = (yyyyMmDd, mins) => {
-            if (!yyyyMmDd || mins === null) return null;
-            const hh = pad2(Math.floor(mins / 60));
-            const mm = pad2(mins % 60);
-            const ms = Date.parse(`${yyyyMmDd}T${hh}:${mm}:00+03:00`);
-            return Number.isFinite(ms) ? ms : null;
-        };
-
-        const scheduledStartAt =
-            parseIsoMs(item.begin_at ?? item.start_at ?? item.starts_at ?? item.scheduledStartAt) ??
-            minutesOnDate(dateStr, startMin);
-
-    const scheduledEndAt =
-            parseIsoMs(item.end_at ?? item.ends_at ?? item.scheduledEndAt) ??
-            (scheduledStartAt !== null ? scheduledStartAt + duration * 60 * 1000 : minutesOnDate(dateStr, endMin));
+        const contract = globalThis.MeshSubjectContext;
+        const rawStart = item.begin_at ?? item.start_at ?? item.starts_at ?? item.scheduledStartAt ?? item.iso_date_time;
+        const rawEnd = item.end_at ?? item.ends_at ?? item.scheduledEndAt;
+        const scheduledStartAt = rawStart == null
+            ? scheduledClockTime(item, scheduleDate)
+            : parseScheduleTimestamp(rawStart);
+        const rawDuration = item.duration;
+        const duration = rawDuration == null ? 45 :
+            ["string", "number"].includes(typeof rawDuration) && /^\d+(?:\.\d+)?$/.test(String(rawDuration))
+                ? Number(rawDuration) : null;
+        const scheduledEndAt = rawEnd == null
+            ? scheduledStartAt !== null && duration > 0 ? parseScheduleTimestamp(scheduledStartAt + duration * 60000) : null
+            : parseScheduleTimestamp(rawEnd);
+        const start = scheduledStartAt === null ? null : contract.getMoscowScheduleTime(scheduledStartAt);
+        const end = scheduledEndAt === null ? null : contract.getMoscowScheduleTime(scheduledEndAt);
 
         const lessonNumber = item.study_ordinal ?? item.lesson_number ?? null;
 
@@ -217,12 +179,12 @@
             classNumber,
             didacticIds,
             lessonNumber,
-            startTime,
-            endTime,
+            startTime: start?.time || "",
+            endTime: end?.time || "",
             ...(scheduledStartAt !== null ? { scheduledStartAt } : {}),
             ...(scheduledEndAt !== null ? { scheduledEndAt } : {}),
-            startMin,
-            endMin,
+            startMin: start?.minute ?? null,
+            endMin: end?.minute ?? null,
             displayTitle,
             className,
             subjectName,
@@ -290,10 +252,9 @@
         return error;
     }
 
-    async function fetchTodaySchedule({ teacherId, academicYearId, headers = {}, snapshot }) {
+    async function fetchTodaySchedule({ teacherId, academicYearId, headers = {}, snapshot }, today) {
         const year = globalThis.MeshSubjectContext.requireAcademicYearId({ explicit: academicYearId });
         assertScheduleContext(snapshot);
-        const { dateStr: today } = getMoscowDateParts(Date.now());
 
         const url = new URL("https://school.mos.ru/api/ej/plan/teacher/v1/schedule_items");
         url.searchParams.set("academic_year_id", year);
@@ -337,7 +298,7 @@
             throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Получен некорректный ответ расписания.");
         }
 
-        return items
+        const lessons = items
             .map((item) => normalizeLessonItem(item, today))
             .filter(Boolean)
             .sort((a, b) => {
@@ -349,6 +310,12 @@
                 }
                 return 0;
             });
+
+        if (lessons.some(lesson => lesson.scheduledStartAt &&
+            globalThis.MeshSubjectContext.getMoscowScheduleTime(lesson.scheduledStartAt).date !== today)) {
+            throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Ответ содержит уроки за другой день.");
+        }
+        return lessons;
     }
 
     async function resolveLessonTemplateUuid(lesson, ctx) {
@@ -394,21 +361,11 @@
     }
 
     function pickLessonsToLaunch(lessons = [], { allRemaining = false, autoAttach = false, nowMs = Date.now() } = {}) {
-        const now = Number(nowMs) || Date.now();
-        const { minutesOfDay: nowMskMin } = getMoscowDateParts(now);
-
-        const upcoming = lessons.filter(item => {
-            const endAt = Number(item?.scheduledEndAt ?? item?.endsAt);
-            if (Number.isFinite(endAt) && endAt > 0) {
-                return endAt >= now;
-            }
-            if (item?.endMin !== null && item?.endMin !== undefined) {
-                return item.endMin >= nowMskMin;
-            }
-            return true;
+        const contract = globalThis.MeshSubjectContext;
+        const launchable = lessons.filter(item => {
+            const state = contract.getLessonTimeState(item, nowMs);
+            return (state === "upcoming" || state === "current") && (item.hasScenario || autoAttach);
         });
-
-        const launchable = upcoming.filter(item => item.hasScenario || autoAttach);
         if (!launchable.length) return [];
 
         return allRemaining ? launchable : [launchable[0]];
@@ -421,12 +378,19 @@
             PROFILE_CONTEXT_CHANGED: "Контекст авторизации или учебного года изменился. Обновите расписание.",
             SCHEDULE_READ_FAILED: "Не удалось загрузить расписание. Проверьте соединение.",
             INVALID_SCHEDULE_RESPONSE: "Получен некорректный ответ расписания.",
+            SCHEDULE_DAY_CHANGED: "Наступил новый день по московскому времени. Обновите расписание.",
             NO_ELIGIBLE_LESSONS: "Нет актуальных уроков со сценарием для запуска.",
             PREPARATION_FAILED: "Не удалось подготовить уроки."
         };
         const code = typeof err?.code === "string" && Object.hasOwn(messages, err.code)
             ? err.code : fallbackCode;
         return { code, error: messages[code] };
+    }
+
+    function assertScheduleDay(day) {
+        if (day !== globalThis.MeshSubjectContext.getMoscowScheduleTime().date) {
+            throw scheduleReadError("SCHEDULE_DAY_CHANGED", "Наступил новый день по московскому времени.");
+        }
     }
 
     async function syncTodaySchedule(expectedProfile) {
@@ -442,9 +406,11 @@
                 }
             }
             const ctx = await resolveTeacherContext();
-            const lessons = await fetchTodaySchedule(ctx);
+            const scheduleDate = globalThis.MeshSubjectContext.getMoscowScheduleTime().date;
+            const lessons = await fetchTodaySchedule(ctx, scheduleDate);
+            assertScheduleDay(scheduleDate);
             const scheduleIssues = diagnoseScheduleSlots(lessons);
-            return { ok: true, lessons, scheduleIssues };
+            return { ok: true, lessons, scheduleIssues, scheduleDate };
         } catch (err) {
             const { code, error } = safeScheduleDiagnostic(err);
             console.error("[МЭШ Ассистент] Ошибка расписания:", code);
@@ -549,7 +515,10 @@
         try {
             const ctx = await resolveTeacherContext();
             getInitiatingProfile(ctx.snapshot);
-            const allLessons = await fetchTodaySchedule(ctx);
+            const scheduleDate = options.scheduleDate ?? globalThis.MeshSubjectContext.getMoscowScheduleTime().date;
+            assertScheduleDay(scheduleDate);
+            const allLessons = await fetchTodaySchedule(ctx, scheduleDate);
+            assertScheduleDay(scheduleDate);
             const scheduleIssues = diagnoseScheduleSlots(allLessons);
             // Do not automatically act on ambiguous or overlapping records.
             if (scheduleIssues.length) {
@@ -636,8 +605,10 @@
                 return { ok: false, code, error, materialIssues };
             }
 
+            assertScheduleDay(scheduleDate);
             return await sendBg({
                 action: "lessons_run:start",
+                scheduleDate,
                 profileContext: getInitiatingProfile(ctx.snapshot),
                 queue,
                 allRemaining: Boolean(options.allRemaining),

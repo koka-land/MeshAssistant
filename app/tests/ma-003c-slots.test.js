@@ -1,5 +1,10 @@
 /** MA-003C2: read-only overlap diagnostics; no live requests. */
 const assert=require("node:assert/strict");
+const testTime = Date.parse("2026-12-05T07:00:00Z");
+class TestDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [testTime])); }
+    static now() { return testTime; }
+}
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
@@ -7,6 +12,7 @@ const root=path.resolve(__dirname,"..");
 const events=[],messages=[],calls=[];
 let records=[];
 const env=vm.createContext({
+    Date: TestDate,
     document:{cookie:"aupd_token=synthetic; profile_id=901; aid=15"},
     window:{MeshCore:{sendPanelUpdate:e=>events.push(e)}},
     console:{log(){},warn(){},error(){}},URL,

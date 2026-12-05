@@ -33,9 +33,10 @@ const ui=vm.createContext({
     chrome:{runtime:{sendMessage(msg,cb){cb({ok:false})}}},
     setInterval(){return 1},console
 });
+vm.runInContext(read("js/subject-context.js"),ui);
 vm.runInContext(read("js/lessons-ui.js"),ui);
 const api=ui.window.MeshLessonsUI;
-api.init({onFetchSchedule:async()=>schedule});
+api.init({onFetchSchedule:async()=>({ ...schedule, scheduleDate: ui.MeshSubjectContext.getMoscowScheduleTime().date })});
 async function main(){
     await api.requestTodaySchedule(true);
     const list=nodes.lessonsList;

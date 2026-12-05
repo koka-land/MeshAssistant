@@ -160,7 +160,8 @@ function loadBackground(mockOpts = {}) {
                 }
             };
             const starting = msg.action === "lessons_run:start";
-            const payload = starting ? { ...msg, profileContext: testProfile } : { windowId: 7, ...msg };
+            const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
+            const payload = starting ? { ...msg, profileContext: testProfile, scheduleDate: day } : { windowId: 7, ...msg };
             const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
             const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);

@@ -714,13 +714,23 @@ async function registerPendingCloseTab({ tabId, runId = null, lessonId = null, v
     }, holdMs);
 }
 
-async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS, runId = null, lessonId = null, owner, initiating, launchUrlError } = {}) {
+async function assertStartingScheduleDay(scheduleDate, runId) {
+    if (scheduleDate !== undefined && scheduleDate !== globalThis.MeshSubjectContext.getMoscowScheduleTime().date) {
+        await writeLessonsRunState(null);
+        stopLessonsLoopIfIdle(false);
+        if (runId) await cleanupDueBackgroundTabs({ forceRunId: runId }).catch(() => {});
+        throw smartPickReadError("SCHEDULE_DAY_CHANGED");
+    }
+}
+
+async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS, runId = null, lessonId = null, owner, initiating, launchUrlError, scheduleDate } = {}) {
     const validation = validateScenarioLaunchUrl(url);
     if (!validation.ok) {
         return { ok: false, error: launchUrlError || validation.error };
     }
 
     const beforeOpen = await requireRunOwner(owner, runId, undefined, initiating);
+    await assertStartingScheduleDay(scheduleDate, runId);
     const createRes = await new Promise((resolve) => {
         chrome.tabs.create({
             url: validation.normalizedUrl, active: Boolean(active), windowId: owner.windowId
@@ -743,6 +753,7 @@ async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_
 
     try {
         await requireRunOwner(owner, runId, undefined, beforeOpen);
+        await assertStartingScheduleDay(scheduleDate, runId);
     } catch (error) {
         await removeTabSafe(createRes.tabId);
         throw error;
@@ -1224,6 +1235,7 @@ async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true
                 runId: workingState.runId || null,
                 lessonId: item.id ?? null,
                 launchUrlError: item.launchUrlError,
+                scheduleDate: workingState.startingScheduleDate,
                 owner: workingState.owner
             })
             : { ok: true, tabId: item.openedTabId ?? null };
@@ -1296,6 +1308,7 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
 
     const nextState = {
         ...latestState,
+        startingScheduleDate: undefined,
         browserSessionId,
         status: RUN_STATUSES.RUNNING,
         revision: nextRevision(latestState),
@@ -1309,6 +1322,7 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     };
     await writeLessonsRunState(nextState);
     await requireRunOwner(nextState.owner, nextState.runId);
+    await assertStartingScheduleDay(latestState.startingScheduleDate, nextState.runId);
 
     const snap = buildLessonsSnapshot(nextState, now);
     broadcastLessonsPanelUpdate(nextState.owner, {
@@ -1325,6 +1339,7 @@ async function reconcileStateAfterRestart(state, now = Date.now()) {
     const normalized = migrateLessonsRunState(state);
     if (!normalized) return null;
     await requireRunOwner(normalized.owner, normalized.runId);
+    await assertStartingScheduleDay(normalized.startingScheduleDate, normalized.runId);
 
     const queue = normalized.queue;
     const durationSec = Number(normalized.durationSec) || LESSON_TIMER_SECONDS;
@@ -2409,6 +2424,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     const initiating = await readLessonTabContext(sender.tab);
                     const { owner } = initiating;
                     requireInitiatingProfile(msg.profileContext, owner);
+                    if (msg.scheduleDate !== globalThis.MeshSubjectContext.getMoscowScheduleTime().date) {
+                        throw smartPickReadError("SCHEDULE_DAY_CHANGED");
+                    }
                     const existing = await readActiveLessonsRunState();
                     if (isRunStateActive(existing)) {
                         await requireRunOwner(existing.owner, existing.runId, owner.windowId);
@@ -2476,6 +2494,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         // R-019: сохраняем opening, runId, currentIndex и revision ДО вызова chrome.tabs.create
                         await writeLessonsRunState({
                             runId,
+                            startingScheduleDate: msg.scheduleDate,
                             browserSessionId,
                             revision: currentRevision,
                             createdAt: now,
@@ -2497,6 +2516,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             runId,
                             lessonId: queue[i]?.id ?? null,
                             launchUrlError: queue[i].launchUrlError,
+                            scheduleDate: msg.scheduleDate,
                             owner,
                             initiating
                         });
@@ -2570,6 +2590,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     };
                     await writeLessonsRunState(state);
                     await requireRunOwner(owner, runId, windowId, initiating);
+                    await assertStartingScheduleDay(msg.scheduleDate, runId);
                     await ensureLessonsLoopRunning();
 
                     const snap = buildLessonsSnapshot(state, now);
@@ -2746,6 +2767,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                     const next = {
                         ...state,
+                        startingScheduleDate: undefined,
                         browserSessionId,
                         status: RUN_STATUSES.RUNNING,
                         currentIndex: idx,
@@ -2758,6 +2780,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     };
                     await writeLessonsRunState(next);
                     await requireRunOwner(next.owner, next.runId, windowId, initiating);
+                    await assertStartingScheduleDay(state.startingScheduleDate, next.runId);
                     await ensureLessonsLoopRunning();
                     const snap = buildLessonsSnapshot(next, now);
                     broadcastLessonsPanelUpdate(next.owner, {
