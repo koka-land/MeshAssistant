@@ -185,9 +185,9 @@
         const displayTitle = `${className} · ${subjectName}`;
 
         const classMatch = String(className || "").match(/(\d{1,2})/);
-        const classLevel = item.class_level_id
-            ? Number(item.class_level_id)
-            : (classMatch ? Number(classMatch[1]) : null);
+        const normalizeId = globalThis.MeshSubjectContext.normalizeMa003Id;
+        const classLevelId = normalizeId(item.class_level_id);
+        const classNumber = normalizeId(classMatch?.[1]);
 
         const rawDidactic = Array.isArray(item.didactic_units)
             ? item.didactic_units
@@ -205,7 +205,7 @@
         const scriptItems = lessonScripts
             .map(s => ({
                 uuid: s?.uuid || "",
-                originalUuid: s?.original_uuid || s?.uuid || ""
+                originalUuid: s?.original_uuid || ""
             }))
             .filter(s => s.originalUuid || s.uuid);
 
@@ -213,7 +213,8 @@
             id: item.id,
             groupId: item.group_id || null,
             subjectId: item.subject_id || null,
-            classLevel,
+            classLevelId,
+            classNumber,
             didacticIds,
             lessonNumber,
             startTime,
@@ -351,39 +352,36 @@
     }
 
     async function resolveLessonTemplateUuid(lesson, ctx) {
-        const candidates = (lesson.scriptItems || [])
-            .map(s => s.originalUuid || s.uuid)
-            .filter(Boolean);
-        if (!candidates.length) return "";
+        const candidates = lesson.scriptItems.filter(item => typeof item.uuid === "string" && item.uuid);
+        if (!candidates.length) return { code: "ATTACHED_MATERIAL_UNVERIFIED" };
+        const uuids = [...new Set(candidates.map(item => item.uuid))];
 
+        let raw;
         try {
-            const res = await fetch("https://school.mos.ru/api/materials/v3/materials/bulk/uuids", {
+            const response = await fetch("https://school.mos.ru/api/materials/v3/materials/bulk/uuids", {
                 method: "POST",
                 credentials: "include",
-                headers: {
-                    ...ctx.headers,
-                    "content-type": "application/json"
-                },
-                body: JSON.stringify([...new Set(candidates)])
+                headers: { ...ctx.headers, "content-type": "application/json" },
+                body: JSON.stringify(uuids)
             });
-            if (res.ok) {
-                const raw = await res.json();
-                const list = Array.isArray(raw) ? raw : (raw?.items || raw?.data || []);
-                const templateItem = list.find(
-                    m => m && m.original_uuid && (!m.type || m.type === "LessonTemplate")
-                );
-                if (templateItem?.original_uuid) {
-                    assertScheduleContext(ctx.snapshot);
-                    return String(templateItem.original_uuid);
-                }
-            }
+            if (!response.ok) return { code: "MATERIALS_READ_FAILED" };
+            raw = await response.json();
         } catch {
-            assertScheduleContext(ctx.snapshot);
-            console.warn("[МЭШ Ассистент] Проверка материалов по UUID не удалась.");
+            return { code: "MATERIALS_READ_FAILED" };
         }
-
         assertScheduleContext(ctx.snapshot);
-        return candidates[0];
+
+        const { code, byUuid } = globalThis.MeshSubjectContext.indexMaterialBatch(raw, uuids);
+        if (code) return { code };
+        for (const item of candidates) {
+            const material = byUuid.get(item.uuid);
+            const id = typeof material.original_uuid === "string" ? material.original_uuid : "";
+            if (material.type === "LessonTemplate" && /^[\w-]+$/.test(id) &&
+                (!item.originalUuid || String(item.originalUuid) === id)) {
+                return { materialId: id };
+            }
+        }
+        return { code: "ATTACHED_MATERIAL_UNVERIFIED" };
     }
 
     function buildLessonManagementUrl(lesson, materialId, teacherId) {
@@ -486,6 +484,7 @@
             KTP_READ_FAILED: "Ошибка чтения КТП.",
             INVALID_KTP_RESPONSE: "Некорректный ответ КТП.",
             MATERIALS_READ_FAILED: "Ошибка чтения материалов.",
+            ATTACHED_MATERIAL_UNVERIFIED: "Прикреплённый сценарий не подтверждён.",
             INVALID_MATERIALS_RESPONSE: "Некорректный ответ материалов.",
             MATERIALS_RESPONSE_INCOMPLETE: "Неполный ответ материалов.",
             LIBRARY_READ_FAILED: "Ошибка чтения каталога.",
@@ -499,19 +498,28 @@
         return { code, error: messages[code] };
     }
 
-    async function resolveSmartPickUrl(lesson, ctx) {
+    function readLessonSubject(lesson, ctx) {
+        return globalThis.MeshSubjectContext.normalizeSubjectContext({
+            groupId: lesson.groupId,
+            subjectId: lesson.subjectId,
+            teacherId: ctx.teacherId,
+            academicYearId: ctx.academicYearId,
+            classLevelId: lesson.classLevelId,
+            classNumber: lesson.classNumber,
+            source: "api_schedule"
+            // The schedule contract does not establish a source for program IDs.
+        });
+    }
+
+    async function resolveSmartPickUrl(lesson, ctx, subject) {
         const picked = await sendBg({
             action: "smart_pick:lesson",
             profileContext: getInitiatingProfile(ctx.snapshot),
             payload: {
-                groupId: lesson.groupId,
+                ...subject,
                 lessonId: lesson.id,
                 lessonName: lesson.lessonName || lesson.subjectName || "",
-                classLevel: lesson.classLevel,
-                didacticIds: lesson.didacticIds || [],
-                academicYearId: ctx.academicYearId,
-                subjectId: lesson.subjectId,
-                teacherId: ctx.teacherId
+                didacticIds: lesson.didacticIds || []
             }
         });
 
@@ -526,7 +534,7 @@
             return { diagnostic: smartPickDiagnostic(picked) };
         }
 
-        const url = buildLessonManagementUrl(lesson, scenario.id, ctx.teacherId);
+        const url = buildLessonManagementUrl(subject, scenario.id, subject.teacherId);
         if (!url) return { diagnostic: smartPickDiagnostic(null) };
 
         return {
@@ -565,6 +573,11 @@
             const queue = [];
             const materialIssues = [];
             for (const lesson of selected) {
+                const subject = readLessonSubject(lesson, ctx);
+                if (!subject.ok || !subject.context.groupId) {
+                    materialIssues.push(smartPickDiagnostic({ code: subject.code || "SUBJECT_CONTEXT_MISSING" }));
+                    continue;
+                }
                 let launchUrl = "";
                 let materialId = "";
                 let pickedBySmartPick = false;
@@ -572,13 +585,15 @@
                 let scenarioTitle = "";
 
                 if (lesson.hasScenario) {
-                    materialId = await resolveLessonTemplateUuid(lesson, ctx);
+                    const attached = await resolveLessonTemplateUuid(lesson, ctx);
                     assertScheduleContext(ctx.snapshot);
-                    launchUrl = buildLessonManagementUrl(lesson, materialId, ctx.teacherId);
+                    if (attached.code) materialIssues.push(smartPickDiagnostic(attached));
+                    materialId = attached.materialId || "";
+                    launchUrl = buildLessonManagementUrl(subject.context, materialId, subject.context.teacherId);
                 }
 
                 if (!launchUrl && options.autoAttach) {
-                    const smart = await resolveSmartPickUrl(lesson, ctx);
+                    const smart = await resolveSmartPickUrl(lesson, ctx, subject.context);
                     assertScheduleContext(ctx.snapshot);
                     if (smart?.diagnostic) {
                         materialIssues.push(smart.diagnostic);

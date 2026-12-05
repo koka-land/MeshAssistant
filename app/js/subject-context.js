@@ -92,6 +92,21 @@
         };
     }
 
+    function indexMaterialBatch(response, requestedUuids) {
+        const items = Array.isArray(response) ? response : (response?.items ?? response?.data);
+        if (!Array.isArray(items)) return { code: "INVALID_MATERIALS_RESPONSE" };
+        const requested = new Set(requestedUuids);
+        const byUuid = new Map();
+        for (const item of items) {
+            if (typeof item?.uuid !== "string" || !requested.has(item.uuid) || byUuid.has(item.uuid)) {
+                return { code: "INVALID_MATERIALS_RESPONSE" };
+            }
+            byUuid.set(item.uuid, item);
+        }
+        if (byUuid.size !== requested.size) return { code: "MATERIALS_RESPONSE_INCOMPLETE" };
+        return { byUuid };
+    }
+
     function requireAcademicYearId(sources) {
         const result = resolveAcademicYearId(sources);
         if (!result.ok) {
@@ -109,6 +124,7 @@
         normalizeProfileContext,
         resolveAcademicYearId,
         requireAcademicYearId,
-        normalizeSubjectContext
+        normalizeSubjectContext,
+        indexMaterialBatch
     });
 })();

@@ -1718,18 +1718,8 @@ async function resolveKtpMaterialsByUuids(uuids, smartPickCache, schoolHeaders) 
             headers: { ...schoolHeaders, "Content-Type": "application/json" },
             body: JSON.stringify(missing)
         }, schoolHeaders, "MATERIALS_READ_FAILED");
-        const items = Array.isArray(list) ? list : (list?.items ?? list?.data);
-        if (!Array.isArray(items)) throw smartPickReadError("INVALID_MATERIALS_RESPONSE");
-        const byUuid = new Map();
-        for (const m of items) {
-            if (!m || typeof m.uuid !== "string" || !missing.includes(m.uuid) || byUuid.has(m.uuid)) {
-                throw smartPickReadError("INVALID_MATERIALS_RESPONSE");
-            }
-            byUuid.set(m.uuid, m);
-        }
-        // The bulk API's omission semantics are not confirmed. Do not treat
-        // missing requested records as a successful complete response.
-        if (byUuid.size !== missing.length) throw smartPickReadError("MATERIALS_RESPONSE_INCOMPLETE");
+        const { code, byUuid } = globalThis.MeshSubjectContext.indexMaterialBatch(list, missing);
+        if (code) throw smartPickReadError(code);
         for (const [uuid, material] of byUuid) smartPickCache.materialsByUuid.set(uuid, material);
     }
 
@@ -1739,14 +1729,21 @@ async function resolveKtpMaterialsByUuids(uuids, smartPickCache, schoolHeaders) 
 function flattenKtpLessons(plans = []) {
     const flat = [];
     for (const pl of plans) {
-        for (const m of (pl.modules || [])) {
+        const modules = pl.modules || [];
+        const moduleCounts = new Map();
+        for (const module of modules) {
+            const id = globalThis.MeshSubjectContext.normalizeMa003Id(module.id);
+            moduleCounts.set(id, (moduleCounts.get(id) || 0) + 1);
+        }
+        for (const m of modules) {
+            const moduleId = globalThis.MeshSubjectContext.normalizeMa003Id(m.id);
             for (const t of (m.topics || [])) {
                 for (const l of (t.lessons || [])) {
                     flat.push({
-                        planId: pl.id,
-                        subjectId: pl.subject_id,
+                        planId: globalThis.MeshSubjectContext.normalizeMa003Id(pl.id),
+                        subjectId: globalThis.MeshSubjectContext.normalizeMa003Id(pl.subject_id),
                         classLevelId: globalThis.MeshSubjectContext.normalizeMa003Id(pl.class_level_id),
-                        moduleId: m.id,
+                        moduleId: moduleCounts.get(moduleId) === 1 ? moduleId : null,
                         moduleName: m.name || "",
                         topicId: t.id,
                         topicName: t.name || "",
@@ -1930,17 +1927,19 @@ async function pickScenarioForLesson({
     lessonId = null,
     lessonName = "",
     classLevelId = null,
+    classNumber = null,
     didacticIds = [],
     academicYearId,
     subjectId,
     teacherId = null,
     subjectProgramIds,
-    programStatus
+    programStatus,
+    source = "explicit"
 }, initiating = null) {
     const contract = globalThis.MeshSubjectContext;
     const contextResult = contract.normalizeSubjectContext({
         academicYearId, subjectId, groupId, teacherId, subjectProgramIds, programStatus,
-        classLevelId, source: "explicit"
+        classLevelId, classNumber, source
     });
     if (!contextResult.ok) return smartPickFailure(contextResult.code);
     const context = contextResult.context;
@@ -1973,10 +1972,8 @@ async function pickScenarioForLesson({
         ? normalizeDidacticIds(didacticIds)
         : (targetLesson?.didacticIds || []);
 
-    const allUuids = flatLessons.flatMap((l) => l.scripts.map((s) => s.uuid));
-    await resolveKtpMaterialsByUuids(allUuids, smartPickCache, schoolHeaders);
-
     if (targetLesson) {
+        await resolveKtpMaterialsByUuids(targetLesson.scripts.map(script => script.uuid), smartPickCache, schoolHeaders);
         const directCandidates = [];
         for (const s of targetLesson.scripts) {
             const m = smartPickCache.materialsByUuid.get(s.uuid);
@@ -2025,15 +2022,24 @@ async function pickScenarioForLesson({
     }
 
     if (targetLesson) {
+        const neighbors = targetLesson.planId !== null && targetLesson.moduleId !== null
+            ? flatLessons.filter(other =>
+                other !== targetLesson &&
+                other.planId === targetLesson.planId &&
+                other.moduleId === targetLesson.moduleId &&
+                other.subjectId === targetLesson.subjectId
+            )
+            : [];
+        await resolveKtpMaterialsByUuids(
+            neighbors.flatMap(lesson => lesson.scripts.map(script => script.uuid)), smartPickCache, schoolHeaders
+        );
         const ktpFallback = [];
         for (const s of targetLesson.scripts) {
             const m = smartPickCache.materialsByUuid.get(s.uuid);
             const info = scoreKtpCandidate(m, true, 0, { forLesson: s.forLesson, hidden: s.hidden });
             if (info && buildScenarioLaunchUrl(m)) ktpFallback.push({ score: info.score, mat: m });
         }
-        for (const other of flatLessons) {
-            if (other.lessonId === targetLesson.lessonId) continue;
-            if (targetLesson.moduleId && other.moduleId !== targetLesson.moduleId) continue;
+        for (const other of neighbors) {
             const ordDiff = other.ordinal - targetLesson.ordinal;
             for (const s of other.scripts) {
                 const m = smartPickCache.materialsByUuid.get(s.uuid);
@@ -2379,7 +2385,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const initiating = await readLessonTabContext(sender.tab);
                 requireInitiatingProfile(msg.profileContext, initiating.owner);
                 smartPickContexts.set(initiating.headers, initiating);
-                const result = await pickScenarioForLesson(payload, initiating);
+                // No documented source binds program IDs to this request.
+                const result = await pickScenarioForLesson({
+                    ...payload, subjectProgramIds: [], programStatus: "unknown"
+                }, initiating);
                 await assertSmartPickContext(initiating.headers);
                 sendResponse?.({ ok: true, result });
             } catch (err) {

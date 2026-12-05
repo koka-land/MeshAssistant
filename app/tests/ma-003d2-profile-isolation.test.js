@@ -282,12 +282,16 @@ const tests = [
     }],
     ["Matching school store does not authorize the library", async () => {
         const h = createHarness();
-        const response = await h.send({ ...smartPick, payload: {
+        const payload = {
             ...smartPick.payload, subjectProgramIds: [17], programStatus: "known", classLevelId: 99,
             lessonName: "Synthetic"
-        } }, h.tabs[0]);
-        assert.equal(response.result?.reason, "PROFILE_CONTEXT_MISSING");
-        assert.deepEqual(h.reads.map(read => read.url.pathname.split("/").at(-1)), ["lesson_plans"]);
+        };
+        const response = await h.send({ ...smartPick, payload }, h.tabs[0]);
+        assert.equal(response.result?.reason, "SUBJECT_PROGRAMS_UNAVAILABLE");
+        const verified = await h.worker.readLessonTabContext(h.tabs[0]);
+        const withTrustedSyntheticPrograms = await h.worker.pickScenarioForLesson(payload, verified);
+        assert.equal(withTrustedSyntheticPrograms.reason, "PROFILE_CONTEXT_MISSING");
+        assert.deepEqual(h.reads.map(read => read.url.pathname.split("/").at(-1)), ["lesson_plans", "lesson_plans"]);
     }],
     ["Worker rejects a profile change during Smart Pick bulk reading", async () => {
         const h = createHarness();
@@ -539,6 +543,115 @@ const tests = [
         const response = await h.send(smartPick, h.tabs[0]);
         assert.equal(response.result?.ok, false);
         assert.doesNotMatch(JSON.stringify(response), /synthetic-secret/);
+    }],
+    ["Schedule sends separate class number and dictionary ID and unknown program provenance", async () => {
+        for (const classLevelId of [99, undefined]) {
+            const h = createHarness();
+            useKtp(h);
+            const lessons = h.attachContent(h.tabs[0], url => {
+                assert.ok(url.pathname.endsWith("schedule_items"));
+                return ok([{ ...row("Synthetic subject"), class_level_id: classLevelId,
+                    scripts_new: [], subject_program_ids: [301] }]);
+            });
+            assert.equal((await lessons.prepareAndStartLessons({ allRemaining: true, autoAttach: true })).ok, true);
+            const request = h.traffic.find(message => message.action === "smart_pick:lesson");
+            assert.equal(request.payload.classLevelId, classLevelId ?? null);
+            assert.equal(request.payload.classNumber, 7);
+            assert.equal(request.payload.classLevel, undefined);
+            assert.equal(request.payload.programStatus, "unknown");
+            assert.deepEqual(request.payload.subjectProgramIds, []);
+        }
+    }],
+    ["Attached material must be requested, complete, explicitly typed and match the original ID", async () => {
+        for (const [response, code] of [
+            [ok([{ ...material, uuid: "unrelated" }]), "INVALID_MATERIALS_RESPONSE"],
+            [ok([material, material]), "INVALID_MATERIALS_RESPONSE"],
+            [ok([]), "MATERIALS_RESPONSE_INCOMPLETE"],
+            [ok([{ ...material, type: undefined }]), "ATTACHED_MATERIAL_UNVERIFIED"],
+            [ok([{ ...material, type: "Document" }]), "ATTACHED_MATERIAL_UNVERIFIED"],
+            [ok([{ ...material, original_uuid: "889" }]), "ATTACHED_MATERIAL_UNVERIFIED"],
+            [{ ok: false }, "MATERIALS_READ_FAILED"]
+        ]) {
+            const h = createHarness();
+            const lessons = h.attachContent(h.tabs[0], (url, options) => {
+                if (url.pathname.endsWith("schedule_items")) return ok([{
+                    ...row("Synthetic"), scripts_new: [{ uuid: "synthetic-10", original_uuid: "888" }]
+                }]);
+                assert.deepEqual(JSON.parse(options.body), ["synthetic-10"]);
+                return response;
+            });
+            const result = await lessons.prepareAndStartLessons({ allRemaining: true });
+            assert.equal(result.code, code);
+            assert.equal(h.created.length, 0);
+            assert.ok(!h.traffic.some(message => message.action === "lessons_run:start"));
+        }
+    }],
+    ["KTP fallback reads only neighbors of the same confirmed subject, plan and unique module", async () => {
+        for (const [planId, targetModuleId, neighborModuleId, isSame] of [
+            [1, 21, "021", true], [1, undefined, 21, false], [undefined, 21, 21, false],
+            [1, 21, 22, false], [1, 21, 21, false]
+        ]) {
+            const h = createHarness();
+            const target = { id: 10, ordinal: 1, scripts: [] };
+            const neighbor = { id: 11, ordinal: 2, scripts: [{ uuid: "synthetic-10" }] };
+            const module = (id, lessons) => ({ id, topics: [{ lessons }] });
+            const modules = isSame || planId === undefined
+                ? [module(neighborModuleId, [target, neighbor])]
+                : [module(targetModuleId, [target]), module(neighborModuleId, [neighbor])];
+            h.io.workerFetch = async url => ok(url.pathname.endsWith("lesson_plans")
+                ? [{ id: planId, subject_id: 801, class_level_id: 99, modules }]
+                : [material]);
+            const verified = await h.worker.readLessonTabContext(h.tabs[0]);
+            const response = await h.worker.pickScenarioForLesson({
+                ...smartPick.payload, programStatus: "known", subjectProgramIds: [17]
+            }, verified);
+            assert.equal(response.ok, isSame);
+            if (isSame) assert.equal(response.source, "ktp_fallback");
+            assert.equal(h.reads.length, isSame ? 2 : 1);
+        }
+    }],
+    ["Unverified programs in the schedule or message cannot enable alternative lookups", async () => {
+        const h = createHarness();
+        const lessons = h.attachContent(h.tabs[0], url => {
+            assert.ok(url.pathname.endsWith("schedule_items"));
+            return ok([{ ...row("Unconfirmed programs"), scripts_new: [], subject_program_ids: [301] }]);
+        });
+        const response = await lessons.prepareAndStartLessons({ allRemaining: true, autoAttach: true });
+        assert.equal(response.code, "SUBJECT_PROGRAMS_UNAVAILABLE");
+        const forgedStatus = await h.send({ ...smartPick, payload: {
+            ...smartPick.payload, programStatus: "known", subjectProgramIds: [301]
+        } }, h.tabs[0]);
+        assert.equal(forgedStatus.result?.reason, "SUBJECT_PROGRAMS_UNAVAILABLE");
+        assert.ok(h.reads.every(read => read.url.pathname.endsWith("lesson_plans")));
+        assert.equal(h.created.length, 0);
+    }],
+    ["An attached lesson with unverified group or subject never reads materials", async () => {
+        for (const ids of [{ group_id: null }, { subject_id: "bad" }]) {
+            const h = createHarness();
+            let materialReads = 0;
+            const lessons = h.attachContent(h.tabs[0], url => {
+                if (url.pathname.endsWith("schedule_items")) return ok([{ ...row("Unverified subject"), ...ids }]);
+                materialReads += 1;
+                return ok([material]);
+            });
+            assert.equal((await lessons.prepareAndStartLessons({ allRemaining: true })).code, "SUBJECT_CONTEXT_MISSING");
+            assert.equal(materialReads, 0);
+            assert.equal(h.created.length, 0);
+        }
+    }],
+    ["Attached selection follows request order and autoAttach can independently use verified KTP", async () => {
+        for (const refuse of [false, true]) {
+            const h = createHarness();
+            useKtp(h);
+            const second = { ...material, uuid: "synthetic-11", original_uuid: "889" };
+            const lessons = h.attachContent(h.tabs[0], url => url.pathname.endsWith("schedule_items")
+                ? ok([{ ...row("Two attachments"), scripts_new: [{ uuid: material.uuid }, { uuid: second.uuid }] }])
+                : refuse ? ok([]) : ok([second, material]));
+            const response = await lessons.prepareAndStartLessons({ allRemaining: true, autoAttach: true });
+            assert.equal(response.ok, true);
+            assert.equal(response.state.queue[0].materialId, "888");
+            assert.equal(response.state.queue[0].pickedBySmartPick, refuse);
+        }
     }],
     ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
         const h = createHarness();
