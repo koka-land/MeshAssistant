@@ -1,0 +1,13 @@
+{
+  "css/lessons.css": "8bc73809b79b93df2dec499f5ee3ed075269ce69c0708091c35a38af325d4b90",
+  "background.js": "ccd4976ba9b4136200761bc463c2d194bd6df5f5cfd97069143b91ef21097c14",
+  "content.js": "1aa3bfac0f47ec5caa78dbe89db1f47c8290a179a1f1c24edf6dc4508b344498",
+  "sidepanel.js": "ff970f5ed9b6ec89d3864a1cc74e45b8b0cd2c3fac5ea40bc093dfeba6e93be9",
+  "js/subject-context.js": "9b061339c3aaffb272b89f9c07cd1d8a5b7ae6e23db0c4f07e446b257a6b133f",
+  "js/content-core.js": "fa81974fe1b46782ac687d830cdb23718033dfe7e45c1dd73a548fc32af043d6",
+  "js/assistants/skills.js": "92325bbd06c922980ce482014eef4558c1bd5a7dfa38566187fde00852e72fe2",
+  "js/assistants/lessons.js": "e1020178fd3cb2034be4e6a497982677fe7ebfc89d5a40cbee597f3c4c1e7317",
+  "js/lessons-ui.js": "9be4d695e775f0479412e267d54bcb117c69311d50158417eb1d2e13d4e0c5f0",
+  "tests/ma-003d2-profile-isolation.test.js": "c541d0be4dab2bacb429d96c1327125024d5fea4577cb54eca8a9669e80e4038",
+  "tests/extension-security.test.js": "3a376668fbcc565f06fdac846317588e2c6c1ecf08220718462576331e31661b"
+}

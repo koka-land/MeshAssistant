@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MA-TEST-002–006 · MeshAssistant</title>
+  <link rel="stylesheet" href="./stand.css">
+  <script defer src="./functions.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">MA-TEST-002–006 · cdcdd30</p>
+      <h1>Функциональная приёмка</h1>
+      <p>Локальные синтетические сценарии. Chrome показывает результаты обработчиков из Node VM.</p>
+    </header>
+    <div class="columns">
+      <section class="panel controls">
+        <label for="scenario">Сценарий</label>
+        <select id="scenario" disabled></select>
+        <p id="instructions"></p>
+        <div id="actions" class="actions"></div>
+      </section>
+      <section class="panel" aria-labelledby="outcome-title">
+        <h2 id="outcome-title">Результат действия</h2>
+        <pre id="result" aria-live="polite"></pre>
+        <details open><summary>Предыдущие действия</summary><ol id="events"></ol></details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

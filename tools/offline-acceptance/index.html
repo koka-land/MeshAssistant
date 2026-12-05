@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MA-TEST-001 · Расписание уроков</title>
+  <link rel="stylesheet" href="vendor/lessons.css">
+  <link rel="stylesheet" href="stand.css">
+  <script defer src="environment.js"></script>
+  <script defer src="vendor/subject-context.js"></script>
+  <script defer src="vendor/lessons.js"></script>
+  <script defer src="vendor/content.js"></script>
+  <script defer src="vendor/lessons-ui.js"></script>
+  <script defer src="stand.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">MA-TEST-001 · cdcdd30</p>
+      <h1>Расписание уроков</h1>
+      <p>Офлайн-приёмка. Часы, профили и ответы сервера синтетические.</p>
+    </header>
+    <div class="columns">
+      <section class="panel controls" aria-labelledby="case-label">
+        <label id="case-label" for="scenario">Сценарий</label>
+        <select id="scenario"></select>
+        <p id="expected"></p>
+        <div id="actions" class="actions"></div>
+        <dl>
+          <div><dt>Время в Москве</dt><dd id="clock"></dd></div>
+          <div><dt>Тестовый профиль</dt><dd id="profile"></dd></div>
+        </dl>
+        <details open>
+          <summary>События стенда</summary>
+          <ol id="events" aria-live="polite"></ol>
+        </details>
+      </section>
+      <section class="panel schedule" aria-labelledby="lessonsDateLabel">
+        <div class="lessons-toolbar">
+          <h2 id="lessonsDateLabel">Уроки на сегодня</h2>
+          <button type="button" id="lessonsRefreshBtn">Обновить</button>
+        </div>
+        <div id="lessonsList" class="lessons-list" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
