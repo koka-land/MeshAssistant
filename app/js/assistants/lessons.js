@@ -217,6 +217,12 @@
         };
     }
 
+    function scheduleReadError(code, message) {
+        const error = new Error(message);
+        error.code = code;
+        return error;
+    }
+
     async function fetchTodaySchedule({ teacherId, academicYearId, headers = {} }) {
         const year = globalThis.MeshSubjectContext.requireAcademicYearId({ explicit: academicYearId });
         const { dateStr: today } = getMoscowDateParts(Date.now());
@@ -234,21 +240,33 @@
         url.searchParams.set("page", "1");
         url.searchParams.set("per_page", "100");
 
-        const res = await fetch(url.toString(), {
-            credentials: "include",
-            headers: {
-                "accept": "application/json",
-                "x-mes-subsystem": "teacherweb",
-                ...headers
-            }
-        });
-
+        let res;
+        try {
+            res = await fetch(url.toString(), {
+                credentials: "include",
+                headers: {
+                    "accept": "application/json",
+                    "x-mes-subsystem": "teacherweb",
+                    ...headers
+                }
+            });
+        } catch {
+            throw scheduleReadError("SCHEDULE_READ_FAILED", "Не удалось загрузить расписание. Проверьте соединение.");
+        }
         if (!res.ok) {
-            throw new Error(`Ошибка расписания: HTTP ${res.status}`);
+            throw scheduleReadError("SCHEDULE_READ_FAILED", `Ошибка расписания: HTTP ${res.status}`);
         }
 
-        const data = await res.json();
-        const items = Array.isArray(data) ? data : (data.items || data.data || []);
+        let data;
+        try {
+            data = await res.json();
+        } catch {
+            throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Не удалось прочитать ответ расписания.");
+        }
+        const items = Array.isArray(data) ? data : (data?.items ?? data?.data);
+        if (!Array.isArray(items) || items.some(item => !item || typeof item !== "object" || Array.isArray(item))) {
+            throw scheduleReadError("INVALID_SCHEDULE_RESPONSE", "Получен некорректный ответ расписания.");
+        }
 
         return items
             .map((item) => normalizeLessonItem(item, today))
@@ -335,10 +353,14 @@
             sendPanelUpdate?.({ type: "today_schedule", lessons });
             return { ok: true, lessons };
         } catch (err) {
-            console.error("[МЭШ Ассистент] Ошибка расписания:", err);
-            const error = err.message || "Ошибка загрузки расписания";
-            sendPanelUpdate?.({ type: "today_schedule", lessons: [], error });
-            return { ok: false, error };
+            const code = typeof err?.code === "string" ? err.code : "SCHEDULE_READ_FAILED";
+            const error = code === "ACADEMIC_YEAR_MISSING" || code === "INVALID_SCHEDULE_RESPONSE" ||
+                code === "SCHEDULE_READ_FAILED"
+                ? (err?.code === code ? err.message : "Ошибка загрузки расписания.")
+                : "Не удалось подтвердить контекст расписания.";
+            console.error("[МЭШ Ассистент] Ошибка расписания:", code);
+            sendPanelUpdate?.({ type: "today_schedule", lessons: [], error, code });
+            return { ok: false, error, code };
         }
     }
 
