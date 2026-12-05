@@ -402,16 +402,18 @@
         return allRemaining ? launchable : [launchable[0]];
     }
 
-    function safeScheduleDiagnostic(err) {
+    function safeScheduleDiagnostic(err, fallbackCode = "SCHEDULE_READ_FAILED") {
         const messages = {
             ACADEMIC_YEAR_MISSING: "Не удалось определить ID учебного года. Обновите страницу МЭШ.",
             PROFILE_CONTEXT_MISSING: "Не удалось подтвердить профиль учителя. Обновите страницу МЭШ.",
             PROFILE_CONTEXT_CHANGED: "Контекст авторизации или учебного года изменился. Обновите расписание.",
             SCHEDULE_READ_FAILED: "Не удалось загрузить расписание. Проверьте соединение.",
-            INVALID_SCHEDULE_RESPONSE: "Получен некорректный ответ расписания."
+            INVALID_SCHEDULE_RESPONSE: "Получен некорректный ответ расписания.",
+            NO_ELIGIBLE_LESSONS: "Нет актуальных уроков со сценарием для запуска.",
+            PREPARATION_FAILED: "Не удалось подготовить уроки."
         };
         const code = typeof err?.code === "string" && Object.hasOwn(messages, err.code)
-            ? err.code : "SCHEDULE_READ_FAILED";
+            ? err.code : fallbackCode;
         return { code, error: messages[code] };
     }
 
@@ -447,6 +449,35 @@
         });
     }
 
+    function smartPickDiagnostic(response) {
+        const messages = {
+            ACADEMIC_YEAR_MISSING: "Не подтверждён учебный год.",
+            ACADEMIC_YEAR_SOURCE_MISMATCH: "Не совпадают источники учебного года.",
+            PROFILE_CONTEXT_MISSING: "Не подтверждён профиль.",
+            PROFILE_CONTEXT_CHANGED: "Контекст авторизации изменился.",
+            SUBJECT_CONTEXT_MISSING: "Не подтверждён предметный контекст.",
+            SUBJECT_PLAN_UNVERIFIED: "Принадлежность плана КТП не подтверждена.",
+            SUBJECT_PLAN_AMBIGUOUS: "Обнаружено несколько неоднозначных планов КТП.",
+            SUBJECT_PROGRAMS_MISSING: "Подтверждено отсутствие предметных программ.",
+            SUBJECT_PROGRAMS_UNAVAILABLE: "Не подтверждены предметные программы.",
+            CLASS_LEVEL_ID_UNVERIFIED: "Не подтверждён словарный ID уровня класса.",
+            CLASS_LEVEL_ID_CONFLICT: "Идентификаторы уровня класса не совпадают.",
+            KTP_READ_FAILED: "Ошибка чтения КТП.",
+            INVALID_KTP_RESPONSE: "Некорректный ответ КТП.",
+            MATERIALS_READ_FAILED: "Ошибка чтения материалов.",
+            INVALID_MATERIALS_RESPONSE: "Некорректный ответ материалов.",
+            MATERIALS_RESPONSE_INCOMPLETE: "Неполный ответ материалов.",
+            LIBRARY_READ_FAILED: "Ошибка чтения каталога.",
+            INVALID_LIBRARY_RESPONSE: "Некорректный ответ каталога.",
+            NO_SCENARIO_FOUND: "Подходящий сценарий не найден.",
+            SMART_PICK_READ_FAILED: "Не удалось подтвердить результат чтения материалов."
+        };
+        const rawCode = response?.ok === true ? response.result?.reason : response?.code;
+        const code = typeof rawCode === "string" && Object.hasOwn(messages, rawCode)
+            ? rawCode : "SMART_PICK_READ_FAILED";
+        return { code, error: messages[code] };
+    }
+
     async function resolveSmartPickUrl(lesson, ctx) {
         const picked = await sendBg({
             action: "smart_pick:lesson",
@@ -464,13 +495,13 @@
 
         const scenario = picked?.result?.scenario;
         if (!picked?.ok || !picked?.result?.ok || !scenario) {
-            return null;
+            return { diagnostic: smartPickDiagnostic(picked) };
         }
 
         const url = scenario.id
             ? buildLessonManagementUrl(lesson, scenario.id, ctx.teacherId)
             : (scenario.launchUrl || "");
-        if (!url) return null;
+        if (!url) return { diagnostic: smartPickDiagnostic(null) };
 
         return {
             launchUrl: url,
@@ -501,10 +532,11 @@
             });
 
             if (!selected.length) {
-                throw new Error("Нет актуальных уроков со сценарием для запуска.");
+                throw scheduleReadError("NO_ELIGIBLE_LESSONS", "Нет актуальных уроков со сценарием для запуска.");
             }
 
             const queue = [];
+            const materialIssues = [];
             for (const lesson of selected) {
                 let launchUrl = "";
                 let materialId = "";
@@ -519,6 +551,9 @@
 
                 if (!launchUrl && options.autoAttach) {
                     const smart = await resolveSmartPickUrl(lesson, ctx);
+                    if (smart?.diagnostic) {
+                        materialIssues.push(smart.diagnostic);
+                    }
                     if (smart?.launchUrl) {
                         launchUrl = smart.launchUrl;
                         materialId = smart.materialId;
@@ -541,8 +576,20 @@
                 }
             }
 
+            if (materialIssues.length) {
+                // Report actual refusals without exposing raw API responses or changing selection.
+                window.MeshCore?.sendPanelUpdate?.({
+                    assistantId: "lessons", type: "material_diagnostics", materialIssues
+                });
+            }
             if (!queue.length) {
-                throw new Error("Не удалось сформировать ссылки запуска сценариев.");
+                const code = materialIssues[0]?.code || "NO_SCENARIO_FOUND";
+                const error = materialIssues[0]?.error || "Не удалось сформировать ссылки запуска сценариев.";
+                window.MeshCore?.sendPanelUpdate?.({
+                    assistantId: "lessons", type: "error", title: "Ошибка подготовки уроков",
+                    summary: error, isError: true, code, materialIssues
+                });
+                return { ok: false, code, error, materialIssues };
             }
 
             return await sendBg({
@@ -552,16 +599,17 @@
                 autoAttach: Boolean(options.autoAttach)
             });
         } catch (err) {
-            console.error("[МЭШ Ассистент] Ошибка подготовки запуска:", err);
-            const error = err.message || "Не удалось подготовить запуск уроков";
+            const { code, error } = safeScheduleDiagnostic(err, "PREPARATION_FAILED");
+            console.error("[МЭШ Ассистент] Ошибка подготовки запуска:", code);
             window.MeshCore?.sendPanelUpdate?.({
                 assistantId: "lessons",
                 type: "error",
                 title: "Ошибка запуска урока",
                 summary: error,
-                isError: true
+                isError: true,
+                code
             });
-            return { ok: false, error };
+            return { ok: false, error, code };
         }
     }
 

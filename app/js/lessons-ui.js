@@ -18,6 +18,10 @@
     let isPaused = false;
     let lastReportId = null;
     let cachedLessons = [];
+    let cachedScheduleIssues = [];
+    let cachedMaterialIssues = [];
+    let cachedScheduleError = "";
+    let cachedScheduleCode = "";
     let cachedDateKey = "";
     let lastTimeStateKey = "";
     let timeRefreshIntervalId = null;
@@ -228,7 +232,26 @@
         }
     }
 
-    function renderLessons(lessons = [], errorText = "") {
+    function scheduleIssueText(issue) {
+        const labels = {
+            REGULAR_REPLACEMENT_REVIEW: "Совмещённая замена: связана с основным уроком.",
+            SCHEDULE_SLOT_CONFLICT: "Пересечение записей: требуется проверка.",
+            SCHEDULE_INTERVAL_UNVERIFIED: "Время урока не подтверждено."
+        };
+        return typeof issue?.code === "string" && Object.hasOwn(labels, issue.code) ? labels[issue.code] : "";
+    }
+
+    function acceptScheduleResult(result) {
+        cachedScheduleIssues = Array.isArray(result?.scheduleIssues) ? result.scheduleIssues : [];
+        cachedMaterialIssues = [];
+        cachedScheduleError = typeof result?.error === "string" ? result.error : "";
+        cachedScheduleCode = typeof result?.code === "string" && /^[A-Z_]{1,80}$/.test(result.code) ? result.code : "";
+        loaded = !cachedScheduleError && result?.ok !== false;
+        if (!loaded) cachedLessons = [];
+        renderLessons(loaded ? (result?.lessons || []) : [], cachedScheduleError);
+    }
+
+    function renderLessons(lessons = [], errorText = cachedScheduleError) {
         if (!listEl) return;
 
         if (dateLabelEl) {
@@ -240,7 +263,7 @@
         }
 
         if (errorText) {
-            listEl.innerHTML = `<div class="lessons-empty">${escapeHtml(errorText)}</div>`;
+            listEl.innerHTML = `<div class="lessons-empty">${escapeHtml(errorText)}${cachedScheduleCode ? " (" + escapeHtml(cachedScheduleCode) + ")" : ""}</div>`;
             if (startBtnEl && !isRunning) startBtnEl.disabled = true;
             setControlsDisabledForFinishedDay(true);
             return;
@@ -268,7 +291,7 @@
         let hasRemainingLessons = false;
         let hasLaunchable = false;
 
-        lessons.forEach(lesson => {
+        lessons.forEach((lesson, index) => {
             const startMin = timeToMinutes(lesson.startTime);
             const endMin = timeToMinutes(lesson.endTime);
             const isPast = endMin !== null && endMin < nowMin;
@@ -281,9 +304,27 @@
                 }
             }
 
-            listEl.appendChild(createLessonRow(lesson, { isPast, isCurrent }));
+            const row = createLessonRow(lesson, { isPast, isCurrent });
+            for (const issue of cachedScheduleIssues) {
+                if (!Array.isArray(issue?.recordIndexes) || !issue.recordIndexes.includes(index)) continue;
+                const text = scheduleIssueText(issue);
+                if (!text) continue;
+                const note = document.createElement("small");
+                row.classList.add("has-diagnostic");
+                note.className = "lesson-diagnostic";
+                note.textContent = text;
+                row.appendChild(note);
+            }
+            listEl.appendChild(row);
         });
 
+        if (cachedMaterialIssues.length) {
+            const note = document.createElement("div");
+            note.className = "lessons-empty";
+            note.textContent = "Причины отказов при чтении материалов: " +
+                cachedMaterialIssues.map(issue => issue.code).join(", ");
+            listEl.appendChild(note);
+        }
         setControlsDisabledForFinishedDay(!hasRemainingLessons);
 
         if (startBtnEl && !isRunning) {
@@ -303,15 +344,14 @@
         try {
             const res = await requestScheduleFn?.(Boolean(force));
             if (res?.ok && Array.isArray(res.lessons)) {
-                loaded = true;
-                renderLessons(res.lessons);
+                acceptScheduleResult(res);
             } else if (res?.error) {
-                renderLessons([], res.error);
+                acceptScheduleResult({ ...res, ok: false });
             } else {
-                renderLessons([], "Не удалось получить расписание от страницы МЭШ");
+                acceptScheduleResult({ ok: false, error: "Не удалось получить расписание от страницы МЭШ" });
             }
         } catch {
-            renderLessons([], "Нет связи со страницей МЭШ");
+            acceptScheduleResult({ ok: false, error: "Нет связи со страницей МЭШ" });
         } finally {
             setLoading(false);
         }
@@ -324,6 +364,7 @@
         if (startBtnEl?.disabled) return;
 
         isStarting = true;
+        cachedMaterialIssues = [];
         isPaused = false;
         if (startBtnEl) startBtnEl.disabled = true;
 
@@ -364,6 +405,7 @@
                     type: "error",
                     title: "Ошибка запуска урока",
                     summary: res.error,
+                    code: res.code,
                     isError: true
                 });
                 requestTodaySchedule(true);
@@ -483,13 +525,20 @@
         if (!msg) return false;
 
         if (msg.type === "today_schedule") {
-            loaded = !msg.error;
             setLoading(false);
-            renderLessons(msg.lessons || [], msg.error || "");
+            acceptScheduleResult(msg);
             return true;
         }
 
         if (msg.assistantId !== "lessons") return false;
+        if (msg.type === "material_diagnostics") {
+            cachedMaterialIssues = Array.isArray(msg.materialIssues)
+                ? msg.materialIssues.filter(issue => typeof issue?.code === "string" &&
+                    /^[A-Z_]{1,80}$/.test(issue.code)).slice(0,100)
+                : [];
+            if (loaded) renderLessons(cachedLessons);
+            return true;
+        }
         if (!card) return true;
 
         if (msg.type === "paused") {
@@ -542,7 +591,8 @@
                 if (card.refs.studentName) card.refs.studentName.textContent = "Урок был завершён";
             }
             card.refs.summary.style.whiteSpace = "pre-line";
-            card.refs.summary.textContent = msg.summary || "";
+            const code = typeof msg.code === "string" && /^[A-Z_]{1,80}$/.test(msg.code) ? msg.code : "";
+            card.refs.summary.textContent = [msg.summary || "", code].filter(Boolean).join("\n");
             card.refs.summary.classList.add("visible");
             card.refs.actions.classList.add("visible");
             const isCompleted = !isErr && !isStopped;

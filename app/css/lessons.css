@@ -144,3 +144,14 @@
     background: color-mix(in srgb, var(--warning, #f59e0b) 18%, transparent);
     color: var(--warning, #d97706);
 }
+/* Keep diagnostic text readable in a narrow side panel. */
+.lesson-item.has-diagnostic {
+    flex-wrap: wrap;
+}
+.lesson-diagnostic {
+    flex: 0 0 100%;
+    min-width: 0;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
