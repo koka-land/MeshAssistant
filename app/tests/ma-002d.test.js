@@ -440,7 +440,7 @@ async function main() {
             });
 
             // Запрос состояния должен очистить устаревший запуск, не восстанавливая его
-            const stateRes = await ctx.dispatchMessage({ action: "lessons_run:state" });
+            const stateRes = await ctx.dispatchMessage({ action: "lessons_run:state", windowId: 7 });
             assert.equal(stateRes.ok, true);
             assert.equal(stateRes.active, false);
             assert.equal(stateRes.state, null);

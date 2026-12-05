@@ -35,7 +35,7 @@ const content=vm.createContext({
     window:{},document:{cookie},URL,console:{log(){},warn(){},error(){}},
     chrome:{runtime:{sendMessage(msg){
         assert.equal(msg.target,"sidepanel");
-        assert.equal(msg.type,"today_schedule");
+        assert.notEqual(msg.type,"today_schedule");
         const copy=JSON.parse(JSON.stringify(msg));
         events.push(copy);
         panel.handleMessage(copy);
@@ -79,7 +79,7 @@ async function main(){
     assert.equal(latest.ok,true);
     assert.deepEqual(latest.lessons.map(l=>l.subjectId),[701,702]);
     assert.equal(latest.scheduleIssues.length,0);
-    assert.equal(events.at(-1).lessons.length,2);
+    assert.equal(events.length,0);
     assert.match(list.children[0].innerHTML,/Synthetic subject 701/);
     assert.match(list.children[1].innerHTML,/Synthetic subject 702/);
     console.log("PASS: separate subjects travel from schedule response to panel without merging");
@@ -90,18 +90,18 @@ async function main(){
     assert.equal(list.children.length,2);
     assert.equal(list.children[0].children[0].textContent,"Пересечение записей: требуется проверка.");
     assert.equal(list.children[1].children[0].textContent,"Пересечение записей: требуется проверка.");
-    console.log("PASS: conflicting records remain separate and visible at both message boundaries");
+    console.log("PASS: conflicting records remain separate across the direct response boundary");
     for(const [failure,code] of [["http","SCHEDULE_READ_FAILED"],["malformed","INVALID_SCHEDULE_RESPONSE"]]){
         mode=failure;await panel.requestTodaySchedule(true);
         assert.equal(latest.ok,false);assert.equal(latest.code,code);
-        assert.equal(events.at(-1).code,code);
+        assert.equal(events.length,0);
         assert.equal(list.children.length,0);assert.match(list.innerHTML,new RegExp(code));
     }
     console.log("PASS: schedule failures clear previous data in actual content-to-panel integration");
     mode="profile-change";
     await panel.requestTodaySchedule(true);
     assert.equal(latest.code,"PROFILE_CONTEXT_CHANGED");
-    assert.equal(events.at(-1).lessons.length,0);
+    assert.equal(events.length,0);
     assert.equal(list.children.length,0);
     assert.match(list.innerHTML,/PROFILE_CONTEXT_CHANGED/);
     mode="ok";content.document.cookie=cookie;rows=[];

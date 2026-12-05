@@ -53,8 +53,9 @@ async function main(){
     assert.equal(list.children[0].children.length,0);
     console.log("PASS: stale rows and stale diagnostics are cleared on error and refresh");
     api.handleMessage({type:"today_schedule",lessons:[{displayTitle:"Event"}],scheduleIssues:[{code:"SCHEDULE_INTERVAL_UNVERIFIED",recordIndexes:[0]}]});
-    assert.equal(list.children[0].children[0].textContent,"Время урока не подтверждено.");
-    console.log("PASS: panel event path retains schedule diagnostics");
+    assert.equal(list.children[0].children.length,0);
+    assert.match(list.children[0].innerHTML,/Fresh/);
+    console.log("PASS: unsolicited schedule event cannot replace current rows or diagnostics");
     api.handleMessage({assistantId:"lessons",type:"material_diagnostics",materialIssues:[{code:"LIBRARY_READ_FAILED"},{code:"invalid raw detail"}]});
     assert.match(list.children.at(-1).textContent,/LIBRARY_READ_FAILED/);
     assert.ok(!list.children.at(-1).textContent.includes("raw detail"));

@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,"..");
 const events=[],messages=[],calls=[];
 let records=[];
 const env=vm.createContext({
-    document:{cookie:"aupd_token=synthetic; aid=15"},
+    document:{cookie:"aupd_token=synthetic; profile_id=901; aid=15"},
     window:{MeshCore:{sendPanelUpdate:e=>events.push(e)}},
     console:{log(){},warn(){},error(){}},URL,
     chrome:{runtime:{sendMessage:(msg,cb)=>{messages.push(msg);cb({ok:true});}}},
@@ -46,7 +46,7 @@ async function main(){
     const result=await api.syncTodaySchedule();
     assert.equal(result.ok,true);assert.equal(result.lessons.length,2);
     assert.equal(result.scheduleIssues[0].code,"REGULAR_REPLACEMENT_REVIEW");
-    assert.equal(events.at(-1).scheduleIssues.length,1);
+    assert.equal(events.length,0);
     const blocked=await api.prepareAndStartLessons({allRemaining:true,autoAttach:true});
     assert.equal(blocked.code,"SCHEDULE_REVIEW_REQUIRED");assert.equal(messages.length,0);
     assert.ok(calls.every(url=>url.includes("/acl/v1/sessions")||url.includes("schedule_items")));

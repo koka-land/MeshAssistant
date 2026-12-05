@@ -11,6 +11,9 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
+const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/" };
+const testProfile = { profileId: "901", academicYearId: "15" };
+
 function createMockChrome({ storageDelayMs = 0, tabCreateDelayMs = 0, initialStore = null } = {}) {
     const store = new Map();
     if (initialStore && typeof initialStore === "object") {
@@ -90,13 +93,17 @@ function createMockChrome({ storageDelayMs = 0, tabCreateDelayMs = 0, initialSto
                 cb?.();
             },
             query: async () => [],
-            get: (id, cb) => cb?.(null),
+            get: (id, cb) => cb?.(id === testSourceTab.id ? testSourceTab : null),
             onActivated: { addListener: (fn) => listeners.onActivated.push(fn) },
             onUpdated: { addListener: (fn) => listeners.onUpdated.push(fn) },
             onRemoved: { addListener: (fn) => listeners.onRemoved.push(fn) }
         },
         cookies: {
-            get: (_details, cb) => cb?.(null)
+            getAllCookieStores: async () => [{ id: "0", tabIds: [testSourceTab.id] }],
+            get: ({ name }, cb) => {
+                const value = { aupd_token: "synthetic", profile_id: "901", aid: "15" }[name];
+                cb(value ? { value, storeId: "0" } : null);
+            }
         },
         sidePanel: {
             setPanelBehavior: async () => {}
@@ -152,7 +159,10 @@ function loadBackground(mockOpts = {}) {
                     resolve(res);
                 }
             };
-            const isAsync = handler(msg, {}, done);
+            const starting = msg.action === "lessons_run:start";
+            const payload = starting ? { ...msg, profileContext: testProfile } : { windowId: 7, ...msg };
+            const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
+            const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);
         });
     }

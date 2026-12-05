@@ -233,7 +233,7 @@
                 sendResponse?.({ ok: false, error: "Модуль расписания не загружен. Обновите страницу МЭШ." });
                 return false;
             }
-            window.MeshLessons.syncTodaySchedule().then(res => sendResponse?.(res));
+            window.MeshLessons.syncTodaySchedule(data.profileContext ?? null).then(res => sendResponse?.(res));
             return true;
         } else if (action === "start_lessons") {
             if (!window.MeshLessons?.prepareAndStartLessons) {

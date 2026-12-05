@@ -16,9 +16,17 @@
         const year = globalThis.MeshSubjectContext.normalizeAcademicYearId(getCookieValue("aid"));
         if (year !== snapshot.academicYearId ||
             getCookieValue("aupd_token") !== snapshot.token ||
-            getCookieValue("profile_id") !== snapshot.profileId) {
+            getCookieValue("profile_id") !== snapshot.profileId ||
+            getCookieValue("subsystem_id") !== snapshot.subsystemId) {
             throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст авторизации или учебного года изменился. Обновите расписание.");
         }
+    }
+
+    function getInitiatingProfile(snapshot) {
+        assertScheduleContext(snapshot);
+        const profile = globalThis.MeshSubjectContext.normalizeProfileContext(snapshot);
+        if (!profile) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждён профиль.");
+        return profile;
     }
 
     async function resolveTeacherContext() {
@@ -27,7 +35,10 @@
             cookieAid: getCookieValue("aid")
         });
         const token = getCookieValue("aupd_token");
-        const snapshot = { academicYearId, token, profileId: getCookieValue("profile_id") };
+        const snapshot = {
+            academicYearId, token, profileId: getCookieValue("profile_id"),
+            subsystemId: getCookieValue("subsystem_id")
+        };
         if (!token) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждена авторизация. Обновите страницу МЭШ.");
         const headers = {
             "accept": "application/json",
@@ -362,18 +373,21 @@
                     m => m && m.original_uuid && (!m.type || m.type === "LessonTemplate")
                 );
                 if (templateItem?.original_uuid) {
+                    assertScheduleContext(ctx.snapshot);
                     return String(templateItem.original_uuid);
                 }
             }
-        } catch (err) {
-            console.warn("[МЭШ Ассистент] Проверка материалов по UUID не удалась:", err);
+        } catch {
+            assertScheduleContext(ctx.snapshot);
+            console.warn("[МЭШ Ассистент] Проверка материалов по UUID не удалась.");
         }
 
+        assertScheduleContext(ctx.snapshot);
         return candidates[0];
     }
 
     function buildLessonManagementUrl(lesson, materialId, teacherId) {
-        if (!materialId) return "";
+        if (!/^[\w-]+$/.test(String(materialId ?? ""))) return "";
         const url = new URL(`https://uchebnik.mos.ru/composer3/lesson/${materialId}/management`);
         if (lesson.groupId) url.searchParams.set("group_id", String(lesson.groupId));
         if (lesson.subjectId) url.searchParams.set("subject_id", String(lesson.subjectId));
@@ -417,18 +431,25 @@
         return { code, error: messages[code] };
     }
 
-    async function syncTodaySchedule() {
-        const sendPanelUpdate = window.MeshCore?.sendPanelUpdate;
+    async function syncTodaySchedule(expectedProfile) {
         try {
+            if (expectedProfile !== undefined) {
+                const expected = globalThis.MeshSubjectContext.normalizeProfileContext(expectedProfile);
+                const actual = globalThis.MeshSubjectContext.normalizeProfileContext({
+                    profileId: getCookieValue("profile_id"), academicYearId: getCookieValue("aid")
+                });
+                if (!expected || !actual) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждён профиль.");
+                if (expected.profileId !== actual.profileId || expected.academicYearId !== actual.academicYearId) {
+                    throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст расписания изменился.");
+                }
+            }
             const ctx = await resolveTeacherContext();
             const lessons = await fetchTodaySchedule(ctx);
             const scheduleIssues = diagnoseScheduleSlots(lessons);
-            sendPanelUpdate?.({ type: "today_schedule", lessons, scheduleIssues });
             return { ok: true, lessons, scheduleIssues };
         } catch (err) {
             const { code, error } = safeScheduleDiagnostic(err);
             console.error("[МЭШ Ассистент] Ошибка расписания:", code);
-            sendPanelUpdate?.({ type: "today_schedule", lessons: [], error, code });
             return { ok: false, error, code };
         }
     }
@@ -481,6 +502,7 @@
     async function resolveSmartPickUrl(lesson, ctx) {
         const picked = await sendBg({
             action: "smart_pick:lesson",
+            profileContext: getInitiatingProfile(ctx.snapshot),
             payload: {
                 groupId: lesson.groupId,
                 lessonId: lesson.id,
@@ -493,14 +515,18 @@
             }
         });
 
+        assertScheduleContext(ctx.snapshot);
+        if (["PROFILE_CONTEXT_CHANGED", "PROFILE_CONTEXT_MISSING", "ACADEMIC_YEAR_SOURCE_MISMATCH"].includes(
+            picked?.code
+        )) {
+            throw scheduleReadError(picked.code, "Контекст подбора не подтверждён.");
+        }
         const scenario = picked?.result?.scenario;
         if (!picked?.ok || !picked?.result?.ok || !scenario) {
             return { diagnostic: smartPickDiagnostic(picked) };
         }
 
-        const url = scenario.id
-            ? buildLessonManagementUrl(lesson, scenario.id, ctx.teacherId)
-            : (scenario.launchUrl || "");
+        const url = buildLessonManagementUrl(lesson, scenario.id, ctx.teacherId);
         if (!url) return { diagnostic: smartPickDiagnostic(null) };
 
         return {
@@ -514,6 +540,7 @@
     async function prepareAndStartLessons(options = {}) {
         try {
             const ctx = await resolveTeacherContext();
+            getInitiatingProfile(ctx.snapshot);
             const allLessons = await fetchTodaySchedule(ctx);
             const scheduleIssues = diagnoseScheduleSlots(allLessons);
             // Do not automatically act on ambiguous or overlapping records.
@@ -546,11 +573,13 @@
 
                 if (lesson.hasScenario) {
                     materialId = await resolveLessonTemplateUuid(lesson, ctx);
+                    assertScheduleContext(ctx.snapshot);
                     launchUrl = buildLessonManagementUrl(lesson, materialId, ctx.teacherId);
                 }
 
                 if (!launchUrl && options.autoAttach) {
                     const smart = await resolveSmartPickUrl(lesson, ctx);
+                    assertScheduleContext(ctx.snapshot);
                     if (smart?.diagnostic) {
                         materialIssues.push(smart.diagnostic);
                     }
@@ -594,6 +623,7 @@
 
             return await sendBg({
                 action: "lessons_run:start",
+                profileContext: getInitiatingProfile(ctx.snapshot),
                 queue,
                 allRemaining: Boolean(options.allRemaining),
                 autoAttach: Boolean(options.autoAttach)

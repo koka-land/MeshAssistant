@@ -11,6 +11,11 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
+const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/" };
+const testProfile = { profileId: "901", academicYearId: "15" };
+
+const testOwner = { ...testProfile, tabId: testSourceTab.id, windowId: testSourceTab.windowId, storeId: "0" };
+
 function createMockChrome({
     initialLocal = null,
     initialSession = null,
@@ -130,7 +135,7 @@ function createMockChrome({
                 cb?.(tab);
             },
             get: (tabId, cb) => {
-                const tab = tabsMap.get(tabId);
+                const tab = tabId === testSourceTab.id ? testSourceTab : tabsMap.get(tabId);
                 if (!tab) {
                     chrome.runtime.lastError = { message: `No tab with id: ${tabId}` };
                     cb?.(undefined);
@@ -157,7 +162,11 @@ function createMockChrome({
             onRemoved: { addListener: (fn) => listeners.onRemoved.push(fn) }
         },
         cookies: {
-            get: (_details, cb) => cb?.(null)
+            getAllCookieStores: async () => [{ id: "0", tabIds: [testSourceTab.id] }],
+            get: ({ name }, cb) => {
+                const value = { aupd_token: "synthetic", profile_id: "901", aid: "15" }[name];
+                cb(value ? { value, storeId: "0" } : null);
+            }
         },
         sidePanel: {
             setPanelBehavior: async () => {}
@@ -229,7 +238,10 @@ function loadBackground(mockOpts = {}) {
                     resolve(res);
                 }
             };
-            const isAsync = handler(msg, {}, done);
+            const starting = msg.action === "lessons_run:start";
+            const payload = starting ? { ...msg, profileContext: testProfile } : { windowId: 7, ...msg };
+            const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
+            const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);
         });
     }
@@ -331,6 +343,7 @@ async function main() {
         const now = Date.now();
         const initialLocal = {
             meshLessonsRunState: {
+                owner: testOwner,
                 runId: "run_sw_mid",
                 revision: 2,
                 createdAt: now - 30000,
@@ -442,6 +455,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_long_absence",
                     revision: 3,
                     createdAt: twoHoursAgo,
@@ -562,6 +576,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_legacy_v1",
                     status: "running",
                     paused: true,
@@ -647,6 +662,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_boundary_tick",
                     revision: 1,
                     createdAt: now - 601000,
@@ -704,6 +720,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_r021",
                     revision: 2,
                     createdAt: twoHoursAgo,
@@ -778,6 +795,7 @@ async function main() {
             initialSession: { meshBrowserSessionId: "sess_new_browser" },
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_r022",
                     browserSessionId: "sess_old_browser",
                     revision: 2,
@@ -825,6 +843,7 @@ async function main() {
             const pastEndsAt = beforeAdvance - 20 * 60 * 1000;
             const advState = await ctx.sandbox.advanceLessonsQueue({
                 runId: "run_r022_timer",
+                owner: testOwner,
                 revision: 1,
                 createdAt: pastEndsAt,
                 updatedAt: pastEndsAt,
@@ -873,6 +892,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_r023",
                     revision: 2,
                     createdAt: now - 5000,
@@ -927,6 +947,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_next_day",
                     revision: 2,
                     createdAt: yesterday,
@@ -982,6 +1003,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_long_pause",
                     revision: 3,
                     createdAt: twoHoursAgo,
@@ -1086,6 +1108,7 @@ async function main() {
         const ctx = loadBackground({
             initialLocal: {
                 meshLessonsRunState: {
+                    owner: testOwner,
                     runId: "run_resume_opening_crash",
                     revision: 2,
                     createdAt: now - 5000,

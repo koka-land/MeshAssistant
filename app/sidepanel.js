@@ -300,6 +300,7 @@ const lessonsCard = window.MeshLessonsUI?.init({
         target: "content",
         payload
     }),
+    onSendRunCommand: sendMessageToBackground,
     onDismiss: () => {
         clearStatusRemovalTimer("lessons");
         statusEntriesByAssistant.delete("lessons");
@@ -973,6 +974,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     if (msg?.target !== "sidepanel") return;
 
     const incomingWindowId = msg.windowId ?? sender?.tab?.windowId;
+    if (msg.assistantId === "lessons" && Number.isInteger(incomingWindowId) && currentWindowId === null) return;
     if (incomingWindowId !== undefined && currentWindowId !== null && incomingWindowId !== currentWindowId) {
         return;
     }

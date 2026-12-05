@@ -11,8 +11,11 @@
     let openScreenBtnEl = null;
     let requestScheduleFn = null;
     let sendCommandFn = null;
+    let sendRunCommandFn = null;
     let loaded = false;
     let loading = false;
+    let scheduleRequest = 0;
+    let visible = false;
     let isStarting = false;
     let isRunning = false;
     let isPaused = false;
@@ -68,20 +71,12 @@
         chrome.tabs.create({ url });
     }
 
-    function sendBg(message) {
-        return new Promise((resolve) => {
-            try {
-                chrome.runtime.sendMessage(message, (res) => {
-                    if (chrome.runtime.lastError) {
-                        resolve({ ok: false, error: chrome.runtime.lastError.message });
-                        return;
-                    }
-                    resolve(res || { ok: false });
-                });
-            } catch (err) {
-                resolve({ ok: false, error: String(err?.message || err) });
-            }
-        });
+    async function sendBg(message) {
+        try {
+            return await sendRunCommandFn?.(message) || { ok: false };
+        } catch {
+            return { ok: false };
+        }
     }
 
     function escapeHtml(str) {
@@ -333,8 +328,8 @@
     }
 
     async function requestTodaySchedule(force = false) {
-        if (loading) return;
-        if (!force && loaded) return;
+        if (!force && (loaded || loading)) return;
+        const request = ++scheduleRequest;
 
         setLoading(true);
         if (listEl && !loaded) {
@@ -343,6 +338,7 @@
 
         try {
             const res = await requestScheduleFn?.(Boolean(force));
+            if (request !== scheduleRequest) return;
             if (res?.ok && Array.isArray(res.lessons)) {
                 acceptScheduleResult(res);
             } else if (res?.error) {
@@ -351,10 +347,19 @@
                 acceptScheduleResult({ ok: false, error: "Не удалось получить расписание от страницы МЭШ" });
             }
         } catch {
-            acceptScheduleResult({ ok: false, error: "Нет связи со страницей МЭШ" });
+            if (request === scheduleRequest) {
+                acceptScheduleResult({ ok: false, error: "Нет связи со страницей МЭШ" });
+            }
         } finally {
-            setLoading(false);
+            if (request === scheduleRequest) setLoading(false);
         }
+    }
+
+    function invalidateSchedule() {
+        scheduleRequest += 1;
+        setLoading(false);
+        acceptScheduleResult({ ok: false });
+        if (visible) requestTodaySchedule(true);
     }
 
     async function handleStartClick() {
@@ -436,9 +441,10 @@
         }
     }
 
-    function init({ container, onFetchSchedule, onSendCommand, onDismiss }) {
+    function init({ container, onFetchSchedule, onSendCommand, onSendRunCommand, onDismiss }) {
         requestScheduleFn = onFetchSchedule;
         sendCommandFn = onSendCommand;
+        sendRunCommandFn = onSendRunCommand;
 
         const controls = document.getElementById("lessonsControls");
         const cardHost = document.getElementById("lessonsCardHost") || container;
@@ -510,7 +516,8 @@
         return card;
     }
 
-    function setVisible(visible) {
+    function setVisible(nextVisible) {
+        visible = Boolean(nextVisible);
         if (card) {
             card.element.style.display = visible ? "" : "none";
         }
@@ -524,9 +531,9 @@
     function handleMessage(msg) {
         if (!msg) return false;
 
-        if (msg.type === "today_schedule") {
-            setLoading(false);
-            acceptScheduleResult(msg);
+        if (msg.type === "today_schedule") return true;
+        if (msg.type === "lessons_schedule_invalidated") {
+            invalidateSchedule();
             return true;
         }
 

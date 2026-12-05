@@ -28,10 +28,7 @@ async function checkFailure(code){
     const result=await sync();
     assert.equal(result.ok,false);
     assert.equal(result.code,code);
-    const event=events.at(-1);
-    assert.equal(event.type,"today_schedule");
-    assert.equal(event.code,code);
-    assert.equal(event.error,result.error);
+    assert.equal(events.length,0);
     assert.ok(!result.error.includes("private synthetic"));
 }
 async function main(){
@@ -39,7 +36,7 @@ async function main(){
     await checkFailure("ACADEMIC_YEAR_MISSING");
     assert.equal(calls.length,0);
     env.document.cookie+="; aid=15";
-    console.log("PASS: missing year code reaches schedule caller and panel");
+    console.log("PASS: missing year code reaches the schedule caller without a broadcast");
     for(const result of [{network:true},{ok:false}]){
         response=result;
         await checkFailure("SCHEDULE_READ_FAILED");
@@ -55,9 +52,7 @@ async function main(){
         const result=await sync();
         assert.equal(result.ok,true);
         assert.equal(result.lessons.length,0);
-        const event=events.at(-1);
-        assert.equal(event.error,undefined);
-        assert.equal(event.code,undefined);
+        assert.equal(events.length,0);
     }
     console.log("PASS: confirmed empty schedule stays distinct from a failed read");
     console.log("ALL 4 MA-003C SCHEDULE DIAGNOSTIC TESTS PASSED");

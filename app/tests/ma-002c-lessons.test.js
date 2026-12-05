@@ -123,7 +123,7 @@ async function main() {
         const futureEnd = new Date(nowMs + 105 * 60 * 1000).toISOString();
 
         const { MeshLessons, sentBgMessages } = loadLessons({
-            cookies: "aupd_token=test_tok; aid=15",
+            cookies: "aupd_token=test_tok; profile_id=901; aid=15",
             fetchImpl: async (url) => {
                 const u = String(url);
                 if (u.includes("/acl/v1/sessions")) {

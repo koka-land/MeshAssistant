@@ -26,7 +26,7 @@ const sync=()=>env.window.MeshLessons.syncTodaySchedule();
 async function failure(code){
     const r=await sync();
     assert.equal(r.ok,false);assert.equal(r.code,code);
-    assert.equal(events.at(-1).code,code);assert.equal(events.at(-1).lessons.length,0);
+    assert.equal(events.length,0);
 }
 async function main(){
     env.document.cookie="profile_id=901; aid=15";

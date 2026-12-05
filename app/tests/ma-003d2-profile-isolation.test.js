@@ -1,0 +1,569 @@
+/** MA-003D2.1: actual worker, content controller and lessons panel, with synthetic I/O. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const app = path.resolve(__dirname, "..");
+const load = (env, name) => vm.runInContext(
+    fs.readFileSync(path.join(app, name), "utf8"), env, { filename: name }
+);
+const sourceUrl = "https://school.mos.ru/";
+const runKey = "meshLessonsRunState";
+const token = "synthetic-secret-never-in-messages";
+const now = Date.parse("2026-12-05T07:00:00Z");
+const profileContext = { profileId: "901", academicYearId: "15" };
+const scenarioUrl = id => "https://uchebnik.mos.ru/composer3/lesson/" + id + "/management";
+const ok = data => ({ ok: true, json: async () => data });
+const nopEvent = { addListener() {} };
+
+function deferred() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+}
+
+function invoke(handler, message, sender = {}) {
+    return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error("No response: " + (message.action || message.target))), 2000);
+        const done = response => {
+            clearTimeout(timeout);
+            resolve(response);
+        };
+        try {
+            if (!handler(message, sender, done)) done();
+        } catch (error) {
+            clearTimeout(timeout);
+            reject(error);
+        }
+    });
+}
+
+function createHarness() {
+    const tabs = [
+        { id: 11, windowId: 7, active: true, url: sourceUrl },
+        { id: 12, windowId: 7, active: false, url: sourceUrl },
+        { id: 21, windowId: 8, active: true, url: sourceUrl }
+    ];
+    const tabStores = new Map(tabs.map(tab => [tab.id, "0"]));
+    const local = new Map();
+    const session = new Map();
+    const created = [];
+    const removed = [];
+    const traffic = [];
+    const reads = [];
+    const cookieReads = [];
+    const diagnostics = [];
+    const content = new Map();
+    const io = { clock: now, profile: "901", workerFetch: async () => ok([]), onStorageWrite: null };
+    let workerMessage, cookieChange, activateTab;
+    let deliverToPanel;
+
+    class Clock extends Date {
+        constructor(...args) { super(...(args.length ? args : [io.clock])); }
+        static now() { return io.clock; }
+    }
+
+    function storage(map) {
+        return {
+            async get(key) { return { [key]: structuredClone(map.get(key)) }; },
+            async set(values) {
+                for (const [key, value] of Object.entries(values)) map.set(key, structuredClone(value));
+                io.onStorageWrite?.(values);
+            },
+            async remove(key) { map.delete(key); }
+        };
+    }
+
+    function cookieValues() {
+        return { aupd_token: token, profile_id: io.profile, aid: "15" };
+    }
+
+    const workerChrome = {
+        runtime: {
+            onMessage: { addListener(fn) { workerMessage = fn; } },
+            async sendMessage(message) {
+                traffic.push(structuredClone(message));
+                deliverToPanel?.(message, {});
+            }
+        },
+        storage: { local: storage(local), session: storage(session) },
+        alarms: { create() {}, clear() {}, onAlarm: nopEvent },
+        cookies: {
+            async getAllCookieStores() {
+                return ["0", "1"].map(id => ({
+                    id, tabIds: tabs.filter(tab => tabStores.get(tab.id) === id).map(tab => tab.id)
+                }));
+            },
+            get({ name, storeId }, callback) {
+                cookieReads.push({ name, storeId });
+                const value = cookieValues()[name];
+                callback(value ? { value, storeId: storeId ?? "0" } : null);
+            },
+            onChanged: { addListener(fn) { cookieChange = fn; } }
+        },
+        tabs: {
+            async query() { return tabs.map(tab => ({ ...tab })); },
+            get(id, callback) { callback(tabs.find(tab => tab.id === id)); },
+            create(options, callback) {
+                assert.equal(options.windowId, 7);
+                created.push(structuredClone(options));
+                io.onCreateTab?.();
+                callback({ id: 100 + created.length });
+            },
+            remove(id, callback) { removed.push(id); callback(); },
+            sendMessage(id, message, callback) {
+                invoke(content.get(id), message).then(response => {
+                    io.afterContentReply?.(response);
+                    callback(response);
+                });
+            },
+            onActivated: { addListener(fn) { activateTab = fn; } },
+            onUpdated: nopEvent,
+            onRemoved: nopEvent
+        }
+    };
+
+    function startWorker() {
+        const env = vm.createContext({
+            chrome: workerChrome, URL, Date: Clock, console, crypto: require("node:crypto"),
+            setInterval() { return 1; }, clearInterval() {}, setTimeout() { return 1; },
+            fetch(url, options) {
+                reads.push({ url: new URL(url), options });
+                assert.equal(new URL(url).hostname, "school.mos.ru");
+                return io.workerFetch(new URL(url), options);
+            }
+        });
+        env.importScripts = name => load(env, name);
+        load(env, "background.js");
+        return env;
+    }
+
+    function send(message, tab) {
+        traffic.push(structuredClone(message));
+        return invoke(workerMessage, message, tab ? { tab: { ...tab }, frameId: 0 } : {});
+    }
+
+    function attachContent(tab, respond) {
+        const env = vm.createContext({
+            window: { MeshCore: {
+                reportJournalContext() {},
+                sendPanelUpdate(message) { diagnostics.push(structuredClone(message)); }
+            } },
+            document: {
+                get cookie() {
+                    const values = cookieValues();
+                    if (io.documentProfile) values.profile_id = io.documentProfile;
+                    return Object.entries(values).map(([key, value]) => key + "=" + value).join("; ");
+                }
+            },
+            URL, Date: Clock, console: { log() {}, warn(...args) { diagnostics.push(args); }, error() {} },
+            chrome: { runtime: {
+                onMessage: { addListener(fn) { content.set(tab.id, fn); } },
+                sendMessage(message, callback) { send(message, tab).then(callback); }
+            } },
+            async fetch(url, options) {
+                const endpoint = new URL(url);
+                assert.equal(endpoint.hostname, "school.mos.ru");
+                if (endpoint.pathname.endsWith("/sessions")) {
+                    // A distinct teacher ID exercises the separation of the two contracts.
+                    return ok({ profiles: [{ id: 701, type: "teacher" }] });
+                }
+                return respond(endpoint, options);
+            }
+        });
+        for (const file of ["js/subject-context.js", "js/assistants/lessons.js", "content.js"]) load(env, file);
+        return env.window.MeshLessons;
+    }
+
+    function attachPanel() {
+        const nodes = {};
+        const node = () => ({
+            children: [], style: {}, classList: { toggle() {}, add() {}, remove() {} },
+            appendChild(child) { this.children.push(child); },
+            set innerHTML(value) { this.html = value; this.children = []; },
+            get innerHTML() { return this.html; },
+            addEventListener() {}, closest() { return null; }
+        });
+        const env = vm.createContext({
+            window: { addEventListener() {} },
+            document: {
+                getElementById(id) { return nodes[id] ??= node(); },
+                createElement: node, addEventListener() {}
+            },
+            chrome: { runtime: { onMessage: { addListener(fn) { deliverToPanel = fn; } } } },
+            currentWindowId: 7,
+            Date: Clock, console, setInterval() { return 1; }
+        });
+        load(env, "js/lessons-ui.js");
+        const panel = env.window.MeshLessonsUI;
+        // Load the actual panel listener. Other UI branches are outside lessons routing.
+        const panelSource = fs.readFileSync(path.join(app, "sidepanel.js"), "utf8");
+        const listenerStart = panelSource.indexOf("chrome.runtime.onMessage.addListener((msg, sender) => {");
+        const listenerEnd = panelSource.indexOf('    if (msg.type === "reports:updated")', listenerStart);
+        assert.ok(listenerStart >= 0 && listenerEnd > listenerStart);
+        vm.runInContext(panelSource.slice(listenerStart, listenerEnd) +
+            "window.MeshLessonsUI.handleMessage(msg); });", env);
+        panel.init({ onSendRunCommand: message => send({ ...message, windowId: 7 }), onFetchSchedule: () => send({
+            windowId: 7, target: "content", payload: { action: "fetch_today_schedule" }
+        }) });
+        return { panel, list: nodes.lessonsList };
+    }
+
+    return {
+        tabs, tabStores, local, created, removed, reads, cookieReads, traffic, diagnostics, io,
+        worker: startWorker(), startWorker, send, attachContent, attachPanel,
+        changeProfile(profile) {
+            io.profile = profile;
+            cookieChange({ cookie: { domain: ".school.mos.ru", name: "profile_id", storeId: "0" } });
+        },
+        activate(id) {
+            for (const tab of tabs.filter(tab => tab.windowId === 7)) tab.active = tab.id === id;
+            activateTab({ tabId: id, windowId: 7 });
+        }
+    };
+}
+
+const smartPick = {
+    action: "smart_pick:lesson", profileContext,
+    payload: { academicYearId: 15, teacherId: 701, subjectId: 801, groupId: 802, lessonId: 10 }
+};
+const planned = [{
+    id: 1, subject_id: 801, class_level_id: 99,
+    modules: [{ id: 1, topics: [{ lessons: [{ id: 10, scripts: [{ uuid: "synthetic-10" }] }] }] }]
+}];
+const material = { uuid: "synthetic-10", original_uuid: "888", id: 888, type: "LessonTemplate" };
+
+function useKtp(harness) {
+    harness.io.workerFetch = async url => ok(url.pathname.endsWith("lesson_plans") ? planned : [material]);
+}
+
+function row(title) {
+    return {
+        id: 10, subject_id: 801, group_id: 802, subject_name: title, class_unit_name: "7-A",
+        begin_at: now + 60000, end_at: now + 2700000, replaced: false,
+        scripts_new: [{ uuid: "synthetic-10" }]
+    };
+}
+
+function start(harness) {
+    return harness.send({
+        action: "lessons_run:start", profileContext,
+        queue: [888, 889].map(id => ({
+            id, launchUrl: scenarioUrl(id), displayTitle: "Synthetic " + id,
+            scheduledEndAt: now + 2700000, headers: { Authorization: token }
+        }))
+    }, harness.tabs[0]);
+}
+
+const tests = [
+    ["Smart Pick accepts the initiating profile and returns KTP with a distinct teacher ID", async () => {
+        const h = createHarness();
+        useKtp(h);
+        const response = await h.send(smartPick, h.tabs[0]);
+        assert.equal(response.result?.source, "ktp_direct");
+        assert.equal(response.result.scenario.id, "888");
+        assert.equal(h.reads.length, 2);
+        assert.ok(h.cookieReads.some(read => read.name === "profile_id" && read.storeId === "0"));
+        assert.ok(h.cookieReads.every(read => read.name === "aupd_token" || read.storeId === "0"));
+        for (const { options } of h.reads) {
+            assert.equal(options.headers["profile-id"], "901");
+            assert.equal(options.headers.aid, "15");
+        }
+    }],
+    ["Smart Pick refuses mismatch, missing initiator and a different cookie store before fetch", async () => {
+        const h = createHarness();
+        assert.equal((await h.send({ ...smartPick, profileContext: { ...profileContext, profileId: "902" } }, h.tabs[0])).code,
+            "PROFILE_CONTEXT_CHANGED");
+        assert.equal((await h.send(smartPick)).code, "PROFILE_CONTEXT_MISSING");
+        h.tabStores.set(12, "1");
+        assert.equal((await h.send(smartPick, h.tabs[1])).code, "PROFILE_CONTEXT_MISSING");
+        assert.equal(h.reads.length, 0);
+    }],
+    ["Matching school store does not authorize the library", async () => {
+        const h = createHarness();
+        const response = await h.send({ ...smartPick, payload: {
+            ...smartPick.payload, subjectProgramIds: [17], programStatus: "known", classLevelId: 99,
+            lessonName: "Synthetic"
+        } }, h.tabs[0]);
+        assert.equal(response.result?.reason, "PROFILE_CONTEXT_MISSING");
+        assert.deepEqual(h.reads.map(read => read.url.pathname.split("/").at(-1)), ["lesson_plans"]);
+    }],
+    ["Worker rejects a profile change during Smart Pick bulk reading", async () => {
+        const h = createHarness();
+        useKtp(h);
+        const original = h.io.workerFetch;
+        h.io.workerFetch = async (...args) => {
+            const response = await original(...args);
+            if (args[0].pathname.endsWith("uuids")) h.changeProfile("902");
+            return response;
+        };
+        const result = await h.send(smartPick, h.tabs[0]);
+        assert.equal(result.code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(result.result, undefined);
+    }],
+    ["Content aborts preparation on profile change during attached material lookup", async () => {
+        const h = createHarness();
+        const lessons = h.attachContent(h.tabs[0], async url => {
+            if (url.pathname.endsWith("schedule_items")) return ok([row("First profile")]);
+            h.changeProfile("902");
+            return ok([material]);
+        });
+        assert.equal((await lessons.prepareAndStartLessons({ allRemaining: true })).code, "PROFILE_CONTEXT_CHANGED");
+        assert.ok(!h.traffic.some(message => message.action === "lessons_run:start"));
+        assert.equal(h.created.length, 0);
+    }],
+    ["Queue refuses a prepared owner before start and rechecks after persisting opening", async () => {
+        const h = createHarness();
+        h.changeProfile("902");
+        assert.equal((await start(h)).code, "PROFILE_CONTEXT_CHANGED");
+        h.changeProfile("901");
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[0].state === "opening") h.changeProfile("902");
+        };
+        assert.equal((await start(h)).code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(h.created.length, 0);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Queue rejects resume after profile change during pause", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        assert.equal((await h.send({ action: "lessons_run:pause", windowId: 7 })).ok, true);
+        h.changeProfile("902");
+        assert.equal((await h.send({ action: "lessons_run:resume", windowId: 7 })).code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(h.created.length, 1);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Queue rechecks the owner after persisting opening for the next lesson", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.queue[1].state === "opening") h.changeProfile("902");
+        };
+        h.io.clock = now + 601000;
+        await h.worker.tickLessonsRun();
+        assert.equal(h.created.length, 1);
+        assert.equal(h.local.has(runKey), false);
+    }],
+    ["Restart preserves a matching owner and blocks an ownerless old queue", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        const state = h.local.get(runKey);
+        h.startWorker();
+        const recovered = await h.send({ action: "lessons_run:state", windowId: 7 });
+        assert.equal(recovered.active, true);
+        assert.equal(recovered.state.runId, state.runId);
+        assert.equal(h.created.length, 1);
+        h.changeProfile("902");
+        h.startWorker();
+        const mismatched = await h.send({ action: "lessons_run:state", windowId: 7 });
+        assert.ok(!mismatched.active);
+        assert.equal(h.local.has(runKey), false);
+        assert.equal(h.created.length, 1);
+        h.changeProfile("901");
+        delete state.owner;
+        h.local.set(runKey, state);
+        h.startWorker();
+        const refused = await h.send({ action: "lessons_run:state", windowId: 7 });
+        assert.ok(!refused.active);
+        assert.equal(h.local.has(runKey), false);
+        assert.equal(h.created.length, 1);
+    }],
+    ["Schedule keeps the newer of two replies delivered in reverse order", async () => {
+        const h = createHarness();
+        const entered = deferred();
+        const old = deferred();
+        let calls = 0;
+        h.attachContent(h.tabs[0], () => {
+            if (++calls === 1) { entered.resolve(); return old.promise; }
+            return ok([row("Newest schedule")]);
+        });
+        const { panel, list } = h.attachPanel();
+        const first = panel.requestTodaySchedule(true);
+        await entered.promise;
+        await panel.requestTodaySchedule(true);
+        old.resolve(ok([row("Old schedule")]));
+        await first;
+        assert.match(list.children[0].innerHTML, /Newest schedule/);
+    }],
+    ["Schedule rejects another tab in the same window and never falls back to another window", async () => {
+        const h = createHarness();
+        const entered = deferred();
+        const old = deferred();
+        h.attachContent(h.tabs[0], () => { entered.resolve(); return old.promise; });
+        h.attachContent(h.tabs[1], () => ok([row("Second tab")]));
+        const { panel, list } = h.attachPanel();
+        const first = panel.requestTodaySchedule(true);
+        await entered.promise;
+        h.activate(12);
+        await panel.requestTodaySchedule(true);
+        await h.send({ target: "sidepanel", type: "today_schedule", lessons: [{ displayTitle: "First tab push" }] }, h.tabs[0]);
+        old.resolve(ok([row("First tab")]));
+        await first;
+        assert.match(list.children[0].innerHTML, /Second tab/);
+        const reply = await h.send({ target: "content", windowId: 999, payload: { action: "fetch_today_schedule" } });
+        assert.equal(reply.ok, false);
+        assert.equal(reply.isSchoolMos, false);
+    }],
+    ["A profile change clears rows, rejects late old data and renders distinct new data", async () => {
+        const h = createHarness();
+        const entered = deferred();
+        const old = deferred();
+        let calls = 0;
+        h.attachContent(h.tabs[0], () => {
+            if (++calls === 2) { entered.resolve(); return old.promise; }
+            return ok([row(h.io.profile === "901" ? "Previous profile" : "Replacement profile")]);
+        });
+        const { panel, list } = h.attachPanel();
+        await panel.requestTodaySchedule(true);
+        assert.match(list.children[0].innerHTML, /Previous profile/);
+        const pending = panel.requestTodaySchedule(true);
+        await entered.promise;
+        h.changeProfile("902");
+        assert.equal(list.children.length, 0);
+        old.resolve(ok([row("Late previous profile")]));
+        await pending;
+        assert.equal(list.children.length, 0);
+        await panel.requestTodaySchedule(true);
+        assert.match(list.children[0].innerHTML, /Replacement profile/);
+    }],
+    ["Queue closes a tab created during a profile change and publishes no success", async () => {
+        const h = createHarness();
+        h.io.onCreateTab = () => h.changeProfile("902");
+        const response = await start(h);
+        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+        assert.deepEqual(h.removed, [101]);
+        assert.equal(h.local.has(runKey), false);
+        assert.ok(!h.traffic.some(message => message.type === "progress"));
+    }],
+    ["Resume rechecks the context after storing RUNNING", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        assert.equal((await h.send({ action: "lessons_run:pause", windowId: 7 })).ok, true);
+        h.io.onStorageWrite = values => {
+            if (values[runKey]?.status === "running") h.changeProfile("902");
+        };
+        assert.equal((await h.send({ action: "lessons_run:resume", windowId: 7 })).code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(h.local.has(runKey), false);
+        assert.ok(!h.traffic.some(message => message.type === "paused" && !message.isPaused));
+    }],
+    ["Pause and state reads withhold snapshots if the profile changes during persistence", async () => {
+        for (const action of ["pause", "state"]) {
+            const h = createHarness();
+            assert.equal((await start(h)).ok, true);
+            if (action === "state") h.io.clock = now + 601000;
+            h.io.onStorageWrite = values => {
+                if (values[runKey]) h.changeProfile("902");
+            };
+            const response = await h.send({ action: "lessons_run:" + action, windowId: 7 });
+            assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+            assert.equal(response.state, undefined);
+            assert.equal(h.local.has(runKey), false);
+            assert.ok(!h.traffic.some(message => message.type === "paused"));
+        }
+    }],
+    ["Visible panel refreshes automatically and ignores invalidation from another window", async () => {
+        const h = createHarness();
+        let calls = 0;
+        h.attachContent(h.tabs[0], () => {
+            calls += 1;
+            return ok([row("Profile " + h.io.profile)]);
+        });
+        const { panel, list } = h.attachPanel();
+        const flush = () => new Promise(resolve => setImmediate(resolve));
+        panel.setVisible(true);
+        await flush();
+        assert.match(list.children[0].innerHTML, /Profile 901/);
+        await h.send({ target: "sidepanel", type: "lessons_schedule_invalidated", windowId: 8 });
+        await flush();
+        assert.equal(calls, 1);
+        h.changeProfile("902");
+        await flush();
+        assert.equal(calls, 2);
+        assert.match(list.children[0].innerHTML, /Profile 902/);
+    }],
+    ["The worker rejects an old tab reply even without panel request generation", async () => {
+        const h = createHarness();
+        const entered = deferred();
+        const old = deferred();
+        h.attachContent(h.tabs[0], () => { entered.resolve(); return old.promise; });
+        const pending = h.send({
+            windowId: 7, target: "content", payload: { action: "fetch_today_schedule" }
+        });
+        await entered.promise;
+        h.activate(12);
+        old.resolve(ok([row("Old tab")]));
+        const response = await pending;
+        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(response.lessons, undefined);
+    }],
+    ["Unscoped and foreign window commands cannot read or open the queue", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        assert.equal((await h.send({ action: "lessons_run:state" })).code, "PROFILE_CONTEXT_MISSING");
+        const foreign = await h.send({ action: "lessons_run:state", windowId: 8 });
+        assert.equal(foreign.state, null);
+        assert.equal((await h.send({ action: "lessons_run:open_screen", windowId: 8 })).code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(h.created.length, 1);
+        assert.ok(h.traffic.filter(message => message.assistantId === "lessons")
+            .every(message => message.windowId === 7));
+    }],
+    ["The worker rejects a profile change after a successful content reply", async () => {
+        const h = createHarness();
+        h.attachContent(h.tabs[0], () => ok([row("Old content")]));
+        h.io.afterContentReply = response => {
+            assert.equal(response.ok, true);
+            h.changeProfile("902");
+        };
+        const response = await h.send({
+            windowId: 7, target: "content", payload: { action: "fetch_today_schedule" }
+        });
+        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(response.lessons, undefined);
+    }],
+    ["The document cannot read a different profile under a stable worker profile", async () => {
+        const h = createHarness();
+        h.io.documentProfile = "902";
+        h.attachContent(h.tabs[0], () => { throw Error("Unexpected schedule read"); });
+        const response = await h.send({
+            windowId: 7, target: "content", payload: { action: "fetch_today_schedule" }
+        });
+        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(response.lessons, undefined);
+    }],
+    ["Smart Pick cannot relay a raw material URL without an accepted identifier", async () => {
+        const h = createHarness();
+        h.io.workerFetch = async url => ok(url.pathname.endsWith("lesson_plans") ? planned : [{
+            uuid: "synthetic-10", type: "LessonTemplate", url: scenarioUrl(888) + "?auth=" + token
+        }]);
+        const response = await h.send(smartPick, h.tabs[0]);
+        assert.equal(response.result?.ok, false);
+        assert.doesNotMatch(JSON.stringify(response), /synthetic-secret/);
+    }],
+    ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
+        const h = createHarness();
+        const lessons = h.attachContent(h.tabs[0], url => ok(url.pathname.endsWith("schedule_items")
+            ? [row("Synthetic launch")] : [material]));
+        const response = await lessons.prepareAndStartLessons({ allRemaining: true });
+        assert.equal(response.ok, true);
+        assert.deepEqual(h.local.get(runKey).owner, { ...profileContext, tabId: 11, windowId: 7, storeId: "0" });
+        await h.send({ ...smartPick, profileContext: {} }, h.tabs[0]);
+        for (const data of [h.traffic, h.diagnostics, [...h.local], response]) {
+            assert.doesNotMatch(JSON.stringify(data), /synthetic-secret|Authorization|aupd_token|auth-token/);
+        }
+        // Unrecognized fields from a queue message are never persisted.
+        const raw = createHarness();
+        assert.equal((await start(raw)).ok, true);
+        assert.doesNotMatch(JSON.stringify(raw.local.get(runKey)), /synthetic-secret|Authorization/);
+    }]
+];
+
+(async () => {
+    for (const [name, run] of tests) {
+        await run();
+        console.log("PASS: " + name);
+    }
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

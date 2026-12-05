@@ -11,6 +11,9 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
+const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/" };
+const testProfile = { profileId: "901", academicYearId: "15" };
+
 function createMockChrome({
     initialLocal = null,
     initialSession = null,
@@ -132,7 +135,7 @@ function createMockChrome({
                 cb?.(tab);
             },
             get: (tabId, cb) => {
-                const tab = tabsMap.get(tabId);
+                const tab = tabId === testSourceTab.id ? testSourceTab : tabsMap.get(tabId);
                 if (!tab) {
                     chrome.runtime.lastError = { message: `No tab with id: ${tabId}` };
                     cb?.(undefined);
@@ -159,7 +162,11 @@ function createMockChrome({
             onRemoved: { addListener: (fn) => listeners.onRemoved.push(fn) }
         },
         cookies: {
-            get: (_details, cb) => cb?.(null)
+            getAllCookieStores: async () => [{ id: "0", tabIds: [testSourceTab.id] }],
+            get: ({ name }, cb) => {
+                const value = { aupd_token: "synthetic", profile_id: "901", aid: "15" }[name];
+                cb(value ? { value, storeId: "0" } : null);
+            }
         },
         sidePanel: {
             setPanelBehavior: async () => {}
@@ -227,7 +234,10 @@ function loadBackground(mockOpts = {}) {
                     resolve(res);
                 }
             };
-            const isAsync = handler(msg, {}, done);
+            const starting = msg.action === "lessons_run:start";
+            const payload = starting ? { ...msg, profileContext: testProfile } : { windowId: 7, ...msg };
+            const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
+            const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);
         });
     }
@@ -453,12 +463,15 @@ async function main() {
 
     // Тест 7: Кнопка «Открыть на экране» не добавляет вкладку в meshLessonsPendingCloseTabs
     await runTest("7. lessons_run:open_screen открывает активную вкладку без добавления в реестр закрытия", async () => {
-        const ctx = loadBackground();
+        const ctx = loadBackground({ initialLocal: {
+            meshLessonsRunState: {
+                runId: "screen-test", status: "paused",
+                owner: { ...testProfile, tabId: testSourceTab.id, windowId: testSourceTab.windowId, storeId: "0" },
+                queue: [{ launchUrl: "https://uchebnik.mos.ru/composer3/lesson/8888/management" }]
+            }
+        } });
         try {
-            const res = await ctx.dispatchMessage({
-                action: "lessons_run:open_screen",
-                url: "https://uchebnik.mos.ru/composer3/lesson/8888/management"
-            });
+            const res = await ctx.dispatchMessage({ action: "lessons_run:open_screen" });
             assert.equal(res.ok, true);
             assert.equal(ctx.env.createdTabs.length, 1);
             assert.equal(ctx.env.createdTabs[0].active, true);

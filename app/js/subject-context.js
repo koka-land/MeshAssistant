@@ -16,6 +16,15 @@
         return id !== null && !(id >= 1900 && id <= 2199) ? String(id) : null;
     }
 
+    function normalizeProfileContext(input) {
+        const profileId = normalizeMa003Id(input?.profileId);
+        const academicYearId = normalizeAcademicYearId(input?.academicYearId);
+        return profileId === null || !academicYearId ? null : {
+            profileId: String(profileId),
+            academicYearId
+        };
+    }
+
     function resolveAcademicYearId({ explicit, profile, cookieAid } = {}) {
         const explicitId = normalizeAcademicYearId(explicit);
         const profileId = normalizeAcademicYearId(profile);
@@ -97,6 +106,7 @@
     globalThis.MeshSubjectContext = Object.freeze({
         normalizeMa003Id,
         normalizeAcademicYearId,
+        normalizeProfileContext,
         resolveAcademicYearId,
         requireAcademicYearId,
         normalizeSubjectContext
