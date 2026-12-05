@@ -1,0 +1,34 @@
+/* Layout primitives: logical spacing, intrinsic sizing, no theme-specific rules. */
+.kgc-stack,
+.kgc-row,
+.kgc-grid {
+    min-width: 0;
+    --kgc-layout-gap: var(--kgc-space-3);
+    gap: var(--kgc-layout-gap);
+}
+.kgc-stack {
+    display: flex;
+    flex-direction: column;
+}
+.kgc-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.kgc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kgc-grid-min)), 1fr));
+    align-items: start;
+}
+.kgc-grid--stretch { align-items: stretch; }
+.kgc-row--between { justify-content: space-between; }
+.kgc-row--end { justify-content: flex-end; }
+.kgc-row--start { align-items: flex-start; }
+.kgc-grow { flex: 1 1 0; min-width: 0; }
+/* Gap modifiers apply to the container, not its nested layouts. */
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-1 { --kgc-layout-gap: var(--kgc-space-1); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-2 { --kgc-layout-gap: var(--kgc-space-2); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-3 { --kgc-layout-gap: var(--kgc-space-3); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-4 { --kgc-layout-gap: var(--kgc-space-4); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-5 { --kgc-layout-gap: var(--kgc-space-5); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-6 { --kgc-layout-gap: var(--kgc-space-6); }

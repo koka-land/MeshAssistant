@@ -1,0 +1,31 @@
+/* Semantic native lists. Content remains readable at narrow widths. */
+.kgc-list {
+    margin: 0;
+    padding-inline-start: var(--kgc-space-5);
+    color: var(--kgc-text);
+    font-size: var(--kgc-fs-md);
+    overflow-wrap: anywhere;
+}
+.kgc-list > li + li { margin-block-start: var(--kgc-space-2); }
+.kgc-list > li::marker { color: var(--kgc-muted); }
+.kgc-list--plain {
+    list-style: none;
+    padding-inline-start: 0;
+}
+.kgc-list--divided > li {
+    padding-block: var(--kgc-space-2);
+}
+.kgc-list--divided > li + li {
+    margin-block-start: 0;
+    border-block-start: var(--kgc-border-w-thin) solid var(--kgc-divider);
+}
+.kgc-list__title {
+    margin: 0;
+    font-weight: 600;
+    color: var(--kgc-text);
+}
+.kgc-list__description {
+    margin: var(--kgc-space-1) 0 0;
+    color: var(--kgc-muted);
+    font-size: var(--kgc-fs-sm);
+}

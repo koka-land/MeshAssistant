@@ -1,0 +1,106 @@
+/* MeshAssistant select profile; load after KGC UI and its theme adapter.
+ * All single-choice .kgc-select dropdowns receive the same design in every theme.
+ * Keep native appearance on older browsers and in forced-colors mode.
+ */
+.kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) {
+    border-radius: var(--kgc-radius-md);
+    border-width: var(--kgc-border-w);
+    font-size: var(--kgc-fs-sm);
+    font-weight: 600;
+    padding-inline: var(--kgc-space-3);
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+    @media (forced-colors: none) {
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]),
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"])::picker(select) {
+            appearance: base-select;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) {
+            gap: var(--kgc-space-2);
+            align-items: center;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"])::picker-icon {
+            color: var(--kgc-muted);
+            font-size: var(--kgc-fs-xs);
+            transition: rotate var(--kgc-tr-fast), color var(--kgc-tr-fast);
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]):open::picker-icon {
+            rotate: 180deg;
+            color: var(--kgc-primary);
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]):open:not([aria-invalid="true"]) {
+            border-color: var(--kgc-primary);
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"])::picker(select) {
+            box-sizing: border-box;
+            margin-block: var(--kgc-space-1);
+            max-height: min(12rem, 50vh);
+            overflow-y: auto;
+            padding: var(--kgc-space-1);
+            background: var(--kgc-surface);
+            color: var(--kgc-text);
+            border: var(--kgc-border-w) solid var(--kgc-border);
+            border-radius: var(--kgc-radius-md);
+            box-shadow: var(--kgc-shadow);
+            font-family: var(--kgc-font);
+            font-size: var(--kgc-fs-sm);
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option {
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            gap: var(--kgc-space-2);
+            min-height: var(--kgc-control-h);
+            padding: var(--kgc-space-2);
+            border-radius: var(--kgc-radius-sm);
+            background: transparent;
+            color: var(--kgc-text);
+            font-weight: 400;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            cursor: pointer;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option + option {
+            margin-block-start: var(--kgc-space-1);
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option:checked {
+            background: var(--kgc-primary-soft);
+            font-weight: 700;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option:hover:not(:disabled),
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option:focus-visible:not(:disabled) {
+            background: var(--kgc-track);
+            outline: var(--kgc-border-w-thin) solid var(--kgc-field-border);
+            outline-offset: -1px;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option::checkmark {
+            order: 1;
+            margin-inline-start: auto;
+            flex-shrink: 0;
+            color: currentColor;
+            font-weight: 700;
+        }
+
+        .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"]) option:disabled {
+            color: var(--kgc-muted);
+            cursor: not-allowed;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"])::picker-icon {
+                transition: none;
+            }
+        }
+    }
+}

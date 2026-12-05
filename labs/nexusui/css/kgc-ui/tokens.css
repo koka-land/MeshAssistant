@@ -1,0 +1,46 @@
+/* Shared dimensions and derived semantic tokens. Palettes live in themes/. */
+.kgc {
+    --kgc-font: system-ui, sans-serif;
+    --kgc-fs-xs: .75rem;
+    --kgc-fs-sm: .82rem;
+    --kgc-fs-md: .9rem;
+    --kgc-fs-lg: 1.15rem;
+    --kgc-fs-xl: 1.5rem;
+    --kgc-space-1: .25rem;
+    --kgc-space-2: .5rem;
+    --kgc-space-3: .75rem;
+    --kgc-space-4: 1rem;
+    --kgc-space-5: 1.5rem;
+    --kgc-space-6: 2rem;
+    --kgc-radius-sm: .45rem;
+    --kgc-radius-md: .6rem;
+    --kgc-radius-lg: .75rem;
+    --kgc-radius-pill: 999px;
+    --kgc-control-h: 2.15rem;
+    --kgc-control-h-lg: 2.75rem;
+    --kgc-icon-btn-sm: 1.75rem;
+    --kgc-choice-size: 1.15rem;
+    --kgc-switch-w: 2.2rem;
+    --kgc-switch-h: 1.25rem;
+    --kgc-switch-inset: .125rem;
+    --kgc-switch-thumb: .85rem;
+    --kgc-field-border: var(--kgc-muted);
+    --kgc-focus-w: 2px;
+    --kgc-focus-offset: 3px;
+    --kgc-border-w: 1.5px;
+    --kgc-border-w-thin: 1px;
+    --kgc-tr-fast: .15s ease;
+    --kgc-tr-base: .2s ease;
+
+    /* Responsive layout defaults. */
+    --kgc-grid-min: 16rem;
+    --kgc-dialog-width: 24rem;
+    --kgc-dialog-width-lg: 42rem;
+
+    /* Semantic component state tokens; themes may override them. */
+    --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);
+    --kgc-success-hover: color-mix(in srgb, var(--kgc-success) 22%, transparent);
+    --kgc-warning-soft: color-mix(in srgb, var(--kgc-warning) 14%, transparent);
+    --kgc-warning-hover: color-mix(in srgb, var(--kgc-warning) 22%, transparent);
+    --kgc-muted-soft: color-mix(in srgb, var(--kgc-muted) 12%, transparent);
+}

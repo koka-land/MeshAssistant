@@ -1,0 +1,80 @@
+/* Non-negative values with a common explicit scale. Text is authoritative. */
+.kgc-chart { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kgc-chart__bars {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--kgc-space-3);
+}
+.kgc-chart__bar {
+    display: block;
+    width: 100%;
+    height: var(--kgc-space-2);
+    background: var(--kgc-track);
+    border-radius: var(--kgc-radius-pill);
+    overflow: hidden;
+}
+.kgc-chart__bar::before {
+    content: "";
+    display: block;
+    height: 100%;
+    width: clamp(0%, var(--kgc-chart-value, 0%), 100%);
+    border-radius: inherit;
+    background: var(--kgc-primary);
+}
+.kgc-chart__bar--unknown {
+    box-sizing: border-box;
+    background: transparent;
+    border: var(--kgc-border-w-thin) dashed var(--kgc-muted);
+}
+.kgc-chart__bar--unknown::before { content: none; }
+/* Measured share, not evidence of success. */
+.kgc-ring {
+    display: grid;
+    place-items: center;
+    width: min(100%, 8rem);
+    aspect-ratio: 1;
+    margin-inline: auto;
+}
+.kgc-ring > * { grid-area: 1 / 1; }
+.kgc-ring__svg { width: 100%; height: auto; display: block; }
+.kgc-ring__track, .kgc-ring__value { fill: none; stroke-width: 8; }
+.kgc-ring__track { stroke: var(--kgc-track); }
+.kgc-ring__value { stroke: var(--kgc-primary); }
+.kgc-ring__label {
+    min-width: 0;
+    text-align: center;
+    font-weight: 700;
+    font-size: var(--kgc-fs-lg);
+    color: var(--kgc-text);
+    font-variant-numeric: tabular-nums;
+}
+.kgc-chart__plot { display: block; width: 100%; height: auto; }
+.kgc-chart__gridline { stroke: var(--kgc-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.kgc-chart__line {
+    fill: none;
+    stroke: var(--kgc-primary);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+.kgc-chart__point { fill: var(--kgc-primary); }
+.kgc-chart__axis {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--kgc-space-1);
+    color: var(--kgc-muted);
+    font-size: var(--kgc-fs-xs);
+    text-align: center;
+}
+.kgc-chart__axis > * { min-width: 0; }
+@media (forced-colors: active) {
+    .kgc-chart__bar { outline: 1px solid CanvasText; outline-offset: -1px; }
+    .kgc-chart__bar::before { background: Highlight; forced-color-adjust: none; }
+    .kgc-ring__track, .kgc-chart__gridline { stroke: GrayText; }
+    .kgc-ring__value, .kgc-chart__line { stroke: Highlight; }
+    .kgc-chart__point { fill: Highlight; }
+}

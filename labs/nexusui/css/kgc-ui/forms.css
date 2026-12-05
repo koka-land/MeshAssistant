@@ -1,0 +1,173 @@
+/* Native HTML semantics and keyboard behavior. Application logic stays outside CSS. */
+.kgc-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kgc-space-1);
+    min-width: 0;
+}
+.kgc-label {
+    color: var(--kgc-text);
+    font-size: var(--kgc-fs-sm);
+    font-weight: 600;
+}
+.kgc-field__hint,
+.kgc-field__error {
+    margin: 0;
+    font-size: var(--kgc-fs-xs);
+    overflow-wrap: anywhere;
+}
+.kgc-field__hint { color: var(--kgc-muted); }
+.kgc-field__error { color: var(--kgc-danger); }
+
+.kgc-input,
+.kgc-select,
+.kgc-textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--kgc-control-h);
+    padding: var(--kgc-space-2) var(--kgc-space-3);
+    background: var(--kgc-surface);
+    color: var(--kgc-text);
+    border: var(--kgc-border-w-thin) solid var(--kgc-field-border);
+    border-radius: var(--kgc-radius-md);
+    font: inherit;
+    font-size: var(--kgc-fs-md);
+    line-height: 1.25;
+    transition: border-color var(--kgc-tr-fast), background-color var(--kgc-tr-fast);
+}
+.kgc-textarea {
+    min-height: calc(var(--kgc-control-h) * 2);
+    resize: vertical;
+}
+.kgc-input::placeholder,
+.kgc-textarea::placeholder {
+    color: var(--kgc-muted);
+    opacity: 1;
+}
+.kgc-select { cursor: pointer; }
+.kgc-input[readonly],
+.kgc-textarea[readonly] { background: var(--kgc-bg); }
+.kgc-input[aria-invalid="true"],
+.kgc-select[aria-invalid="true"],
+.kgc-textarea[aria-invalid="true"] { border-color: var(--kgc-danger); }
+.kgc-input:hover:not(:disabled):not([readonly]):not([aria-invalid="true"]),
+.kgc-select:hover:not(:disabled):not([aria-invalid="true"]),
+.kgc-textarea:hover:not(:disabled):not([readonly]):not([aria-invalid="true"]) {
+    border-color: var(--kgc-primary);
+}
+
+/* Checkbox and radio keep their native appearance and behavior. */
+.kgc-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--kgc-space-2);
+    min-width: 0;
+    font-size: var(--kgc-fs-md);
+    color: var(--kgc-text);
+    cursor: pointer;
+}
+.kgc-checkbox,
+.kgc-radio {
+    box-sizing: border-box;
+    width: var(--kgc-choice-size);
+    height: var(--kgc-choice-size);
+    flex: 0 0 auto;
+    margin: .1em 0 0;
+    accent-color: var(--kgc-primary);
+    cursor: pointer;
+}
+.kgc-choice:has(input:disabled) {
+    color: var(--kgc-muted);
+    cursor: not-allowed;
+}
+
+/* A switch is still a native checkbox; only its appearance changes. */
+.kgc-switch {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-block;
+    position: relative;
+    flex: 0 0 auto;
+    width: var(--kgc-switch-w);
+    height: var(--kgc-switch-h);
+    margin: .05em 0 0;
+    padding: 0;
+    border: var(--kgc-border-w-thin) solid var(--kgc-field-border);
+    border-radius: var(--kgc-radius-pill);
+    background: var(--kgc-track);
+    cursor: pointer;
+    transition: background-color var(--kgc-tr-fast), border-color var(--kgc-tr-fast);
+}
+.kgc-switch::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    inset-inline-start: var(--kgc-switch-inset);
+    width: var(--kgc-switch-thumb);
+    height: var(--kgc-switch-thumb);
+    border-radius: 50%;
+    background: var(--kgc-muted);
+    transform: translateY(-50%);
+    transition: inset-inline-start var(--kgc-tr-fast), background-color var(--kgc-tr-fast);
+}
+.kgc-switch:checked {
+    background: var(--kgc-primary);
+    border-color: var(--kgc-primary);
+}
+.kgc-switch:checked::after {
+    inset-inline-start: calc(100% - var(--kgc-switch-inset) - var(--kgc-switch-thumb));
+    background: var(--kgc-on-primary);
+}
+
+.kgc-range {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    min-height: var(--kgc-control-h);
+    accent-color: var(--kgc-primary);
+    cursor: pointer;
+}
+.kgc-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--kgc-space-1);
+    max-width: 100%;
+    width: 11rem;
+}
+.kgc-stepper .kgc-input {
+    flex: 1 1 0;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    padding-inline: var(--kgc-space-1);
+}
+.kgc-fieldset {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--kgc-space-2);
+    min-width: 0;
+    margin: 0;
+    padding: var(--kgc-space-3);
+    border: var(--kgc-border-w-thin) solid var(--kgc-border);
+    border-radius: var(--kgc-radius-md);
+}
+.kgc-fieldset > legend { padding-inline: var(--kgc-space-1); }
+
+:is(.kgc-input, .kgc-textarea, .kgc-select, .kgc-checkbox, .kgc-radio, .kgc-switch, .kgc-range):focus-visible {
+    outline: var(--kgc-focus-w) solid var(--kgc-primary);
+    outline-offset: var(--kgc-focus-offset);
+}
+:is(.kgc-input, .kgc-textarea, .kgc-select, .kgc-checkbox, .kgc-radio, .kgc-switch, .kgc-range):disabled {
+    opacity: .55;
+    cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+    :is(.kgc-input, .kgc-textarea, .kgc-select, .kgc-switch),
+    .kgc-switch::after { transition: none; }
+}
+@media (forced-colors: active) {
+    .kgc-switch { appearance: auto; }
+    .kgc-switch::after { display: none; }
+}

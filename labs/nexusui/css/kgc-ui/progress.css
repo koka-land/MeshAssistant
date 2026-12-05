@@ -1,0 +1,32 @@
+/* Native progress. Omitted value means unknown, not zero. */
+.kgc-progress {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: var(--kgc-space-2);
+    appearance: none;
+    border: 0;
+    border-radius: var(--kgc-radius-pill);
+    overflow: hidden;
+    background: var(--kgc-track);
+    color: var(--kgc-primary);
+    accent-color: var(--kgc-primary);
+}
+.kgc-progress--lg { height: var(--kgc-space-3); }
+.kgc-progress::-webkit-progress-bar { background: var(--kgc-track); border-radius: inherit; }
+.kgc-progress::-webkit-progress-value { background: currentColor; border-radius: inherit; }
+.kgc-progress::-moz-progress-bar { background: currentColor; border-radius: inherit; }
+/* Static unknown state, with no fabricated percentage. */
+.kgc-progress:indeterminate {
+    background: repeating-linear-gradient(135deg, var(--kgc-track) 0 var(--kgc-space-2), var(--kgc-muted-soft) var(--kgc-space-2) var(--kgc-space-4));
+    border: var(--kgc-border-w-thin) dashed var(--kgc-muted);
+}
+.kgc-progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.kgc-progress:indeterminate::-webkit-progress-value { background: transparent; animation: none; }
+.kgc-progress:indeterminate::-moz-progress-bar { background: transparent; animation: none; }
+@media (forced-colors: active) {
+    .kgc-progress, .kgc-progress:indeterminate { appearance: auto; border: 0; background: revert; }
+    .kgc-progress::-webkit-progress-bar, .kgc-progress::-webkit-progress-value { background: revert; }
+    .kgc-progress::-moz-progress-bar { background: revert; }
+}

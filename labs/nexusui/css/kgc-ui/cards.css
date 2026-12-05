@@ -1,0 +1,41 @@
+/* Generic containers; never attach application behavior to these classes. */
+.kgc-card {
+    --kgc-card-bg: var(--kgc-surface);
+    --kgc-card-border: var(--kgc-border);
+    --kgc-card-padding: var(--kgc-space-3);
+    --kgc-card-shadow: none;
+
+    box-sizing: border-box;
+    min-width: 0;
+    border: var(--kgc-border-w) solid var(--kgc-card-border);
+    border-radius: var(--kgc-radius-lg);
+    background: var(--kgc-card-bg);
+    box-shadow: var(--kgc-card-shadow);
+    color: var(--kgc-text);
+}
+.kgc-card--muted { --kgc-card-bg: var(--kgc-bg); }
+.kgc-card--raised { --kgc-card-shadow: var(--kgc-shadow); }
+.kgc-card--compact { --kgc-card-padding: var(--kgc-space-2); }
+.kgc-card--accent { --kgc-card-border: var(--kgc-primary); }
+
+.kgc-card__header,
+.kgc-card__body,
+.kgc-card__footer {
+    min-width: 0;
+    padding: var(--kgc-card-padding);
+}
+.kgc-card__header,
+.kgc-card__footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--kgc-space-2);
+}
+.kgc-card__header { border-bottom: var(--kgc-border-w-thin) solid var(--kgc-divider); }
+.kgc-card__footer { border-top: var(--kgc-border-w-thin) solid var(--kgc-divider); }
+.kgc-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kgc-space-2);
+}
