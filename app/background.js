@@ -89,12 +89,6 @@ const ALLOWED_SCENARIO_PATH_PREFIX = "/composer3/lesson/";
 
 const MOS_SCHOOL_ORIGIN = "https://school.mos.ru";
 const MOS_LIB_ORIGIN = "https://uchebnik.mos.ru";
-const DEFAULT_ACADEMIC_YEAR_ID = "14";
-const DEFAULT_SUBJECT_ID = 33623623;
-const DEFAULT_SUBJECT_PROGRAM_IDS = [
-    31937220, 31937232, 31937340, 31937345, 31937348, 32137091,
-    33004850, 35937759, 35939102, 36220981, 37174603, 37180541
-];
 
 const CONTENT_SCRIPT_FILES = [
     "js/subject-context.js",
@@ -109,11 +103,14 @@ const CONTENT_SCRIPT_FILES = [
 
 const pendingContentInjections = new Map();
 
-const smartPickCache = {
-    plansByGroup: new Map(),
-    materialsByUuid: new Map(),
-    libSearch: new Map()
-};
+// MA-003B1: data is scoped to one request, never shared across profiles.
+function createSmartPickCache() {
+    return { plansByGroup: new Map(), materialsByUuid: new Map(), libSearch: new Map() };
+}
+
+function smartPickFailure(reason) {
+    return { ok: false, source: "none", reason, scenario: null };
+}
 
 async function injectContentScripts(tabId) {
     if (!tabId || !chrome.scripting?.executeScript) return false;
@@ -1472,6 +1469,12 @@ async function getSmartPickSchoolHeaders(includeJson = false) {
         getSmartPickCookie(MOS_SCHOOL_ORIGIN, "aid"),
         getSmartPickCookie(MOS_SCHOOL_ORIGIN, "subsystem_id")
     ]);
+    const year = globalThis.MeshSubjectContext.requireAcademicYearId({ cookieAid: aid });
+    if (!token || !globalThis.MeshSubjectContext.normalizeMa003Id(profileId)) {
+        const error = new Error("Не подтверждён профиль для чтения материалов.");
+        error.code = "PROFILE_CONTEXT_MISSING";
+        throw error;
+    }
     const sub = subsystemId || "9";
     return {
         "Accept": "application/json",
@@ -1479,7 +1482,7 @@ async function getSmartPickSchoolHeaders(includeJson = false) {
         "x-mes-subsystem": "teacherweb",
         ...(token ? { "Authorization": `Bearer ${token}` } : {}),
         ...(profileId ? { "profile-id": String(profileId) } : {}),
-        "aid": String(aid || DEFAULT_ACADEMIC_YEAR_ID),
+        "aid": year,
         "x-mes-hostid": String(sub),
         "x-mes-roleid": String(sub)
     };
@@ -1538,23 +1541,24 @@ function formatSmartScenario(mat, extra = {}, urlContext = {}) {
     };
 }
 
-async function fetchKtpLessonPlans(groupId, academicYearId = DEFAULT_ACADEMIC_YEAR_ID) {
+async function fetchKtpLessonPlans(groupId, academicYearId, smartPickCache, schoolHeaders) {
     const key = `${academicYearId}:${groupId}`;
     if (smartPickCache.plansByGroup.has(key)) return smartPickCache.plansByGroup.get(key);
 
     const url = `${MOS_SCHOOL_ORIGIN}/api/ej/plan/teacher/v1/lesson_plans?academic_year_id=${encodeURIComponent(academicYearId)}&group_id=${encodeURIComponent(groupId)}&with_modules=true&with_topics=true&status=for_calendar_plan`;
     const res = await fetch(url, {
         credentials: "include",
-        headers: await getSmartPickSchoolHeaders(false)
+        headers: schoolHeaders
     });
     if (!res.ok) throw new Error(`lesson_plans HTTP ${res.status}`);
     const data = await res.json();
-    const plans = Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) throw new Error("INVALID_KTP_RESPONSE");
+    const plans = data;
     smartPickCache.plansByGroup.set(key, plans);
     return plans;
 }
 
-async function resolveKtpMaterialsByUuids(uuids = []) {
+async function resolveKtpMaterialsByUuids(uuids, smartPickCache, schoolHeaders) {
     const unique = [...new Set(uuids.filter(Boolean))];
     const missing = unique.filter((u) => !smartPickCache.materialsByUuid.has(u));
 
@@ -1562,7 +1566,7 @@ async function resolveKtpMaterialsByUuids(uuids = []) {
         const res = await fetch(`${MOS_SCHOOL_ORIGIN}/api/materials/v3/materials/bulk/uuids`, {
             method: "POST",
             credentials: "include",
-            headers: await getSmartPickSchoolHeaders(true),
+            headers: { ...schoolHeaders, "Content-Type": "application/json" },
             body: JSON.stringify(missing)
         });
         if (res.ok) {
@@ -1647,8 +1651,15 @@ async function queryLibraryCatalog({
     search = "",
     themeFrameIds = [],
     classLevels = [],
-    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS
+    subjectProgramIds,
+    smartPickCache
 }) {
+    if (!Array.isArray(subjectProgramIds) || !subjectProgramIds.length ||
+        subjectProgramIds.some(id => globalThis.MeshSubjectContext.normalizeMa003Id(id) === null)) {
+        const error = new Error("Не подтверждены предметные программы.");
+        error.code = "SUBJECT_PROGRAMS_UNAVAILABLE";
+        throw error;
+    }
     const cacheKey = JSON.stringify({ search, themeFrameIds, classLevels, subjectProgramIds });
     if (smartPickCache.libSearch.has(cacheKey)) return smartPickCache.libSearch.get(cacheKey);
 
@@ -1681,7 +1692,8 @@ async function queryLibraryCatalog({
 
     if (!res.ok) return [];
     const json = await res.json();
-    const items = (json?.data || []).filter((m) => m && m.type === "LessonTemplate");
+    if (!Array.isArray(json?.data)) throw new Error("INVALID_LIBRARY_RESPONSE");
+    const items = json.data.filter((m) => m && m.type === "LessonTemplate");
     smartPickCache.libSearch.set(cacheKey, items);
     return items;
 }
@@ -1690,7 +1702,8 @@ async function searchLibraryCascade({
     lessonName = "",
     didacticIds = [],
     classLevel = null,
-    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS,
+    subjectProgramIds,
+    smartPickCache,
     urlContext = {}
 }) {
     const lvl = Number(classLevel) || null;
@@ -1718,7 +1731,8 @@ async function searchLibraryCascade({
                 search: qm.search,
                 themeFrameIds: qm.de,
                 classLevels: tier.levels,
-                subjectProgramIds
+                subjectProgramIds,
+                smartPickCache
             });
             if (!found.length) continue;
 
@@ -1762,15 +1776,36 @@ async function pickScenarioForLesson({
     lessonName = "",
     classLevel = null,
     didacticIds = [],
-    academicYearId = DEFAULT_ACADEMIC_YEAR_ID,
-    subjectId = DEFAULT_SUBJECT_ID,
+    academicYearId,
+    subjectId,
     teacherId = null,
-    subjectProgramIds = DEFAULT_SUBJECT_PROGRAM_IDS
+    subjectProgramIds,
+    programStatus
 }) {
-    const urlContext = { groupId, subjectId, teacherId };
-    const plans = groupId ? await fetchKtpLessonPlans(groupId, academicYearId) : [];
+    const contract = globalThis.MeshSubjectContext;
+    const contextResult = contract.normalizeSubjectContext({
+        academicYearId, subjectId, groupId, teacherId, subjectProgramIds, programStatus,
+        source: "explicit"
+    });
+    if (!contextResult.ok) return smartPickFailure(contextResult.code);
+    const context = contextResult.context;
+    if (!context.groupId) return smartPickFailure("SUBJECT_CONTEXT_MISSING");
+    const schoolHeaders = await getSmartPickSchoolHeaders(false);
+    if (schoolHeaders.aid !== context.academicYearId) return smartPickFailure("ACADEMIC_YEAR_SOURCE_MISMATCH");
+    const smartPickCache = createSmartPickCache();
+    const urlContext = { groupId: context.groupId, subjectId: context.subjectId, teacherId: context.teacherId };
+    const plans = await fetchKtpLessonPlans(context.groupId, context.academicYearId, smartPickCache, schoolHeaders);
+    // Fail closed on mixed or unverified plans. Do not infer undocumented fields.
+    if (plans.some(plan => contract.normalizeMa003Id(plan?.subject_id) !== context.subjectId)) {
+        return smartPickFailure("SUBJECT_PLAN_UNVERIFIED");
+    }
+    // Until plan identity and group/year membership are confirmed, do not select
+    // among multiple plans, even when they have the same subject.
+    if (plans.length > 1) return smartPickFailure("SUBJECT_PLAN_AMBIGUOUS");
     const flatLessons = flattenKtpLessons(plans);
-    const targetLesson = flatLessons.find((l) => lessonId && String(l.lessonId) === String(lessonId)) || null;
+    const matchingLessons = flatLessons.filter((l) => lessonId && String(l.lessonId) === String(lessonId));
+    if (matchingLessons.length > 1) return smartPickFailure("SUBJECT_PLAN_AMBIGUOUS");
+    const targetLesson = matchingLessons[0] || null;
 
     const effectiveName = (lessonName || targetLesson?.lessonName || "").trim();
     const effectiveClassLevel = classLevel || plans[0]?.class_level_id || null;
@@ -1779,7 +1814,7 @@ async function pickScenarioForLesson({
         : (targetLesson?.didacticIds || []);
 
     const allUuids = flatLessons.flatMap((l) => l.scripts.map((s) => s.uuid));
-    await resolveKtpMaterialsByUuids(allUuids);
+    await resolveKtpMaterialsByUuids(allUuids, smartPickCache, schoolHeaders);
 
     if (targetLesson) {
         const directCandidates = [];
@@ -1800,12 +1835,19 @@ async function pickScenarioForLesson({
         }
     }
 
+    // Do not fall through to alternative materials when the program contract
+    // is unconfirmed. Keep only the already verified direct-plan path above.
+    if (context.programStatus !== "known") {
+        return smartPickFailure(context.programStatus === "empty" ?
+            "SUBJECT_PROGRAMS_MISSING" : "SUBJECT_PROGRAMS_UNAVAILABLE");
+    }
     if (effectiveName || effectiveDidacticIds.length) {
         const libScenario = await searchLibraryCascade({
             lessonName: effectiveName,
             didacticIds: effectiveDidacticIds,
             classLevel: effectiveClassLevel,
-            subjectProgramIds,
+            subjectProgramIds: context.subjectProgramIds,
+            smartPickCache,
             urlContext
         });
         if (libScenario) {
@@ -1844,12 +1886,7 @@ async function pickScenarioForLesson({
         }
     }
 
-    return {
-        ok: false,
-        source: "none",
-        reason: "NO_SCENARIO_FOUND",
-        scenario: null
-    };
+    return smartPickFailure("NO_SCENARIO_FOUND");
 }
 
 withRunStateLock(async () => {
