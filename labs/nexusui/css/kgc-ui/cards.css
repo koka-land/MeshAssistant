@@ -2,7 +2,7 @@
 .kgc-card {
     --kgc-card-bg: var(--kgc-surface);
     --kgc-card-border: var(--kgc-border);
-    --kgc-card-padding: var(--kgc-space-3);
+    --kgc-card-padding: var(--kgc-space-4);
     --kgc-card-shadow: none;
 
     box-sizing: border-box;
@@ -15,7 +15,8 @@
 }
 .kgc-card--muted { --kgc-card-bg: var(--kgc-bg); }
 .kgc-card--raised { --kgc-card-shadow: var(--kgc-shadow); }
-.kgc-card--compact { --kgc-card-padding: var(--kgc-space-2); }
+.kgc-card--compact { --kgc-card-padding: var(--kgc-space-3); }
+.kgc-card--padded { padding: var(--kgc-card-padding); }
 .kgc-card--accent { --kgc-card-border: var(--kgc-primary); }
 
 .kgc-card__header,

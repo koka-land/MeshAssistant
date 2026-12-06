@@ -134,7 +134,7 @@
     align-items: center;
     gap: var(--kgc-space-1);
     max-width: 100%;
-    width: 11rem;
+    width: var(--kgc-stepper-width);
 }
 .kgc-stepper .kgc-input {
     flex: 1 1 0;

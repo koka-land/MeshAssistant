@@ -3,10 +3,6 @@
    The target is a reference, never part of the measured value. */
 .kgc-gauge {
     --kgc-gauge-actual: var(--kgc-primary);
-    --kgc-gauge-target-duration: .30s;
-    --kgc-gauge-actual-duration: .46s;
-    --kgc-gauge-actual-delay: .54s;
-    --kgc-gauge-ease: cubic-bezier(.22, 1, .36, 1);
     min-width: 0;
     text-align: center;
 }
@@ -14,7 +10,7 @@
 .kgc-gauge--warning { --kgc-gauge-actual: var(--kgc-warning); }
 .kgc-gauge__svg {
     display: block;
-    width: min(100%, 8rem);
+    width: min(100%, var(--kgc-indicator-size));
     height: auto;
     margin-inline: auto;
     overflow: visible;
@@ -24,7 +20,7 @@
 .kgc-gauge__value,
 .kgc-gauge__marker {
     fill: none;
-    stroke-width: 6;
+    stroke-width: var(--kgc-gauge-stroke);
 }
 .kgc-gauge__track { stroke: var(--kgc-track); }
 .kgc-gauge__target,
@@ -37,7 +33,7 @@
 /* A narrow threshold mark remains visible when actual overlaps the target. */
 .kgc-gauge__marker {
     stroke: var(--kgc-text);
-    stroke-width: 9;
+    stroke-width: var(--kgc-gauge-marker-stroke);
     stroke-dasharray: 1 99;
     stroke-dashoffset: var(--kgc-gauge-marker-offset, 0);
 }

@@ -34,13 +34,13 @@
 .kgc-ring {
     display: grid;
     place-items: center;
-    width: min(100%, 8rem);
+    width: min(100%, var(--kgc-indicator-size));
     aspect-ratio: 1;
     margin-inline: auto;
 }
 .kgc-ring > * { grid-area: 1 / 1; }
 .kgc-ring__svg { width: 100%; height: auto; display: block; }
-.kgc-ring__track, .kgc-ring__value { fill: none; stroke-width: 8; }
+.kgc-ring__track, .kgc-ring__value { fill: none; stroke-width: var(--kgc-ring-stroke); }
 .kgc-ring__track { stroke: var(--kgc-track); }
 .kgc-ring__value { stroke: var(--kgc-primary); }
 .kgc-ring__label {
@@ -52,20 +52,19 @@
     font-variant-numeric: tabular-nums;
 }
 .kgc-chart__plot { display: block; width: 100%; height: auto; }
-.kgc-chart__gridline { stroke: var(--kgc-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.kgc-chart__gridline { stroke: var(--kgc-border); stroke-width: var(--kgc-border-w); vector-effect: non-scaling-stroke; }
 .kgc-chart__line {
     fill: none;
     stroke: var(--kgc-primary);
-    stroke-width: 2;
+    stroke-width: var(--kgc-chart-stroke);
     stroke-linejoin: round;
     stroke-linecap: round;
     vector-effect: non-scaling-stroke;
 }
 .kgc-chart__point { fill: var(--kgc-primary); }
 .kgc-chart__axis {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--kgc-space-1);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     color: var(--kgc-muted);
     font-size: var(--kgc-fs-xs);
     text-align: center;

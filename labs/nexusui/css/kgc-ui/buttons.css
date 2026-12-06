@@ -44,7 +44,7 @@
 .kgc-btn--ghost {
     --kgc-btn-bg: transparent;
     --kgc-btn-fg: var(--kgc-text);
-    --kgc-btn-hover: var(--kgc-primary-soft);
+    --kgc-btn-hover: var(--kgc-ghost-hover);
 }
 .kgc-btn--danger {
     --kgc-btn-bg: var(--kgc-danger-soft);
@@ -78,7 +78,7 @@
 }
 .kgc-btn--block { width: 100%; }
 .kgc-btn:hover:not(:disabled) { background: var(--kgc-btn-hover); }
-.kgc-btn:active:not(:disabled) { transform: scale(.98); }
+.kgc-btn:active:not(:disabled) { transform: scale(var(--kgc-motion-press)); }
 .kgc-btn:focus-visible {
     outline: var(--kgc-focus-w) solid var(--kgc-primary);
     outline-offset: var(--kgc-focus-offset);

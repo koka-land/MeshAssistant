@@ -3,7 +3,7 @@ body {
     box-sizing: border-box;
     min-height: 100vh;
     margin: 0;
-    padding: clamp(.75rem, 3vw, 1.5rem);
+    padding: clamp(var(--kgc-space-2), 3vw, var(--kgc-space-5));
     background: var(--kgc-bg);
 }
 .kit-header, .kit-main, .kit-footer {
@@ -14,24 +14,23 @@ body {
     padding-bottom: var(--kgc-space-5);
 }
 .kit-section {
-    padding: var(--kgc-space-4);
+    padding: clamp(var(--kgc-space-3), 4vw, var(--kgc-space-5));
     background: var(--kgc-surface);
     border: var(--kgc-border-w) solid var(--kgc-border);
     border-radius: var(--kgc-radius-lg);
-    box-shadow: var(--kgc-shadow);
     min-width: 0;
 }
 .kit-palette {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kgc-indicator-size)), 1fr));
     gap: var(--kgc-space-2);
 }
 .kit-swatch {
     display: grid;
     place-items: center;
-    min-height: 3.75rem;
+    min-height: var(--kgc-control-h-lg);
     padding: var(--kgc-space-1);
-    border: 1px solid var(--kgc-border);
+    border: var(--kgc-border-w) solid var(--kgc-border);
     border-radius: var(--kgc-radius-md);
     background: var(--swatch-bg);
     color: var(--swatch-fg);
@@ -77,5 +76,25 @@ body {
     max-width: 100%;
     min-height: var(--kgc-space-2);
     background: var(--kgc-primary);
+    border-radius: var(--kgc-radius-sm);
+}
+
+.kit-navigation {
+    inline-size: min(100%, var(--kgc-panel-width));
+    overflow: clip;
+    background: var(--kgc-bg);
+}
+.kit-navigation__track {
+    display: grid;
+    grid-template-columns: repeat(2, 100%);
+    transition: translate var(--kgc-motion-screen) var(--kgc-motion-screen-ease);
+}
+.kit-navigation[data-view="workspace"] .kit-navigation__track { translate: -100% 0; }
+.kit-navigation__screen { padding: var(--kgc-space-4); }
+.kit-navigation__back { align-self: flex-start; }
+.kit-assistant[hidden] { display: none; }
+.kit-assistant > .kgc-heading:focus-visible {
+    outline: var(--kgc-focus-w) solid var(--kgc-primary);
+    outline-offset: var(--kgc-focus-offset);
     border-radius: var(--kgc-radius-sm);
 }

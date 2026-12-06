@@ -22,6 +22,32 @@ dialog.kgc-dialog {
 dialog.kgc-dialog:not([open]) { display: none; }
 dialog.kgc-dialog::backdrop { background: var(--kgc-backdrop); }
 
+@supports (transition-behavior: allow-discrete) {
+    dialog.kgc-dialog {
+        opacity: 0;
+        translate: 0 var(--kgc-motion-enter);
+        transition: opacity var(--kgc-tr-base), translate var(--kgc-tr-base),
+            display var(--kgc-tr-base) allow-discrete, overlay var(--kgc-tr-base) allow-discrete;
+    }
+    dialog.kgc-dialog[open] {
+        opacity: 1;
+        translate: none;
+    }
+    dialog.kgc-dialog::backdrop {
+        opacity: 0;
+        transition: opacity var(--kgc-tr-base), display var(--kgc-tr-base) allow-discrete,
+            overlay var(--kgc-tr-base) allow-discrete;
+    }
+    dialog.kgc-dialog[open]::backdrop { opacity: 1; }
+    @starting-style {
+        dialog.kgc-dialog[open] {
+            opacity: 0;
+            translate: 0 var(--kgc-motion-enter);
+        }
+        dialog.kgc-dialog[open]::backdrop { opacity: 0; }
+    }
+}
+
 dialog.kgc-dialog--wide {
     --kgc-dialog-width: var(--kgc-dialog-width-lg);
 }

@@ -40,7 +40,7 @@
         .kgc select.kgc-select:not([multiple]):is(:not([size]), [size="1"])::picker(select) {
             box-sizing: border-box;
             margin-block: var(--kgc-space-1);
-            max-height: min(12rem, 50vh);
+            max-height: min(var(--kgc-select-menu-height), 50vh);
             overflow-y: auto;
             padding: var(--kgc-space-1);
             background: var(--kgc-surface);

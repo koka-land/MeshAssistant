@@ -12,11 +12,11 @@
     --kgc-space-4: 1rem;
     --kgc-space-5: 1.5rem;
     --kgc-space-6: 2rem;
-    --kgc-radius-sm: .45rem;
-    --kgc-radius-md: .6rem;
-    --kgc-radius-lg: .75rem;
+    --kgc-radius-sm: .375rem;
+    --kgc-radius-md: .625rem;
+    --kgc-radius-lg: .875rem;
     --kgc-radius-pill: 999px;
-    --kgc-control-h: 2.15rem;
+    --kgc-control-h: 2.5rem;
     --kgc-control-h-lg: 2.75rem;
     --kgc-icon-btn-sm: 1.75rem;
     --kgc-choice-size: 1.15rem;
@@ -27,15 +27,38 @@
     --kgc-field-border: var(--kgc-muted);
     --kgc-focus-w: 2px;
     --kgc-focus-offset: 3px;
-    --kgc-border-w: 1.5px;
-    --kgc-border-w-thin: 1px;
-    --kgc-tr-fast: .15s ease;
-    --kgc-tr-base: .2s ease;
+    --kgc-border-w: 1px;
+    --kgc-border-w-thin: var(--kgc-border-w);
+
+    --kgc-motion-fast: 140ms;
+    --kgc-motion-expand: 220ms;
+    --kgc-motion-screen: 280ms;
+    --kgc-motion-ease: cubic-bezier(.2, .65, .35, 1);
+    --kgc-motion-screen-ease: cubic-bezier(.4, 0, .6, 1);
+    --kgc-motion-enter: var(--kgc-space-2);
+    --kgc-motion-press: .98;
+    --kgc-tr-fast: var(--kgc-motion-fast) var(--kgc-motion-ease);
+    --kgc-tr-base: var(--kgc-motion-expand) var(--kgc-motion-ease);
+    --kgc-gauge-target-duration: 300ms;
+    --kgc-gauge-actual-duration: 460ms;
+    --kgc-gauge-actual-delay: 540ms;
+    --kgc-gauge-ease: cubic-bezier(.22, 1, .36, 1);
 
     /* Responsive layout defaults. */
     --kgc-grid-min: 16rem;
     --kgc-dialog-width: 24rem;
     --kgc-dialog-width-lg: 42rem;
+    --kgc-panel-width: 26rem;
+    --kgc-stepper-width: 11rem;
+    --kgc-select-menu-height: 12rem;
+    --kgc-indicator-size: 8rem;
+    --kgc-chart-stroke: 2;
+    --kgc-ring-stroke: 8;
+    --kgc-gauge-stroke: 6;
+    --kgc-gauge-marker-stroke: 9;
+    --kgc-shadow-y: 2px;
+    --kgc-shadow-blur: 10px;
+    --kgc-shadow: 0 var(--kgc-shadow-y) var(--kgc-shadow-blur) var(--kgc-shadow-color);
 
     /* Semantic component state tokens; themes may override them. */
     --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);
@@ -43,4 +66,15 @@
     --kgc-warning-soft: color-mix(in srgb, var(--kgc-warning) 14%, transparent);
     --kgc-warning-hover: color-mix(in srgb, var(--kgc-warning) 22%, transparent);
     --kgc-muted-soft: color-mix(in srgb, var(--kgc-muted) 12%, transparent);
+    --kgc-ghost-hover: var(--kgc-muted-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .kgc {
+        --kgc-motion-fast: 0ms;
+        --kgc-motion-expand: 0ms;
+        --kgc-motion-screen: 0ms;
+        --kgc-motion-enter: 0px;
+        --kgc-motion-press: 1;
+    }
 }

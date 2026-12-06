@@ -16,6 +16,32 @@ themeButtons.forEach((button) => {
 });
 setTheme(allowedThemes.has(root.dataset.theme) ? root.dataset.theme : "mesh");
 
+// Keep both screens and each assistant mounted so native form state survives navigation.
+const navigation = document.getElementById("kit-navigation");
+const assistantMenu = document.getElementById("kit-assistant-menu");
+const assistantWorkspace = document.getElementById("kit-assistant-workspace");
+const assistantPanels = [...assistantWorkspace.querySelectorAll("[data-kit-workspace]")];
+let activeAssistantButton = null;
+assistantMenu.addEventListener("click", event => {
+    const button = event.target.closest("[data-kit-assistant]");
+    if (!button) return;
+    const panel = assistantPanels.find(item => item.dataset.kitWorkspace === button.dataset.kitAssistant);
+    if (!panel) return;
+
+    activeAssistantButton = button;
+    assistantPanels.forEach(item => { item.hidden = item !== panel; });
+    assistantWorkspace.inert = false;
+    navigation.dataset.view = "workspace";
+    panel.querySelector("h3").focus({ preventScroll: true });
+    assistantMenu.inert = true;
+});
+document.getElementById("kit-assistant-back").addEventListener("click", () => {
+    assistantMenu.inert = false;
+    navigation.dataset.view = "menu";
+    activeAssistantButton?.focus({ preventScroll: true });
+    assistantWorkspace.inert = true;
+});
+
 const feedback = document.getElementById("demo-feedback");
 let clickCount = 0;
 document.querySelectorAll("[data-demo]").forEach((button) => {

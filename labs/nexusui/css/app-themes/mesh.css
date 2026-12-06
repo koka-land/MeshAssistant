@@ -27,10 +27,10 @@
     color-scheme: light;
     --kgc-bg: #f4f6fa;
     --kgc-surface: #fff;
-    --kgc-primary: #2f80ed;
-    --kgc-primary-hover: #1c6bd6;
-    --kgc-primary-soft: rgba(47, 128, 237, .16);
-    --kgc-secondary-hover: rgba(47, 128, 237, .24);
+    --kgc-primary: #175ebc;
+    --kgc-primary-hover: #124e9e;
+    --kgc-primary-soft: rgba(23, 94, 188, .12);
+    --kgc-secondary-hover: rgba(23, 94, 188, .19);
     --kgc-on-primary: #fff;
     --kgc-success: #188038;
     --kgc-danger: #d93025;
@@ -42,5 +42,5 @@
     --kgc-border: #d8dee9;
     --kgc-track: #e4e9f2;
     --kgc-divider: #eef2f7;
-    --kgc-shadow: 0 2px 8px rgba(32, 33, 36, .05);
+    --kgc-shadow-color: rgba(32, 33, 36, .05);
 }
