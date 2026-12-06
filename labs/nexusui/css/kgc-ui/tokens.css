@@ -6,6 +6,8 @@
     --kgc-fs-md: .9rem;
     --kgc-fs-lg: 1.15rem;
     --kgc-fs-xl: 1.5rem;
+    --kgc-fs-screen: 1.25rem;
+    --kgc-fs-section: 1.0625rem;
     --kgc-space-1: .25rem;
     --kgc-space-2: .5rem;
     --kgc-space-3: .75rem;
@@ -18,6 +20,9 @@
     --kgc-radius-pill: 999px;
     --kgc-control-h: 2.5rem;
     --kgc-control-h-lg: 2.75rem;
+    --kgc-header-nav-size: var(--kgc-control-h);
+    --kgc-header-gap: var(--kgc-space-2);
+    --kgc-header-icon-size: var(--kgc-space-4);
     --kgc-icon-btn-sm: 1.75rem;
     --kgc-choice-size: 1.15rem;
     --kgc-switch-w: 2.2rem;

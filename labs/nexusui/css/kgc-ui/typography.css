@@ -12,6 +12,8 @@
 .kgc-heading--xl { font-size: var(--kgc-fs-xl); }
 .kgc-heading--lg { font-size: var(--kgc-fs-lg); }
 .kgc-heading--md { font-size: var(--kgc-fs-md); }
+.kgc-heading--screen { font-size: var(--kgc-fs-screen); }
+.kgc-heading--section { font-size: var(--kgc-fs-section); }
 .kgc-text {
     margin: 0;
     font-size: var(--kgc-fs-md);

@@ -20,6 +20,7 @@ setTheme(allowedThemes.has(root.dataset.theme) ? root.dataset.theme : "mesh");
 const navigation = document.getElementById("kit-navigation");
 const assistantMenu = document.getElementById("kit-assistant-menu");
 const assistantWorkspace = document.getElementById("kit-assistant-workspace");
+const assistantTitle = document.getElementById("kit-assistant-title");
 const assistantPanels = [...assistantWorkspace.querySelectorAll("[data-kit-workspace]")];
 let activeAssistantButton = null;
 assistantMenu.addEventListener("click", event => {
@@ -29,10 +30,11 @@ assistantMenu.addEventListener("click", event => {
     if (!panel) return;
 
     activeAssistantButton = button;
-    assistantPanels.forEach(item => { item.hidden = item !== panel; });
+    assistantPanels.forEach(item => { item.inert = item !== panel; });
+    assistantTitle.textContent = button.textContent.trim();
     assistantWorkspace.inert = false;
     navigation.dataset.view = "workspace";
-    panel.querySelector("h3").focus({ preventScroll: true });
+    assistantTitle.focus({ preventScroll: true });
     assistantMenu.inert = true;
 });
 document.getElementById("kit-assistant-back").addEventListener("click", () => {

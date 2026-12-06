@@ -1,5 +1,8 @@
 /* Laboratory layout only; not shipped as part of the reusable core. */
 body {
+    --kit-section-inset: clamp(var(--kgc-space-3), 4vw, var(--kgc-space-5));
+    --kit-header-inset: var(--kgc-space-3);
+
     box-sizing: border-box;
     min-height: 100vh;
     margin: 0;
@@ -11,14 +14,23 @@ body {
     margin-inline: auto;
 }
 .kit-header {
+    box-sizing: border-box;
+    padding-inline: calc(var(--kit-section-inset) + var(--kgc-border-w) + var(--kit-header-inset));
     padding-bottom: var(--kgc-space-5);
 }
 .kit-section {
-    padding: clamp(var(--kgc-space-3), 4vw, var(--kgc-space-5));
+    padding: var(--kit-section-inset);
     background: var(--kgc-surface);
     border: var(--kgc-border-w) solid var(--kgc-border);
     border-radius: var(--kgc-radius-lg);
     min-width: 0;
+}
+.kit-section > .kgc-header { padding-inline: var(--kit-header-inset); }
+@media (max-width: 40rem) {
+    .kit-header {
+        grid-template-areas: "nav title ." ". actions actions";
+    }
+    .kit-header .kgc-header__actions { justify-self: start; }
 }
 .kit-palette {
     display: grid;
@@ -83,6 +95,9 @@ body {
     inline-size: min(100%, var(--kgc-panel-width));
     overflow: clip;
     background: var(--kgc-bg);
+    border: 0;
+    outline: var(--kgc-border-w) solid var(--kgc-border);
+    outline-offset: calc(-1 * var(--kgc-border-w));
 }
 .kit-navigation__track {
     display: grid;
@@ -90,11 +105,10 @@ body {
     transition: translate var(--kgc-motion-screen) var(--kgc-motion-screen-ease);
 }
 .kit-navigation[data-view="workspace"] .kit-navigation__track { translate: -100% 0; }
-.kit-navigation__screen { padding: var(--kgc-space-4); }
-.kit-navigation__back { align-self: flex-start; }
-.kit-assistant[hidden] { display: none; }
-.kit-assistant > .kgc-heading:focus-visible {
-    outline: var(--kgc-focus-w) solid var(--kgc-primary);
-    outline-offset: var(--kgc-focus-offset);
-    border-radius: var(--kgc-radius-sm);
+.kit-navigation__screen { padding: var(--kgc-space-3) var(--kit-header-inset); }
+@media (max-width: 22.5rem) {
+    .kit-navigation__screen .kgc-header__title { min-block-size: 2lh; }
 }
+.kit-assistants { display: grid; }
+.kit-assistants > * { grid-area: 1 / 1; }
+.kit-assistants > [inert] { visibility: hidden; }

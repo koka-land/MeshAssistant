@@ -12,59 +12,72 @@
     <script src="js/ui-kit.js" defer></script>
 </head>
 <body>
-    <header class="kit-header kgc-row kgc-row--between kgc-gap-2">
-        <div>
+    <header class="kit-header kgc-header">
+        <div class="kgc-header__title">
             <h1 class="kgc-heading kgc-heading--xl">NexusUI</h1>
             <p class="kgc-text kgc-text--muted">KoKa · Gemini · Chat — v0.1.0</p>
         </div>
-        <div class="kgc-row kgc-gap-2" role="group" aria-label="Тема оформления">
-            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="light" aria-pressed="false">Light</button>
-            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="mesh" aria-pressed="true">Mesh</button>
-            <button type="button" class="kgc-btn kgc-btn--outline" data-set-theme="dark" aria-pressed="false">Dark</button>
+        <div class="kgc-header__actions kgc-row kgc-gap-2" role="group" aria-label="Тема оформления">
+            <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--sm" data-set-theme="light" aria-pressed="false">Light</button>
+            <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--sm" data-set-theme="mesh" aria-pressed="true">Mesh</button>
+            <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--sm" data-set-theme="dark" aria-pressed="false">Dark</button>
         </div>
     </header>
     <main class="kit-main kgc-stack">
         <section class="kit-section kgc-stack" aria-labelledby="kit-navigation-title">
-            <h2 class="kgc-heading" id="kit-navigation-title">Навигация ассистентов</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section" id="kit-navigation-title">Навигация ассистентов</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Откройте ассистента, измените параметры и вернитесь в меню. Настройки сохраняются до перезагрузки страницы.</p>
             <div class="kit-navigation kgc-card" id="kit-navigation">
                 <div class="kit-navigation__track">
                     <nav class="kit-navigation__screen kgc-stack" id="kit-assistant-menu" aria-label="Меню ассистентов">
-                        <h3 class="kgc-heading kgc-heading--md">Ассистенты</h3>
+                        <header class="kgc-header">
+                            <h3 class="kgc-header__title kgc-heading kgc-heading--screen">Ассистенты</h3>
+                        </header>
                         <button class="kgc-btn kgc-btn--outline kgc-btn--block" type="button" data-kit-assistant="schedule" aria-controls="kit-assistant-workspace">Расписание уроков</button>
                         <button class="kgc-btn kgc-btn--outline kgc-btn--block" type="button" data-kit-assistant="reports" aria-controls="kit-assistant-workspace">История отчётов</button>
                     </nav>
-                    <div class="kit-navigation__screen kgc-stack" id="kit-assistant-workspace" inert>
-                        <button class="kgc-btn kgc-btn--ghost kit-navigation__back" id="kit-assistant-back" type="button"><span aria-hidden="true">←</span> К ассистентам</button>
-                        <section class="kit-assistant kgc-stack" data-kit-workspace="schedule" aria-labelledby="kit-schedule-title">
-                            <h3 class="kgc-heading kgc-heading--md" id="kit-schedule-title" tabindex="-1">Расписание уроков</h3>
-                            <label class="kgc-field">
-                                <span class="kgc-label">Учебный день</span>
-                                <select class="kgc-select">
-                                    <option>Понедельник</option>
-                                    <option>Вторник</option>
-                                </select>
-                            </label>
-                            <details class="kgc-accordion">
-                                <summary class="kgc-accordion__summary">Параметры расписания</summary>
-                                <div class="kgc-accordion__body">
-                                    <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox"> Показать завершённые уроки</label>
-                                </div>
-                            </details>
-                        </section>
-                        <section class="kit-assistant kgc-stack" data-kit-workspace="reports" aria-labelledby="kit-reports-title" hidden>
-                            <h3 class="kgc-heading kgc-heading--md" id="kit-reports-title" tabindex="-1">История отчётов</h3>
-                            <label class="kgc-field"><span class="kgc-label">Поиск по отчётам</span>
-                                <input class="kgc-input" type="search" placeholder="Например, декабрь">
-                            </label>
-                            <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch"> Только избранные</label>
-                        </section>
-                    </div>
+                    <section class="kit-navigation__screen kgc-stack" id="kit-assistant-workspace" aria-labelledby="kit-assistant-title" inert>
+                        <header class="kgc-header">
+                            <button class="kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" id="kit-assistant-back" type="button" aria-label="К меню ассистентов">
+                                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                                    <path d="M13 8H3m0 0 4 4M3 8l4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <h3 class="kgc-header__title kgc-heading kgc-heading--screen" id="kit-assistant-title" tabindex="-1">Расписание уроков</h3>
+                        </header>
+                        <div class="kit-assistants">
+                            <div class="kgc-stack" data-kit-workspace="schedule">
+                                <label class="kgc-field">
+                                    <span class="kgc-label">Учебный день</span>
+                                    <select class="kgc-select">
+                                        <option>Понедельник</option>
+                                        <option>Вторник</option>
+                                    </select>
+                                </label>
+                                <details class="kgc-accordion">
+                                    <summary class="kgc-accordion__summary">Параметры расписания</summary>
+                                    <div class="kgc-accordion__body">
+                                        <label class="kgc-choice"><input class="kgc-checkbox" type="checkbox"> Показать завершённые уроки</label>
+                                    </div>
+                                </details>
+                            </div>
+                            <div class="kgc-stack" data-kit-workspace="reports" inert>
+                                <label class="kgc-field"><span class="kgc-label">Поиск по отчётам</span>
+                                    <input class="kgc-input" type="search" placeholder="Например, декабрь">
+                                </label>
+                                <label class="kgc-choice"><input class="kgc-switch" type="checkbox" role="switch"> Только избранные</label>
+                            </div>
+                        </div>
+                    </section>
                 </div>
             </div>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">01. Design Tokens</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">01. Design Tokens</h2>
+            </header>
             <div class="kit-palette">
                 <div class="kit-swatch primary">Primary</div>
                 <div class="kit-swatch success">Success</div>
@@ -75,10 +88,12 @@
             <p class="kgc-text kgc-text--sm kgc-text--muted">Цвета и размеры задаются семантическими переменными --kgc-*.</p>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">02. Typography</h2>
-            <h3 class="kgc-heading kgc-heading--xl">Заголовок XL</h3>
-            <h3 class="kgc-heading kgc-heading--lg">Заголовок LG</h3>
-            <h3 class="kgc-heading kgc-heading--md">Заголовок MD</h3>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">02. Typography</h2>
+            </header>
+            <h3 class="kgc-heading kgc-heading--screen">Заголовок экрана</h3>
+            <h3 class="kgc-heading kgc-heading--section">Заголовок секции</h3>
+            <p class="kgc-label">Подпись поля</p>
             <p class="kgc-text">Основной текст интерфейса</p>
             <p class="kgc-text kgc-text--sm">Мелкий текст SM</p>
             <p class="kgc-text kgc-text--xs">Мелкий текст XS</p>
@@ -90,7 +105,9 @@
             <p class="kgc-text kgc-numeric">09:51 · 0123456789</p>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">03. Buttons</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">03. Buttons</h2>
+            </header>
             <p class="kgc-caption">Варианты</p>
             <div class="kgc-row kgc-gap-2">
                 <button type="button" class="kgc-btn kgc-btn--primary" data-demo>Primary</button>
@@ -121,7 +138,9 @@
             <p class="kgc-text kgc-text--muted" id="demo-feedback" role="status">Нажми любую активную демонстрационную кнопку. Tab — проверка фокуса.</p>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">04. Cards</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">04. Cards</h2>
+            </header>
             <div class="kgc-grid kgc-grid--stretch">
                 <article class="kgc-card">
                     <header class="kgc-card__header">
@@ -162,7 +181,9 @@
             <code class="kit-code">class="kgc-card kgc-card--compact"</code>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">05. Badges</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">05. Badges</h2>
+            </header>
             <p class="kgc-caption">Семантические варианты</p>
             <div class="kgc-row kgc-gap-2">
                 <span class="kgc-badge">Нейтрально</span>
@@ -180,7 +201,9 @@
             <code class="kit-code">class="kgc-badge kgc-badge--warning"</code>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">06. Dividers</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">06. Dividers</h2>
+            </header>
             <p class="kgc-text">Обычный разделитель</p>
             <hr class="kgc-divider">
             <p class="kgc-text">Разделитель с дополнительным отступом</p>
@@ -193,7 +216,9 @@
             <code class="kit-code">class="kgc-divider"</code>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">07. Forms &amp; Controls</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">07. Forms &amp; Controls</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Нативные элементы HTML с единым оформлением. Все примеры работают без API приложения.</p>
             <div class="kgc-grid">
                 <fieldset class="kgc-fieldset">
@@ -291,7 +316,9 @@
             <code class="kit-code">class="kgc-input" · class="kgc-switch" · class="kgc-select"</code>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">08. Layout &amp; Spacing</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">08. Layout &amp; Spacing</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Единые отступы и адаптивная компоновка. Уменьшите ширину окна, чтобы проверить перенос элементов.</p>
             <div class="kgc-grid">
                 <div class="kgc-stack kgc-gap-2">
@@ -335,7 +362,9 @@
             </div>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">09. Lists</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">09. Lists</h2>
+            </header>
             <div class="kgc-grid">
                 <div class="kgc-stack kgc-gap-2">
                     <p class="kgc-caption">Маркированный список</p>
@@ -363,7 +392,9 @@
             </div>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">10. Dialogs</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">10. Dialogs</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Окна с понятными действиями. Это только демонстрация — реальные данные не меняются.</p>
             <div class="kgc-row kgc-gap-2">
                 <button type="button" class="kgc-btn kgc-btn--outline" data-kit-open-dialog="kit-dialog-info">Информация</button>
@@ -375,8 +406,8 @@
             <code class="kit-code">dialog.kgc-dialog · kgc-dialog--warning · kgc-dialog--danger · kgc-dialog--wide · kgc-dialog--top</code>
             <dialog class="kgc-dialog" id="kit-dialog-info" aria-labelledby="kit-info-title" aria-describedby="kit-info-desc" data-kit-dialog>
                 <form method="dialog">
-                    <header class="kgc-dialog__header">
-                        <h3 class="kgc-heading kgc-heading--md" id="kit-info-title">Информация</h3>
+                    <header class="kgc-dialog__header kgc-header">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--section" id="kit-info-title">Информация</h3>
                     </header>
                     <div class="kgc-dialog__body">
                         <p class="kgc-text" id="kit-info-desc">Настройки сохранены в демонстрационном примере. Можно продолжить работу.</p>
@@ -388,8 +419,8 @@
             </dialog>
             <dialog class="kgc-dialog kgc-dialog--warning" id="kit-dialog-warning" aria-labelledby="kit-warning-title" aria-describedby="kit-warning-desc" data-kit-dialog>
                 <form method="dialog">
-                    <header class="kgc-dialog__header">
-                        <h3 class="kgc-heading kgc-heading--md" id="kit-warning-title">Проверьте настройки</h3>
+                    <header class="kgc-dialog__header kgc-header">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--section" id="kit-warning-title">Проверьте настройки</h3>
                     </header>
                     <div class="kgc-dialog__body">
                         <p class="kgc-text" id="kit-warning-desc">В примере есть несохранённые изменения. Закройте предупреждение, чтобы вернуться к настройкам.</p>
@@ -401,8 +432,8 @@
             </dialog>
             <dialog class="kgc-dialog kgc-dialog--danger" id="kit-dialog-confirm" aria-labelledby="kit-confirm-title" aria-describedby="kit-confirm-desc" data-kit-dialog>
                 <form method="dialog">
-                    <header class="kgc-dialog__header">
-                        <h3 class="kgc-heading kgc-heading--md" id="kit-confirm-title">Удалить пример отчёта?</h3>
+                    <header class="kgc-dialog__header kgc-header">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--section" id="kit-confirm-title">Удалить пример отчёта?</h3>
                     </header>
                     <div class="kgc-dialog__body">
                         <p class="kgc-text" id="kit-confirm-desc">В реальном приложении это действие удалило бы выбранный отчёт. В лаборатории данные не удаляются.</p>
@@ -416,9 +447,9 @@
             </dialog>
             <dialog class="kgc-dialog kgc-dialog--wide kgc-dialog--top" id="kit-dialog-panel" aria-labelledby="kit-panel-title" data-kit-dialog>
                 <form method="dialog">
-                    <header class="kgc-dialog__header">
-                        <h3 class="kgc-heading kgc-heading--md" id="kit-panel-title">Настройки (пример)</h3>
-                        <button class="kgc-btn kgc-btn--ghost kgc-btn--icon" type="submit" value="cancel" aria-label="Закрыть настройки">×</button>
+                    <header class="kgc-dialog__header kgc-header">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--section" id="kit-panel-title">Настройки (пример)</h3>
+                        <button class="kgc-header__actions kgc-btn kgc-btn--ghost kgc-btn--icon" type="submit" value="cancel" aria-label="Закрыть настройки">×</button>
                     </header>
                     <div class="kgc-dialog__body">
                         <p class="kgc-text kgc-text--muted">Пример широкого окна, которое в узкой панели подстраивается под доступную ширину.</p>
@@ -444,7 +475,9 @@
             </dialog>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">11. Accordions</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">11. Accordions</h2>
+            </header>
             <div class="kgc-grid">
                 <div class="kgc-stack kgc-gap-2">
                     <p class="kgc-caption">Независимые секции</p>
@@ -481,7 +514,9 @@
             <code class="kit-code">details.kgc-accordion · summary.kgc-accordion__summary · kgc-accordion__body</code>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">12. Progress &amp; Indicators</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">12. Progress &amp; Indicators</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Условные значения. Индикатор не подтверждает результат операции.</p>
             <div class="kgc-grid">
                 <div class="kgc-stack kgc-gap-3">
@@ -523,7 +558,9 @@
             </div>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">13. Charts</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">13. Charts</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Демонстрационные данные. Все значения доступны в тексте; отсутствие данных не означает ноль.</p>
             <div class="kgc-grid kgc-grid--stretch">
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack">
@@ -579,7 +616,9 @@
             </div>
         </section>
         <section class="kit-section kgc-stack">
-            <h2 class="kgc-heading">14. Animated Gauges</h2>
+            <header class="kgc-header">
+                <h2 class="kgc-header__title kgc-heading kgc-heading--section">14. Animated Gauges</h2>
+            </header>
             <p class="kgc-text kgc-text--muted">Сначала показываем базовый минимум, затем фактический показатель. Минимум — ориентир, а не достигнутый результат. Все данные условные.</p>
             <div class="kgc-row kgc-row--between">
                 <p class="kgc-text kgc-text--sm kgc-text--muted">Анимация проигрывается один раз при первом появлении примеров.</p>

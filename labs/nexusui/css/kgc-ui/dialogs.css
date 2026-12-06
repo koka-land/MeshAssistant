@@ -63,13 +63,8 @@ dialog.kgc-dialog--top {
     padding: var(--kgc-space-4);
 }
 .kgc-dialog__header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--kgc-space-2);
     border-block-end: var(--kgc-border-w-thin) solid var(--kgc-divider);
 }
-.kgc-dialog__header > :first-child { min-width: 0; }
 .kgc-dialog__body {
     display: flex;
     flex-direction: column;
