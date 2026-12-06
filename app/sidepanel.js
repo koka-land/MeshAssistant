@@ -1043,6 +1043,12 @@ function renderAssistantsStatusBlock() {
     syncShortcutStatusDots();
 }
 
+function clearNoHomeworkStatus() {
+    clearStatusRemovalTimer("no-homework");
+    statusEntriesByAssistant.delete("no-homework");
+    renderAssistantsStatusBlock();
+}
+
 function upsertAssistantStatus(assistantId, patch) {
     if (patch?.state && patch.state !== "stopped") {
         clearStatusRemovalTimer(assistantId);
@@ -1502,7 +1508,6 @@ function openAssistantModal(assistantId) {
 
     // Если уже открыто другое окно — вернём его узел на место
     if (activeModalNode && assistantsAccordion) {
-        if (activeModalAssistantId === "no-homework") globalThis.MeshNoHomeworkUI?.reset();
         assistantsAccordion.appendChild(activeModalNode);
         activeModalNode = null;
         activeModalAssistantId = null;
@@ -1560,7 +1565,6 @@ function openAssistantModal(assistantId) {
 }
 
 function restoreModalNodeToStaging() {
-    if (activeModalAssistantId === "no-homework") globalThis.MeshNoHomeworkUI?.reset();
     if (activeModalNode && assistantsAccordion) {
         assistantsAccordion.appendChild(activeModalNode);
     }
