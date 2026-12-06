@@ -233,15 +233,13 @@
                     <div class="kgc-stack">
                         <p class="settings-note">Синтетическое расписание. Текущий день и отменённые уроки исключены. Изменения происходят только в памяти демо.</p>
                         <fieldset class="card kgc-stack">
-                            <legend>Опубликованный период и группы (демо)</legend>
-                            <label class="kgc-row kgc-row--between">Начало <input type="date" data-hw-from></label>
-                            <label class="kgc-row kgc-row--between">Конец <input type="date" data-hw-through></label>
+                            <legend>Группы (демо)</legend>
+                            <p class="settings-note">Период: <span data-hw-period></span></p>
                             <label class="check-row"><input type="checkbox" data-hw-all checked> Все группы</label>
                             <div class="kgc-stack" data-hw-groups></div>
                         </fieldset>
                         <div class="kgc-row">
                             <button type="button" class="kgc-btn kgc-btn--primary" data-hw-check>Проверить</button>
-                            <button type="button" class="kgc-btn kgc-btn--outline" data-hw-stop disabled>Остановить</button>
                         </div>
                         <p data-hw-summary role="status"></p>
                         <div data-hw-confirmation hidden>
@@ -250,14 +248,6 @@
                             </label>
                             <button type="button" class="kgc-btn kgc-btn--outline" data-hw-apply disabled>Имитировать применение</button>
                         </div>
-                        <div data-hw-progress-wrap hidden>
-                            <label for="noHomeworkProgress">Прогресс (демо)</label>
-                            <progress id="noHomeworkProgress" value="0" max="1"></progress>
-                        </div>
-                        <section data-hw-report-wrap hidden aria-label="Отчёт последней имитации">
-                            <h3>Отчёт последней имитации</h3>
-                            <p data-hw-report role="status"></p>
-                        </section>
                     </div>
                 </div>
             </section>
