@@ -1228,7 +1228,8 @@ const guideDialog = document.getElementById("guideDialog");
 const closeGuideBtn = document.getElementById("closeGuideBtn");
 const guideVersionBadge = document.getElementById("guideVersionBadge");
 if (guideVersionBadge && chrome?.runtime?.getManifest) {
-    guideVersionBadge.textContent = `v${chrome.runtime.getManifest().version}`;
+    const manifest = chrome.runtime.getManifest();
+    guideVersionBadge.textContent = `v${manifest.version_name || manifest.version}`;
 }
 
 document.querySelectorAll("[data-open-guide]").forEach(btn => {
