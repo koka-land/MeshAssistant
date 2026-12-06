@@ -143,9 +143,9 @@
             </header>
             <div class="kgc-grid kgc-grid--stretch">
                 <article class="kgc-card">
-                    <header class="kgc-card__header">
-                        <h3 class="kgc-heading kgc-heading--md">Стандартная карточка</h3>
-                        <span class="kgc-badge kgc-badge--primary">Информация</span>
+                    <header class="kgc-card__header kgc-header kgc-header--card">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--md">Стандартная карточка</h3>
+                        <span class="kgc-header__actions kgc-badge kgc-badge--primary">Информация</span>
                     </header>
                     <div class="kgc-card__body">
                         <p class="kgc-text">Универсальная структура: header, body, footer.</p>
@@ -157,23 +157,29 @@
                     </footer>
                 </article>
                 <article class="kgc-card kgc-card--muted kgc-card--compact">
-                    <header class="kgc-card__header">
-                        <h3 class="kgc-heading kgc-heading--md">Компактная</h3>
-                        <span class="kgc-badge">Нейтрально</span>
+                    <header class="kgc-card__header kgc-header kgc-header--card">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--md">Компактная</h3>
+                        <span class="kgc-header__actions kgc-badge">Нейтрально</span>
                     </header>
                     <div class="kgc-card__body">
                         <p class="kgc-text">Внутренний блок с меньшими отступами.</p>
                     </div>
                 </article>
                 <article class="kgc-card kgc-card--raised">
+                    <header class="kgc-card__header kgc-header kgc-header--card">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--md">С тенью</h3>
+                        <span class="kgc-header__actions kgc-badge kgc-badge--success">Готово</span>
+                    </header>
                     <div class="kgc-card__body">
-                        <h3 class="kgc-heading kgc-heading--md">С тенью</h3>
                         <p class="kgc-text kgc-text--muted">Поверхность с визуальным подъёмом.</p>
                     </div>
                 </article>
                 <article class="kgc-card kgc-card--accent">
+                    <header class="kgc-card__header kgc-header kgc-header--card">
+                        <h3 class="kgc-header__title kgc-heading kgc-heading--md">Акцентная карточка с длинным заголовком</h3>
+                        <span class="kgc-header__actions kgc-badge kgc-badge--warning">Внимание</span>
+                    </header>
                     <div class="kgc-card__body">
-                        <h3 class="kgc-heading kgc-heading--md">Акцентная</h3>
                         <p class="kgc-text kgc-text--muted">Рамка из текущей темы.</p>
                     </div>
                 </article>
@@ -544,7 +550,7 @@
                     <code class="kit-code">progress.kgc-progress · kgc-progress--lg</code>
                 </div>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2">
-                    <figcaption class="kgc-heading kgc-heading--md">Доля заполненных полей</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Доля заполненных полей</span></figcaption>
                     <div class="kgc-ring">
                         <svg class="kgc-ring__svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
                             <circle class="kgc-ring__track" cx="50" cy="50" r="42" pathLength="100"/>
@@ -564,7 +570,7 @@
             <p class="kgc-text kgc-text--muted">Демонстрационные данные. Все значения доступны в тексте; отсутствие данных не означает ноль.</p>
             <div class="kgc-grid kgc-grid--stretch">
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack">
-                    <figcaption class="kgc-heading kgc-heading--md">Количество элементов</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Количество элементов</span></figcaption>
                     <p class="kgc-text kgc-text--sm kgc-text--muted">Единая шкала: 0–20 шт.</p>
                     <ul class="kgc-chart__bars" role="list">
                         <li class="kgc-stack kgc-gap-1">
@@ -587,7 +593,7 @@
                     <code class="kit-code">kgc-chart__bars · kgc-chart__bar</code>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack">
-                    <figcaption class="kgc-heading kgc-heading--md">Динамика за пять дней</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Динамика за пять дней</span></figcaption>
                     <p class="kgc-text kgc-text--sm kgc-text--muted">Шкала: 0–20 шт. Середина шкалы: 10 шт.</p>
                     <svg class="kgc-chart__plot" viewBox="0 0 320 120" aria-hidden="true" focusable="false">
                         <path class="kgc-chart__gridline" d="M 4 10 H 316 M 4 60 H 316 M 4 110 H 316"/>
@@ -626,7 +632,7 @@
             </div>
             <div class="kgc-grid kgc-grid--stretch" id="kit-gauge-samples">
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--warning" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Минимум пока не достигнут</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Минимум пока не достигнут</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -637,7 +643,7 @@
                     <p class="kgc-text kgc-numeric">Факт: 25% · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--success" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Минимум достигнут</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Минимум достигнут</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -648,7 +654,7 @@
                     <p class="kgc-text kgc-numeric">Факт: 65% · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Нет фактических данных</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Нет фактических данных</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -658,7 +664,7 @@
                     <p class="kgc-text kgc-numeric">Факт: нет данных · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Круговой вариант</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Круговой вариант</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 88" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 44 8 A 36 36 0 1 1 44 80 A 36 36 0 1 1 44 8" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -669,7 +675,7 @@
                     <p class="kgc-text kgc-numeric">Факт: 65% · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--warning" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Нулевой результат</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Нулевой результат</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -680,7 +686,7 @@
                     <p class="kgc-text kgc-numeric">Факт: 0% · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--success" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">На уровне минимума</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">На уровне минимума</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>
@@ -691,7 +697,7 @@
                     <p class="kgc-text kgc-numeric">Факт: 40% · минимум 40%</p>
                 </figure>
                 <figure class="kgc-card kgc-card--padded kgc-chart kgc-stack kgc-gap-2 kgc-gauge kgc-gauge--success" data-kit-gauge>
-                    <figcaption class="kgc-heading kgc-heading--md">Верхняя граница</figcaption>
+                    <figcaption class="kgc-header kgc-header--card"><span class="kgc-header__title kgc-heading kgc-heading--md">Верхняя граница</span></figcaption>
                     <svg class="kgc-gauge__svg" viewBox="0 0 88 52" aria-hidden="true" focusable="false">
                         <path class="kgc-gauge__track" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100"/>
                         <path class="kgc-gauge__target" d="M 6 46 A 38 38 0 0 1 82 46" pathLength="100" style="--kgc-gauge-offset: 60"/>

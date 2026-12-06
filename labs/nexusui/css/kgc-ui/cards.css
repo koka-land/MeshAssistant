@@ -25,7 +25,6 @@
     min-width: 0;
     padding: var(--kgc-card-padding);
 }
-.kgc-card__header,
 .kgc-card__footer {
     display: flex;
     align-items: center;

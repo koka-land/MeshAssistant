@@ -68,3 +68,14 @@
     grid-area: actions;
     justify-self: end;
 }
+
+/* Cards share the title/actions slots and need no navigation column. */
+.kgc-header--card {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-rows: auto;
+    grid-template-areas: "title actions";
+    column-gap: 0;
+}
+.kgc-header--card > .kgc-header__title { padding-block-start: 0; }
+.kgc-header--card > .kgc-header__actions { margin-inline-start: var(--kgc-header-gap); }
+.kgc-header--card > .kgc-header__actions.kgc-badge { white-space: nowrap; }
