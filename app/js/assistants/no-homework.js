@@ -118,7 +118,7 @@
                         }
                         tally.applied++;
                     }
-                    onProgress(tally.applied + tally.skipped, tally.total);
+                    onProgress(tally.applied + tally.skipped, tally.total, key);
                     if (run.stopped) { code = "STOPPED"; break; }
                 }
                 report = { owner: run.owner, day: run.day, publishedThrough: run.publishedThrough, result: { code, ...tally } };
