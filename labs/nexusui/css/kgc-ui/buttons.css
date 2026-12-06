@@ -76,6 +76,38 @@
     padding: 0;
     flex-shrink: 0;
 }
+.kgc-btn--tile {
+    --kgc-btn-bg: transparent;
+    --kgc-btn-hover: transparent;
+    --kgc-btn-fg: var(--kgc-text);
+
+    flex-direction: column;
+    inline-size: min(100%, var(--kgc-tile-size));
+    padding: 0;
+    border: 0;
+    font-size: var(--kgc-fs-sm);
+    overflow-wrap: anywhere;
+}
+.kgc-btn__tile-icon {
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    aspect-ratio: 1;
+    border: var(--kgc-border-w) solid var(--kgc-border);
+    border-radius: var(--kgc-radius-lg);
+    background: var(--kgc-surface);
+    color: var(--kgc-primary);
+    transition: background-color var(--kgc-tr-fast), border-color var(--kgc-tr-fast);
+}
+.kgc-btn__tile-icon > svg {
+    inline-size: min(100%, var(--kgc-tile-icon-size));
+    block-size: auto;
+}
+.kgc-btn--tile:hover:not(:disabled) .kgc-btn__tile-icon {
+    border-color: var(--kgc-primary);
+    background: var(--kgc-primary-soft);
+}
 .kgc-btn--block { width: 100%; }
 .kgc-btn:hover:not(:disabled) { background: var(--kgc-btn-hover); }
 .kgc-btn:active:not(:disabled) { transform: scale(var(--kgc-motion-press)); }
@@ -88,6 +120,6 @@
     cursor: not-allowed;
 }
 @media (prefers-reduced-motion: reduce) {
-    .kgc-btn { transition: none; }
+    .kgc-btn, .kgc-btn__tile-icon { transition: none; }
     .kgc-btn:active:not(:disabled) { transform: none; }
 }

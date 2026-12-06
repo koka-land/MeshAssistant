@@ -24,6 +24,8 @@
     --kgc-header-gap: var(--kgc-space-2);
     --kgc-header-icon-size: var(--kgc-space-4);
     --kgc-icon-btn-sm: 1.75rem;
+    --kgc-tile-size: 4.5rem;
+    --kgc-tile-icon-size: var(--kgc-space-6);
     --kgc-choice-size: 1.15rem;
     --kgc-switch-w: 2.2rem;
     --kgc-switch-h: 1.25rem;

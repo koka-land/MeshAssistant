@@ -38,7 +38,4 @@
     background: transparent;
     border-color: currentColor;
 }
-.kgc-badge--square {
-    border-radius: var(--kgc-radius-sm);
-    padding-inline: var(--kgc-space-2);
-}
+.kgc-badge--compact { padding-inline: var(--kgc-space-2); }
