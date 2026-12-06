@@ -42,7 +42,11 @@
 .kgc-ring__svg { width: 100%; height: auto; display: block; }
 .kgc-ring__track, .kgc-ring__value { fill: none; stroke-width: var(--kgc-ring-stroke); }
 .kgc-ring__track { stroke: var(--kgc-track); }
-.kgc-ring__value { stroke: var(--kgc-primary); }
+.kgc-ring__value {
+    stroke: var(--kgc-primary);
+    stroke-dasharray: 100 100;
+    stroke-dashoffset: var(--kgc-data-offset);
+}
 .kgc-ring__label {
     min-width: 0;
     text-align: center;

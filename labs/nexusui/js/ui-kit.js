@@ -134,38 +134,59 @@ document.querySelectorAll("[data-kit-dialog]").forEach((dialog) => {
     });
 });
 
-/* Manual demonstration, not an actual operation. */
+/* Observe each sample separately so a stacked offscreen chart waits for its own reveal. */
+const dataMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const dataSamples = document.querySelectorAll("[data-kit-reveal]");
+const dataObserver = "IntersectionObserver" in window
+    ? new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+            if (!entry.isIntersecting || entry.intersectionRatio < .1) return;
+            dataObserver.unobserve(entry.target);
+            if (!dataMotion.matches) entry.target.classList.add("kgc-data--animate");
+        });
+    }, { threshold: .1 })
+    : null;
+
+dataSamples.forEach(sample => dataObserver?.observe(sample));
+dataMotion.addEventListener("change", () => {
+    if (!dataMotion.matches) return;
+    dataSamples.forEach(sample => sample.classList.remove("kgc-data--animate"));
+});
+
+document.querySelectorAll("[data-kit-replay]").forEach(button => {
+    button.addEventListener("click", () => {
+        if (dataMotion.matches) return;
+        const samples = button.closest("section").querySelectorAll("[data-kit-reveal]");
+        samples.forEach(sample => {
+            dataObserver?.unobserve(sample);
+            sample.classList.remove("kgc-data--animate");
+        });
+        void button.offsetWidth; // Commit removal before restarting an active reveal.
+        samples.forEach(sample => {
+            if (dataObserver) dataObserver.observe(sample);
+            else sample.classList.add("kgc-data--animate");
+        });
+    });
+});
+
+/* Slider changes commit the real value immediately, even during a staged reveal. */
 const progressSlider = document.getElementById("kit-progress-slider");
 const progressExample = document.getElementById("kit-progress");
+const progressScale = progressExample.closest(".kgc-progress-scale");
 const progressOutput = document.getElementById("kit-progress-value");
-function syncProgressExample() {
+progressSlider.addEventListener("input", () => {
+    dataObserver?.unobserve(progressScale);
+    progressScale.classList.remove("kgc-data--animate");
     const value = progressSlider.valueAsNumber;
     progressExample.value = value;
     progressExample.textContent = `${value}%`;
     progressOutput.value = `${value}%`;
-}
-progressSlider.addEventListener("input", syncProgressExample);
-syncProgressExample();
-
-/* Replay an optional one-shot visual reveal. The numerical data never changes. */
-const gaugeSamples = document.getElementById("kit-gauge-samples");
-const sampleGauges = gaugeSamples.querySelectorAll("[data-kit-gauge]");
-function playGaugeSamples() {
-    sampleGauges.forEach(gauge => gauge.classList.remove("kgc-gauge--animate"));
-    // Flush removal before reapplying the animation class, including rapid replay.
-    void gaugeSamples.offsetWidth;
-    sampleGauges.forEach(gauge => gauge.classList.add("kgc-gauge--animate"));
-}
-let gaugeObserver = null;
-if ("IntersectionObserver" in window) {
-    gaugeObserver = new IntersectionObserver(entries => {
-        if (!entries.some(entry => entry.isIntersecting)) return;
-        gaugeObserver.disconnect();
-        playGaugeSamples();
-    }, { threshold: .1 });
-    gaugeObserver.observe(gaugeSamples);
-}
-document.getElementById("kit-gauge-replay").addEventListener("click", () => {
-    gaugeObserver?.disconnect();
-    playGaugeSamples();
+    progressScale.style.setProperty("--kgc-progress-value", `${value}%`);
+    if (!dataMotion.matches) progressOutput.classList.add("kgc-progress-value--updated");
+});
+progressOutput.addEventListener("animationend", () => {
+    progressOutput.classList.remove("kgc-progress-value--updated");
+});
+progressOutput.addEventListener("animationcancel", () => {
+    progressOutput.classList.remove("kgc-progress-value--updated");
 });

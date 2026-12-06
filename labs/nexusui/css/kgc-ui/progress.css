@@ -17,6 +17,27 @@
 .kgc-progress::-webkit-progress-bar { background: var(--kgc-track); border-radius: inherit; }
 .kgc-progress::-webkit-progress-value { background: currentColor; border-radius: inherit; }
 .kgc-progress::-moz-progress-bar { background: currentColor; border-radius: inherit; }
+
+/* The native element keeps its real value; the overlay paints the animated fill. */
+.kgc-progress-scale { position: relative; }
+.kgc-progress-scale .kgc-progress::-webkit-progress-value { background: transparent; }
+.kgc-progress-scale .kgc-progress::-moz-progress-bar { background: transparent; }
+.kgc-progress-scale__fill {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: var(--kgc-progress-value);
+    border-radius: var(--kgc-radius-pill);
+    background: var(--kgc-primary);
+    pointer-events: none;
+}
+.kgc-progress-scale__marker {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: var(--kgc-progress-target);
+    border-inline-start: var(--kgc-focus-w) solid var(--kgc-text);
+    pointer-events: none;
+}
 /* Static unknown state, with no fabricated percentage. */
 .kgc-progress:indeterminate {
     background: repeating-linear-gradient(135deg, var(--kgc-track) 0 var(--kgc-space-2), var(--kgc-muted-soft) var(--kgc-space-2) var(--kgc-space-4));
@@ -27,6 +48,10 @@
 .kgc-progress:indeterminate::-moz-progress-bar { background: transparent; animation: none; }
 @media (forced-colors: active) {
     .kgc-progress, .kgc-progress:indeterminate { appearance: auto; border: 0; background: revert; }
+    .kgc-progress-scale__fill { display: none; }
+    .kgc-progress-scale__marker { border-color: CanvasText; }
     .kgc-progress::-webkit-progress-bar, .kgc-progress::-webkit-progress-value { background: revert; }
     .kgc-progress::-moz-progress-bar { background: revert; }
+    .kgc-progress-scale .kgc-progress::-webkit-progress-value { background: revert; }
+    .kgc-progress-scale .kgc-progress::-moz-progress-bar { background: revert; }
 }

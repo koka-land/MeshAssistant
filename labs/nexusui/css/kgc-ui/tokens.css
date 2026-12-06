@@ -46,10 +46,13 @@
     --kgc-motion-press: .98;
     --kgc-tr-fast: var(--kgc-motion-fast) var(--kgc-motion-ease);
     --kgc-tr-base: var(--kgc-motion-expand) var(--kgc-motion-ease);
-    --kgc-gauge-target-duration: 300ms;
-    --kgc-gauge-actual-duration: 460ms;
-    --kgc-gauge-actual-delay: 540ms;
-    --kgc-gauge-ease: cubic-bezier(.22, 1, .36, 1);
+    --kgc-data-track-time: 120ms;
+    --kgc-data-target-time: 300ms;
+    --kgc-data-value-time: 460ms;
+    --kgc-data-detail-time: 140ms;
+    --kgc-data-target-end: calc(var(--kgc-data-track-time) + var(--kgc-data-target-time));
+    --kgc-data-guided-start: 540ms;
+    --kgc-data-ease: cubic-bezier(.22, 1, .36, 1);
 
     /* Responsive layout defaults. */
     --kgc-grid-min: 16rem;

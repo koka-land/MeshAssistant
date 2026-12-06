@@ -29,7 +29,7 @@ test("all scripts, stylesheets, imports and fonts resolve within the lab", () =>
         }
     }
     visit(index, /\b(?:src|href)=["']([^"']+)["']/g);
-    assert.equal(visited.size, 25);
+    assert.equal(visited.size, 26);
     assert.equal([...visited].filter(file => file.endsWith(".woff2")).length, 3);
     assert.equal([...visited].filter(file => file.endsWith(".js")).length, 1);
 });

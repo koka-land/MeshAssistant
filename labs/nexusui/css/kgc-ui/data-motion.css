@@ -1,0 +1,57 @@
+/* All data components render their final state by default. */
+@media (prefers-reduced-motion: no-preference) {
+    .kgc-data--animate {
+        --kgc-data-value-start: var(--kgc-data-track-time);
+        --kgc-data-detail-start: calc(var(--kgc-data-value-start) + var(--kgc-data-value-time));
+    }
+    .kgc-data--guided { --kgc-data-value-start: var(--kgc-data-guided-start); }
+
+    .kgc-progress.kgc-data--animate,
+    .kgc-data--animate :is(.kgc-progress, .kgc-chart__bar, .kgc-chart__gridline, .kgc-ring__track, .kgc-gauge__track) {
+        animation: kgc-data-fade var(--kgc-data-track-time) ease-out both;
+    }
+    .kgc-data--animate .kgc-gauge__target {
+        animation: kgc-data-arc var(--kgc-data-target-time) var(--kgc-data-ease) var(--kgc-data-track-time) both;
+    }
+    .kgc-data--animate .kgc-progress-scale__marker {
+        animation: kgc-data-fade var(--kgc-data-track-time) ease-out var(--kgc-data-track-time) both;
+    }
+    .kgc-data--animate .kgc-gauge__marker {
+        animation: kgc-data-fade var(--kgc-data-track-time) ease-out var(--kgc-data-target-end) both;
+    }
+    .kgc-progress-scale__fill { transition: inline-size var(--kgc-tr-base); }
+    .kgc-data--animate .kgc-progress-scale__fill,
+    .kgc-data--animate .kgc-chart__bar:not(.kgc-chart__bar--unknown)::before {
+        transform-origin: left center;
+        animation: kgc-data-fill var(--kgc-data-value-time) var(--kgc-data-ease) var(--kgc-data-value-start) both;
+    }
+    .kgc-data--animate .kgc-chart__line {
+        animation: kgc-data-line var(--kgc-data-value-time) linear var(--kgc-data-value-start) both;
+    }
+    .kgc-data--animate :is(.kgc-ring__value, .kgc-gauge__value) {
+        animation: kgc-data-arc var(--kgc-data-value-time) var(--kgc-data-ease) var(--kgc-data-value-start) both;
+    }
+    .kgc-data--animate .kgc-chart__point {
+        animation: kgc-data-fade var(--kgc-data-detail-time) ease-out var(--kgc-data-detail-start) both;
+    }
+    /* Real numeric labels stay readable during the reveal. */
+    .kgc-data--animate :is(.kgc-chart__value, .kgc-ring__label) {
+        animation: kgc-data-label var(--kgc-data-detail-time) ease-out var(--kgc-data-detail-start);
+    }
+    .kgc-gauge.kgc-data--animate:has(.kgc-gauge__value) .kgc-gauge__number {
+        animation: kgc-data-number var(--kgc-data-detail-time) ease-out var(--kgc-data-detail-start);
+    }
+    .kgc-progress-value--updated {
+        animation: kgc-data-label var(--kgc-data-detail-time) ease-out;
+    }
+}
+
+@keyframes kgc-data-fade { from { opacity: 0; } }
+@keyframes kgc-data-arc { from { stroke-dashoffset: 100; } }
+@keyframes kgc-data-fill { from { transform: scaleX(0); } }
+@keyframes kgc-data-line {
+    from { clip-path: inset(-8% 100% -8% -2%); }
+    to { clip-path: inset(-8% -2% -8% -2%); }
+}
+@keyframes kgc-data-label { from { color: var(--kgc-primary); } }
+@keyframes kgc-data-number { from { fill: var(--kgc-primary); } }
