@@ -85,18 +85,30 @@
     }
 
     function renderChartCard(card) {
-        return `
-            <div class="metric-chart-card ${card.success ? "is-done" : ""}">
-                <div class="metric-semi-box">
-                    ${renderSemiGaugeSvg(card.arcPct, card.dotPct)}
-                    <div class="metric-semi-values">
-                        <span class="metric-actual-val">${card.actualText}</span>
-                        ${card.thresholdText ? `<span class="metric-threshold-val">${card.thresholdText}</span>` : ""}
-                    </div>
-                </div>
-                <div class="metric-card-caption">${card.title}</div>
-            </div>
-        `;
+        const node = document.createElement("div");
+        node.className = "metric-chart-card";
+        node.classList.toggle("is-done", Boolean(card.success));
+        const gauge = document.createElement("div");
+        gauge.className = "metric-semi-box";
+        gauge.innerHTML = renderSemiGaugeSvg(card.arcPct, card.dotPct);
+        const values = document.createElement("div");
+        values.className = "metric-semi-values";
+        const actual = document.createElement("span");
+        actual.className = "metric-actual-val";
+        actual.textContent = card.actualText;
+        values.append(actual);
+        if (card.thresholdText) {
+            const threshold = document.createElement("span");
+            threshold.className = "metric-threshold-val";
+            threshold.textContent = card.thresholdText;
+            values.append(threshold);
+        }
+        const caption = document.createElement("div");
+        caption.className = "metric-card-caption";
+        caption.textContent = card.title;
+        gauge.append(values);
+        node.append(gauge, caption);
+        return node;
     }
 
     function renderBonusBlock(allowance) {
@@ -203,17 +215,20 @@
             periodLabel.textContent = formatPeriodLabel(activePeriod);
         }
         if (periodMenu) {
-            periodMenu.innerHTML = model.periods
-                .map((p, idx) => `
-                    <button
-                        type="button"
-                        class="custom-select-option ${idx === model.selectedPeriodIndex ? "is-selected" : ""}"
-                        role="option"
-                        aria-selected="${idx === model.selectedPeriodIndex}"
-                        data-period-index="${idx}"
-                    >${formatPeriodLabel(p)}</button>
-                `)
-                .join("");
+            const options = document.createDocumentFragment();
+            model.periods.forEach((period, index) => {
+                const option = document.createElement("button");
+                const selected = index === model.selectedPeriodIndex;
+                option.type = "button";
+                option.className = "custom-select-option";
+                option.classList.toggle("is-selected", selected);
+                option.setAttribute("role", "option");
+                option.setAttribute("aria-selected", String(selected));
+                option.dataset.periodIndex = String(index);
+                option.textContent = formatPeriodLabel(period);
+                options.append(option);
+            });
+            periodMenu.replaceChildren(options);
         }
 
         if (stateBox) {
@@ -227,8 +242,8 @@
             additionalGrid.classList.add("is-animating");
         }
 
-        mandatoryGrid.innerHTML = model.mandatoryCards.map(renderChartCard).join("");
-        additionalGrid.innerHTML = model.additionalCards.map(renderChartCard).join("");
+        mandatoryGrid.replaceChildren(...model.mandatoryCards.map(renderChartCard));
+        additionalGrid.replaceChildren(...model.additionalCards.map(renderChartCard));
         if (bonusContainer) {
             bonusContainer.innerHTML = renderBonusBlock(model.allowance);
         }

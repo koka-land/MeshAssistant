@@ -694,6 +694,13 @@ function updateSkillsStartButtonState() {
     startBtn.disabled = skillsClassesLoading || !skillsProfileContext || !hasSelection;
 }
 
+function createPanelText(tag, className, value) {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = String(value);
+    return node;
+}
+
 function renderSkillsClassesGrid(errorText = "") {
     if (!skillsClassesGrid) return;
 
@@ -704,7 +711,7 @@ function renderSkillsClassesGrid(errorText = "") {
     }
 
     if (errorText) {
-        skillsClassesGrid.innerHTML = `<div class="skills-classes-empty">${errorText}</div>`;
+        skillsClassesGrid.replaceChildren(createPanelText("div", "skills-classes-empty", errorText));
         updateSkillsStartButtonState();
         return;
     }
@@ -726,10 +733,10 @@ function renderSkillsClassesGrid(errorText = "") {
         if (completedSkillsClassNames.has(cls.className)) {
             tile.classList.add("is-done");
         }
-        tile.innerHTML = `
-            <span class="skills-class-name">${cls.className}</span>
-            <span class="skills-class-sub">класс</span>
-        `;
+        tile.append(
+            createPanelText("span", "skills-class-name", cls.className),
+            createPanelText("span", "skills-class-sub", "класс")
+        );
         tile.addEventListener("click", () => {
             if (selectedSkillsClassNames.has(cls.className)) {
                 selectedSkillsClassNames.delete(cls.className);
@@ -963,14 +970,18 @@ function renderAssistantsStatusBlock() {
 
         const isDismissible = entry.state === "done" || entry.state === "error";
 
-        btn.innerHTML = `
-            <span style="display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: ${iconColor};">${getStatusIconSvg(entry.state)}</span>
-            <span style="flex: 1 1 auto; min-width: 0; text-align: left;">
-                <span class="link-title" style="display: block;">${entry.title}</span>
-                <span class="last-report-meta" style="display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${entry.detail}</span>
-            </span>
-            <span class="link-arrow">→</span>
-        `;
+        const icon = document.createElement("span");
+        icon.style.cssText = "display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;";
+        icon.style.color = iconColor;
+        icon.innerHTML = getStatusIconSvg(entry.state);
+        const labels = document.createElement("span");
+        labels.style.cssText = "flex: 1 1 auto; min-width: 0; text-align: left;";
+        const title = createPanelText("span", "link-title", entry.title);
+        title.style.display = "block";
+        const detail = createPanelText("span", "last-report-meta", entry.detail);
+        detail.style.cssText = "display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;";
+        labels.append(title, detail);
+        btn.append(icon, labels, createPanelText("span", "link-arrow", "→"));
 
         btn.addEventListener("click", () => {
             document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -1619,7 +1630,6 @@ function renderReportsGrid(reports = []) {
         const dateStr = dt.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
         const timeStr = dt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const assistantId = rep.assistantId || "skills";
-        const classes = rep.summary?.classes ?? 0;
         let infoText = "Готовый отчёт";
         if (assistantId === "lessons" && rep.summaryStats) {
             const st = rep.summaryStats;
@@ -1637,14 +1647,17 @@ function renderReportsGrid(reports = []) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "link-btn report-row-btn";
-        btn.innerHTML = `
-            <span class="report-row-icon">${getAssistantIconSvg(assistantId, 45)}</span>
-            <span class="report-row-info">
-                <span class="report-row-title">Отчёт: ${getAssistantDisplayName(assistantId)}</span>
-                <span class="report-row-meta">${infoText}</span>
-                <span class="report-row-date">${dateStr} · ${timeStr}</span>
-            </span>
-        `;
+        const icon = document.createElement("span");
+        icon.className = "report-row-icon";
+        icon.innerHTML = getAssistantIconSvg(assistantId, 45);
+        const info = document.createElement("span");
+        info.className = "report-row-info";
+        info.append(
+            createPanelText("span", "report-row-title", `Отчёт: ${getAssistantDisplayName(assistantId)}`),
+            createPanelText("span", "report-row-meta", infoText),
+            createPanelText("span", "report-row-date", `${dateStr} · ${timeStr}`)
+        );
+        btn.append(icon, info);
         btn.addEventListener("click", () => {
             openReportPage(rep.id || null);
         });
