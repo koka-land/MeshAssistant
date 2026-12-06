@@ -1,0 +1,90 @@
+/* Shared dimensions and derived semantic tokens. Palettes live in themes/. */
+.kgc {
+    --kgc-font: system-ui, sans-serif;
+    --kgc-fs-xs: .75rem;
+    --kgc-fs-sm: .82rem;
+    --kgc-fs-md: .9rem;
+    --kgc-fs-lg: 1.15rem;
+    --kgc-fs-xl: 1.5rem;
+    --kgc-fs-screen: 1.25rem;
+    --kgc-fs-section: 1.0625rem;
+    --kgc-space-1: .25rem;
+    --kgc-space-2: .5rem;
+    --kgc-space-3: .75rem;
+    --kgc-space-4: 1rem;
+    --kgc-space-5: 1.5rem;
+    --kgc-space-6: 2rem;
+    --kgc-radius-sm: .375rem;
+    --kgc-radius-md: .625rem;
+    --kgc-radius-lg: .875rem;
+    --kgc-radius-pill: 999px;
+    --kgc-control-h: 2.5rem;
+    --kgc-control-h-lg: 2.75rem;
+    --kgc-header-nav-size: var(--kgc-control-h);
+    --kgc-header-gap: var(--kgc-space-2);
+    --kgc-header-icon-size: var(--kgc-space-4);
+    --kgc-icon-btn-sm: 1.75rem;
+    --kgc-tile-size: 4.5rem;
+    --kgc-tile-icon-size: var(--kgc-space-6);
+    --kgc-choice-size: 1.15rem;
+    --kgc-switch-w: 2.2rem;
+    --kgc-switch-h: 1.25rem;
+    --kgc-switch-inset: .125rem;
+    --kgc-switch-thumb: .85rem;
+    --kgc-field-border: var(--kgc-muted);
+    --kgc-focus-w: 2px;
+    --kgc-focus-offset: 3px;
+    --kgc-border-w: 1px;
+    --kgc-border-w-thin: var(--kgc-border-w);
+
+    --kgc-motion-fast: 140ms;
+    --kgc-motion-expand: 220ms;
+    --kgc-motion-screen: 280ms;
+    --kgc-motion-ease: cubic-bezier(.2, .65, .35, 1);
+    --kgc-motion-screen-ease: cubic-bezier(.4, 0, .6, 1);
+    --kgc-motion-enter: var(--kgc-space-2);
+    --kgc-motion-press: .98;
+    --kgc-tr-fast: var(--kgc-motion-fast) var(--kgc-motion-ease);
+    --kgc-tr-base: var(--kgc-motion-expand) var(--kgc-motion-ease);
+    --kgc-data-track-time: 120ms;
+    --kgc-data-target-time: 300ms;
+    --kgc-data-value-time: 460ms;
+    --kgc-data-detail-time: 140ms;
+    --kgc-data-target-end: calc(var(--kgc-data-track-time) + var(--kgc-data-target-time));
+    --kgc-data-guided-start: 540ms;
+    --kgc-data-ease: cubic-bezier(.22, 1, .36, 1);
+
+    /* Responsive layout defaults. */
+    --kgc-grid-min: 16rem;
+    --kgc-dialog-width: 24rem;
+    --kgc-dialog-width-lg: 42rem;
+    --kgc-panel-width: 26rem;
+    --kgc-stepper-width: 11rem;
+    --kgc-select-menu-height: 12rem;
+    --kgc-indicator-size: 8rem;
+    --kgc-chart-stroke: 2;
+    --kgc-ring-stroke: 8;
+    --kgc-gauge-stroke: 6;
+    --kgc-gauge-marker-stroke: 9;
+    --kgc-shadow-y: 2px;
+    --kgc-shadow-blur: 10px;
+    --kgc-shadow: 0 var(--kgc-shadow-y) var(--kgc-shadow-blur) var(--kgc-shadow-color);
+
+    /* Semantic component state tokens; themes may override them. */
+    --kgc-success-soft: color-mix(in srgb, var(--kgc-success) 14%, transparent);
+    --kgc-success-hover: color-mix(in srgb, var(--kgc-success) 22%, transparent);
+    --kgc-warning-soft: color-mix(in srgb, var(--kgc-warning) 14%, transparent);
+    --kgc-warning-hover: color-mix(in srgb, var(--kgc-warning) 22%, transparent);
+    --kgc-muted-soft: color-mix(in srgb, var(--kgc-muted) 12%, transparent);
+    --kgc-ghost-hover: var(--kgc-muted-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .kgc {
+        --kgc-motion-fast: 0ms;
+        --kgc-motion-expand: 0ms;
+        --kgc-motion-screen: 0ms;
+        --kgc-motion-enter: 0px;
+        --kgc-motion-press: 1;
+    }
+}

@@ -1287,6 +1287,7 @@ function getAssistantIconSvg(assistantId, size = 22) {
 const dashScreenHome = document.getElementById("dashScreenHome");
 const dashScreenRole = document.getElementById("dashScreenRole");
 const dashScreenReports = document.getElementById("dashScreenReports");
+const nexusDashboard = document.getElementById("dashboardRoot");
 const roleScreenTitle = document.getElementById("roleScreenTitle");
 const roleShortcutsGrid = document.getElementById("roleShortcutsGrid");
 const roleEmptyState = document.getElementById("roleEmptyState");
@@ -1305,11 +1306,20 @@ let activeModalAssistantId = null;
 let activeModalNode = null;
 let clearReportsArmed = null;
 let clearReportsTimer = null;
+let dashboardReturnFocus = null;
 
 function showDashScreen(screenName) {
+    if (nexusDashboard) nexusDashboard.dataset.nexusNavigation = screenName;
     if (dashScreenHome) dashScreenHome.hidden = screenName !== "home";
     if (dashScreenRole) dashScreenRole.hidden = screenName !== "role";
     if (dashScreenReports) dashScreenReports.hidden = screenName !== "reports";
+    if (screenName === "home" && dashboardReturnFocus) {
+        dashboardReturnFocus.focus({ preventScroll: true });
+        dashboardReturnFocus = null;
+    } else {
+        const screen = screenName === "role" ? dashScreenRole : screenName === "reports" ? dashScreenReports : dashScreenHome;
+        screen?.querySelector(".kgc-header__title")?.focus({ preventScroll: true });
+    }
     resetClearReportsArm();
 }
 
@@ -1585,6 +1595,7 @@ assistantModal?.addEventListener("click", (e) => {
 
 document.querySelectorAll("[data-role-open]").forEach(btn => {
     btn.addEventListener("click", () => {
+        dashboardReturnFocus = btn;
         openRoleScreen(btn.dataset.roleOpen);
     });
 });
@@ -1593,7 +1604,8 @@ document.getElementById("roleBackBtn")?.addEventListener("click", () => {
     showDashScreen("home");
 });
 
-document.getElementById("openReportsScreenBtn")?.addEventListener("click", () => {
+document.getElementById("openReportsScreenBtn")?.addEventListener("click", event => {
+    dashboardReturnFocus = event.currentTarget;
     refreshLastReportLink();
     showDashScreen("reports");
 });

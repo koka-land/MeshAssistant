@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="kgc" data-theme="mesh">
 <head>
     <meta charset="UTF-8">
     <title>МЭШ Ассистент</title>
@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="css/lessons.css">
     <link rel="stylesheet" href="css/settings.css">
     <link rel="stylesheet" href="css/launcher.css">
+    <link rel="stylesheet" href="css/nexusui/sidepanel.css">
     <style>
         .skills-classes-toolbar {
             display: flex;
@@ -148,6 +149,9 @@
         <div id="dashboardRoot" class="dash-root" style="display:none;">
             <!-- Экран 1: Главный (Роли + Сервисы) -->
             <div id="dashScreenHome" class="dash-screen">
+                <header class="dash-topbar kgc-header">
+                    <h2 class="dash-screen-title kgc-header__title" tabindex="-1">Ассистенты</h2>
+                </header>
                 <div class="section-label">Роли</div>
                 <div class="links-list">
                     <button type="button" class="link-btn" data-role-open="teacher">
@@ -182,10 +186,10 @@
 
             <!-- Экран 2: Инструменты выбранной роли (сетка 4 в ряд) -->
             <div id="dashScreenRole" class="dash-screen" hidden>
-                <div class="dash-topbar">
-                    <button type="button" id="roleBackBtn" class="icon-btn-sm" title="Назад" aria-label="Назад">←</button>
-                    <h2 id="roleScreenTitle" class="dash-screen-title">Учитель</h2>
-                </div>
+                <header class="dash-topbar kgc-header">
+                    <button type="button" id="roleBackBtn" class="kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">←</button>
+                    <h2 id="roleScreenTitle" class="dash-screen-title kgc-header__title" tabindex="-1">Учитель</h2>
+                </header>
                 <div id="roleFavoritesBlock" class="role-favorites-block" hidden>
                     <div class="section-label">Избранное</div>
                     <div id="roleFavoritesGrid" class="shortcut-grid"></div>
@@ -200,10 +204,10 @@
 
             <!-- Экран 3: Отчёты (сетка до 8 отчётов, 4 в ряд) -->
             <div id="dashScreenReports" class="dash-screen" hidden>
-                <div class="dash-topbar">
-                    <button type="button" id="reportsBackBtn" class="icon-btn-sm" title="Назад" aria-label="Назад">←</button>
-                    <h2 class="dash-screen-title">Отчёты</h2>
-                </div>
+                <header class="dash-topbar kgc-header">
+                    <button type="button" id="reportsBackBtn" class="kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">←</button>
+                    <h2 class="dash-screen-title kgc-header__title" tabindex="-1">Отчёты</h2>
+                </header>
                 <div id="reportsGrid" class="links-list reports-list"></div>
                 <div id="reportsEmptyState" class="empty-state" hidden>
                     <strong>Отчётов пока нет</strong>

@@ -1,0 +1,22 @@
+/* Dark palette. No component rules. */
+.kgc[data-theme="dark"] {
+    color-scheme: dark;
+    --kgc-bg: #031830;
+    --kgc-surface: #0a2943;
+    --kgc-primary: #83bdf9;
+    --kgc-primary-hover: #a8d2ff;
+    --kgc-primary-soft: rgba(131, 189, 249, .18);
+    --kgc-secondary-hover: rgba(131, 189, 249, .28);
+    --kgc-on-primary: #031830;
+    --kgc-success: #6ee7a8;
+    --kgc-danger: #f28b82;
+    --kgc-danger-soft: rgba(242, 139, 130, .16);
+    --kgc-danger-hover: rgba(242, 139, 130, .26);
+    --kgc-warning: #fbbf24;
+    --kgc-text: #ede3e4;
+    --kgc-muted: #a4b2ba;
+    --kgc-border: #576e7d;
+    --kgc-track: #072038;
+    --kgc-divider: #153652;
+    --kgc-shadow-color: transparent;
+}

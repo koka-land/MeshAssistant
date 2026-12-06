@@ -1,0 +1,81 @@
+/* Layout primitives: logical spacing, intrinsic sizing, no theme-specific rules. */
+.kgc-stack,
+.kgc-row,
+.kgc-grid {
+    min-width: 0;
+    --kgc-layout-gap: var(--kgc-space-3);
+    gap: var(--kgc-layout-gap);
+}
+.kgc-stack {
+    display: flex;
+    flex-direction: column;
+}
+.kgc-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.kgc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kgc-grid-min)), 1fr));
+    align-items: start;
+}
+.kgc-grid--stretch { align-items: stretch; }
+.kgc-row--between { justify-content: space-between; }
+.kgc-row--end { justify-content: flex-end; }
+.kgc-row--start { align-items: flex-start; }
+.kgc-grow { flex: 1 1 0; min-width: 0; }
+/* Gap modifiers apply to the container, not its nested layouts. */
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-1 { --kgc-layout-gap: var(--kgc-space-1); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-2 { --kgc-layout-gap: var(--kgc-space-2); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-3 { --kgc-layout-gap: var(--kgc-space-3); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-4 { --kgc-layout-gap: var(--kgc-space-4); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-5 { --kgc-layout-gap: var(--kgc-space-5); }
+:is(.kgc-stack, .kgc-row, .kgc-grid).kgc-gap-6 { --kgc-layout-gap: var(--kgc-space-6); }
+
+/* Preserve the title start even when the navigation or action slot is empty. */
+.kgc-header {
+    display: grid;
+    grid-template-columns: var(--kgc-header-nav-size) minmax(0, 1fr) auto;
+    grid-template-rows: minmax(var(--kgc-header-nav-size), auto);
+    grid-template-areas: "nav title actions";
+    align-items: start;
+    gap: var(--kgc-header-gap);
+    min-inline-size: 0;
+}
+.kgc-header__nav {
+    grid-area: nav;
+    inline-size: var(--kgc-header-nav-size);
+    block-size: var(--kgc-header-nav-size);
+}
+.kgc-header__nav > svg {
+    inline-size: var(--kgc-header-icon-size);
+    block-size: var(--kgc-header-icon-size);
+}
+.kgc-header__title {
+    grid-area: title;
+    align-self: start;
+    min-inline-size: 0;
+    padding-block-start: max(0px, calc((var(--kgc-header-nav-size) - 1lh) / 2));
+    overflow-wrap: anywhere;
+}
+.kgc-header__title[tabindex="-1"]:focus-visible {
+    outline: var(--kgc-focus-w) solid var(--kgc-primary);
+    outline-offset: var(--kgc-focus-offset);
+    border-radius: var(--kgc-radius-sm);
+}
+.kgc-header__actions {
+    grid-area: actions;
+    justify-self: end;
+}
+
+/* Cards share the title/actions slots and need no navigation column. */
+.kgc-header--card {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-rows: auto;
+    grid-template-areas: "title actions";
+    column-gap: 0;
+}
+.kgc-header--card > .kgc-header__title { padding-block-start: 0; }
+.kgc-header--card > .kgc-header__actions { margin-inline-start: var(--kgc-header-gap); }
+.kgc-header--card > .kgc-header__actions.kgc-badge { white-space: nowrap; }

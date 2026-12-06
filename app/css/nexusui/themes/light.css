@@ -1,0 +1,23 @@
+/* Default palette: also the fallback for an omitted or unknown theme. */
+.kgc {
+    color-scheme: light;
+    --kgc-bg: #faf7f2;
+    --kgc-backdrop: rgba(0, 0, 0, .42);
+    --kgc-surface: #fff;
+    --kgc-primary: #3f5c7a;
+    --kgc-primary-hover: #2f465e;
+    --kgc-primary-soft: rgba(63, 92, 122, .12);
+    --kgc-secondary-hover: rgba(63, 92, 122, .2);
+    --kgc-on-primary: #fff;
+    --kgc-success: #1e7e46;
+    --kgc-danger: #c93b2b;
+    --kgc-danger-soft: rgba(201, 59, 43, .12);
+    --kgc-danger-hover: rgba(201, 59, 43, .2);
+    --kgc-warning: #a16207;
+    --kgc-text: #1f2428;
+    --kgc-muted: #687078;
+    --kgc-border: #e2dcd2;
+    --kgc-track: #efeae1;
+    --kgc-divider: #f3efe8;
+    --kgc-shadow-color: rgba(31, 36, 40, .05);
+}

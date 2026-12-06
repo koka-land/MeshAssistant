@@ -1,0 +1,76 @@
+/* NexusUI subset from NUI-002, bridged to existing side-panel components. */
+@import url("tokens.css");
+@import url("themes/light.css");
+@import url("themes/mesh.css");
+@import url("themes/dark.css");
+@import url("buttons.css");
+@import url("layout.css");
+
+:root.kgc {
+    --radius-lg: var(--kgc-radius-lg);
+    --radius-md: var(--kgc-radius-md);
+    --radius-sm: var(--kgc-radius-sm);
+    --radius-pill: var(--kgc-radius-pill);
+    --space-1: var(--kgc-space-1);
+    --space-2: var(--kgc-space-2);
+    --space-3: var(--kgc-space-3);
+    --space-4: var(--kgc-space-4);
+    --fs-xs: var(--kgc-fs-xs);
+    --fs-sm: var(--kgc-fs-sm);
+    --fs-md: var(--kgc-fs-md);
+    --fs-lg: var(--kgc-fs-lg);
+    --control-h: var(--kgc-control-h);
+    --icon-btn-sm: var(--kgc-icon-btn-sm);
+    --border-w: var(--kgc-border-w);
+    --border-w-thin: var(--kgc-border-w-thin);
+    --tr-fast: var(--kgc-tr-fast);
+    --tr-base: var(--kgc-tr-base);
+    --bg: var(--kgc-bg);
+    --surface: var(--kgc-surface);
+    --primary: var(--kgc-primary);
+    --primary-hover: var(--kgc-primary-hover);
+    --primary-soft: var(--kgc-primary-soft);
+    --on-primary: var(--kgc-on-primary);
+    --secondary-hover: var(--kgc-secondary-hover);
+    --success: var(--kgc-success);
+    --danger: var(--kgc-danger);
+    --danger-soft: var(--kgc-danger-soft);
+    --danger-hover: var(--kgc-danger-hover);
+    --text: var(--kgc-text);
+    --muted: var(--kgc-muted);
+    --border: var(--kgc-border);
+    --tabs-bg: var(--kgc-track);
+    --divider: var(--kgc-divider);
+    --shadow: var(--kgc-shadow);
+}
+.kgc[data-theme="dark"] { --tab-active-shadow: none; }
+
+.dash-topbar.kgc-header {
+    grid-template-columns: var(--kgc-header-nav-size) minmax(0, 1fr) auto;
+    margin: 0 0 var(--space-4);
+    padding: var(--space-2);
+    background: var(--surface);
+    color: var(--text);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: none;
+}
+.dash-screen-title.kgc-header__title {
+    color: inherit;
+    font-size: var(--kgc-fs-screen);
+    letter-spacing: normal;
+    text-align: start;
+    text-transform: none;
+    white-space: normal;
+    overflow: visible;
+}
+#dashboardRoot[data-nexus-navigation] .dash-screen:not([hidden]) {
+    animation: nexus-screen-in var(--kgc-motion-screen) var(--kgc-motion-screen-ease);
+}
+#dashScreenHome { --nexus-screen-offset: calc(-1 * var(--kgc-motion-enter)); }
+@keyframes nexus-screen-in {
+    from { opacity: 0; translate: var(--nexus-screen-offset, var(--kgc-motion-enter)) 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #dashboardRoot[data-nexus-navigation] .dash-screen:not([hidden]) { animation: none; }
+}
