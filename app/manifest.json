@@ -51,6 +51,7 @@
         "js/assistants/skills.js",
         "js/assistants/metrics.js",
         "js/assistants/lessons.js",
+        "js/assistants/no-homework-read.js",
         "content.js"
       ],
       "run_at": "document_idle"
