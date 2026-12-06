@@ -136,11 +136,16 @@
     max-width: 100%;
     width: var(--kgc-stepper-width);
 }
-.kgc-stepper .kgc-input {
+.kgc-stepper .kgc-input[type="number"] {
+    appearance: textfield;
     flex: 1 1 0;
     text-align: center;
     font-variant-numeric: tabular-nums;
     padding-inline: var(--kgc-space-1);
+}
+.kgc-stepper .kgc-input[type="number"]::-webkit-inner-spin-button,
+.kgc-stepper .kgc-input[type="number"]::-webkit-outer-spin-button {
+    display: none;
 }
 .kgc-fieldset {
     box-sizing: border-box;
