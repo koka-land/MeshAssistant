@@ -92,6 +92,7 @@ const MOS_LIB_ORIGIN = "https://uchebnik.mos.ru";
 
 const CONTENT_SCRIPT_FILES = [
     "js/subject-context.js",
+    "js/settings.js",
     "js/content-core.js",
     "js/teacher-metrics.js",
     "js/journal-static.js",

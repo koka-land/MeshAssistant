@@ -1,11 +1,6 @@
-const DEFAULT_SETTINGS = {
-    themeMode: "mesh",
-    fontScaleStep: 0,
-    highThreshold: 4.5,
-    midThreshold: 3.5,
-    lowThreshold: 2.5,
-    absenceRatio: 0.5
-};
+const { defaults: DEFAULT_SETTINGS } = globalThis.MeshSettings;
+let settingsBaseline = null;
+let settingsWritePending = false;
 
 const notClassJournalHint = document.getElementById("notClassJournalHint");
 const assistantsSectionLabel = document.getElementById("assistantsSectionLabel");
@@ -552,8 +547,7 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
 });
 
 async function loadSettingsUI() {
-    const data = await chrome.storage.local.get({ settings: DEFAULT_SETTINGS });
-    const s = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    const s = await globalThis.MeshSettings.read();
 
     applyThemeMode(s.themeMode ?? "mesh");
     applyFontScaleStep(s.fontScaleStep ?? 0);
@@ -563,6 +557,7 @@ async function loadSettingsUI() {
     document.getElementById("absenceThreshold").value = Math.round((s.absenceRatio ?? 0.5) * 100);
 
     document.querySelectorAll(".stepper-box").forEach(syncStepperButtons);
+    settingsBaseline = readSettingsUI();
 }
 
 // Скрываем секции до мгновенной проверки URL активной вкладки, чтобы не было мигания
@@ -572,7 +567,10 @@ if (homeroomSectionLabel) homeroomSectionLabel.style.display = "none";
 if (homeroomAccordion) homeroomAccordion.style.display = "none";
 if (notClassJournalHint) notClassJournalHint.style.display = "none";
 
-loadSettingsUI();
+loadSettingsUI().catch(() => {
+    const status = document.getElementById("saveStatus");
+    if (status) status.textContent = "Не удалось загрузить настройки";
+});
 refreshSchoolRulesUI();
 refreshLastReportLink();
 
@@ -583,7 +581,7 @@ getActiveTabInfo().then(({ url }) => {
     }
 });
 
-document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+function readSettingsUI() {
     const themeMode = document.querySelector('input[name="themeMode"]:checked')?.value || "mesh";
     const fontScaleStep = Math.max(-2, Math.min(2, parseInt(fontScaleSlider.value, 10) || 0));
     const highThreshold = parseFloat(document.getElementById("highThreshold").value) || 4.5;
@@ -591,33 +589,53 @@ document.getElementById("saveSettingsBtn")?.addEventListener("click", async () =
     const lowThreshold = parseFloat(document.getElementById("lowThreshold").value) || 2.5;
     const absencePct = Math.min(95, Math.max(10, parseFloat(document.getElementById("absenceThreshold").value) || 50));
 
-    const settings = {
+    return globalThis.MeshSettings.normalize({
         themeMode,
         fontScaleStep,
         highThreshold,
         midThreshold,
         lowThreshold,
         absenceRatio: absencePct / 100
-    };
+    });
+}
 
-    await chrome.storage.local.set({ settings });
-
+document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+    if (settingsWritePending || !settingsBaseline) return;
+    const settings = readSettingsUI();
     const statusEl = document.getElementById("saveStatus");
-    if (statusEl) {
-        statusEl.textContent = "Настройки сохранены";
-        setTimeout(() => { statusEl.textContent = ""; }, 2000);
+    settingsWritePending = true;
+    try {
+        await globalThis.MeshSettings.updatePanel(settings, settingsBaseline);
+        settingsBaseline = settings;
+        if (statusEl) {
+            statusEl.textContent = "Настройки сохранены";
+            setTimeout(() => { statusEl.textContent = ""; }, 2000);
+        }
+    } catch {
+        if (statusEl) statusEl.textContent = "Не удалось сохранить настройки";
+    } finally {
+        settingsWritePending = false;
     }
 });
 
 document.getElementById("resetSettingsBtn")?.addEventListener("click", async () => {
-    await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
-    await loadSettingsUI();
+    if (settingsWritePending) return;
+    const statusEl = document.getElementById("saveStatus");
+    settingsWritePending = true;
+    try {
+        await globalThis.MeshSettings.updatePanel(DEFAULT_SETTINGS);
+        await loadSettingsUI();
+    } catch {
+        if (statusEl) statusEl.textContent = "Не удалось сбросить настройки";
+        return;
+    } finally {
+        settingsWritePending = false;
+    }
     setAccordionOpen(themeAccordionBtn, themeAccordionBody, false);
     setAccordionOpen(fontAccordionBtn, fontAccordionBody, false);
     setAccordionOpen(thresholdsAccordionBtn, thresholdsAccordionBody, false);
     setAccordionOpen(schoolRulesAccordionBtn, schoolRulesAccordionBody, false);
 
-    const statusEl = document.getElementById("saveStatus");
     if (statusEl) {
         statusEl.textContent = "Сброшено по умолчанию";
         setTimeout(() => { statusEl.textContent = ""; }, 2000);

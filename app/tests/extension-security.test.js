@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const privateMarker = "synthetic-private-api-detail";
 const profile = id => "aupd_token=synthetic-token-" + id + "; profile_id=" + id + "; aid=15";
-const scripts = ["js/subject-context.js", "js/content-core.js", "js/assistants/skills.js", "content.js"];
+const scripts = ["js/subject-context.js", "js/settings.js", "js/content-core.js", "js/assistants/skills.js", "content.js"];
 const response = data => ({ ok: true, json: async () => data });
 const student = {
     id: 33, person_id: 44, short_name: "Synthetic learner", school_id: 77,

@@ -8,13 +8,7 @@
 
     const delay = ms => new Promise(res => setTimeout(res, ms));
 
-    const DEFAULT_SETTINGS = {
-        autoOpenJournalPanel: true,
-        highThreshold: 4.5,
-        midThreshold: 3.5,
-        lowThreshold: 2.5,
-        absenceRatio: 0.5
-    };
+    const DEFAULT_SETTINGS = globalThis.MeshSettings.defaults;
 
     // --- Определение темы МЭШ ---
 
@@ -148,8 +142,7 @@
     async function getSettings() {
         try {
             if (!chrome?.storage?.local) return { ...DEFAULT_SETTINGS };
-            const data = await chrome.storage.local.get({ settings: DEFAULT_SETTINGS });
-            return { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+            return await globalThis.MeshSettings.read();
         } catch {
             return { ...DEFAULT_SETTINGS };
         }

@@ -16,6 +16,9 @@ const manifest=JSON.parse(read("manifest.json"));
 const scripts=manifest.content_scripts.flatMap(entry=>entry.js||[]);
 assert.ok(scripts.includes("js/subject-context.js"));
 assert.ok(scripts.includes("js/content-core.js"));
+assert.ok(scripts.includes("js/settings.js") && scripts.indexOf("js/settings.js") < scripts.indexOf("js/content-core.js"));
+const injected = read("background.js").match(/const CONTENT_SCRIPT_FILES = \[([\s\S]*?)\];/)[1];
+assert.deepEqual([...injected.matchAll(/"([^"]+)"/g)].map(match => match[1]), scripts);
 assert.ok(scripts.indexOf("js/subject-context.js")<scripts.indexOf("js/content-core.js"));
 assert.ok(scripts.indexOf("js/subject-context.js")<scripts.indexOf("js/assistants/lessons.js"));
 assert.match(read("background.js"),/^importScripts\("js\/subject-context\.js"\);/);
@@ -65,7 +68,7 @@ const content=vm.createContext({
         }};
     }
 });
-for(const name of ["js/subject-context.js","js/content-core.js","js/assistants/lessons.js"]){
+for(const name of ["js/subject-context.js","js/settings.js","js/content-core.js","js/assistants/lessons.js"]){
     vm.runInContext(read(name),content,{filename:name});
 }
 const api=content.window.MeshLessons;

@@ -95,6 +95,7 @@ async function integrationTests() {
         }
     });
     vm.runInContext(load("js/subject-context.js"), env, {filename:"subject-context.js"});
+    vm.runInContext(load("js/settings.js"), env, {filename:"settings.js"});
     vm.runInContext(load("js/content-core.js"), env, {filename:"content-core.js"});
     vm.runInContext(load("js/assistants/lessons.js"), env, {filename:"lessons.js"});
     const core = env.window.MeshCore;

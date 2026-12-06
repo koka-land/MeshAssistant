@@ -428,10 +428,8 @@ async function loadReportHistory() {
 
 async function init() {
     const prefs = await chrome.storage.local.get(["settings", "reportStyle"]);
-    const themeMode = prefs.settings?.themeMode;
-    if (themeMode && themeMode !== "auto") {
-        document.documentElement.setAttribute("data-theme", themeMode);
-    }
+    const { themeMode } = globalThis.MeshSettings.normalize(prefs.settings);
+    document.documentElement.setAttribute("data-theme", themeMode);
 
     applyReportStyle(prefs.reportStyle || "calm");
     loadReportHistory();
