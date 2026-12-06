@@ -305,9 +305,10 @@
                     <span>Пройти все оставшиеся уроки за день</span>
                 </label>
                 <label class="check-row">
-                    <input type="checkbox" id="lessonsAutoAttach">
-                    <span>Подбирать сценарий, если его нет</span>
+                    <input type="checkbox" id="lessonsAutoAttach" aria-describedby="lessonsAutoAttachHint">
+                    <span>Искать сценарий в КТП, если он не прикреплён</span>
                 </label>
+                <p id="lessonsAutoAttachHint" class="settings-note">Подходят только подтверждённые сценарии текущего урока. Поиск по Библиотеке МЭШ недоступен. Урок без подтверждённого сценария пропускается.</p>
             </div>
 
             <div class="actions">
