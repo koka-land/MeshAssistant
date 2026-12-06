@@ -99,6 +99,7 @@ const CONTENT_SCRIPT_FILES = [
     "js/assistants/skills.js",
     "js/assistants/metrics.js",
     "js/assistants/lessons.js",
+    "js/assistants/no-homework-read.js",
     "content.js"
 ];
 
@@ -2962,7 +2963,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const schedule = payload.action === "fetch_today_schedule";
             const skillsClasses = payload.action === "fetch_skills_classes";
             const startSkills = payload.action === "start";
-            const profileBound = schedule || skillsClasses || startSkills;
+            const homeworkRead = payload.action === "preview_no_homework";
+            const profileBound = schedule || skillsClasses || startSkills || homeworkRead;
             const scheduleRevision = schedule ? scheduleWindowRevisions.get(msg.windowId) : undefined;
             const tab = await findSchoolMosTab(msg.windowId, {
                 requireWindow: profileBound || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
@@ -3005,13 +3007,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 return;
             }
 
-            if (schedule || skillsClasses) {
+            if (schedule || skillsClasses || homeworkRead) {
                 const selected = await findSchoolMosTab(msg.windowId, { requireWindow: true });
                 if (selected?.id !== tab.id || selected.url !== tab.url) {
                     throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                 }
                 await assertLessonTabContext(initiating);
-                if (skillsClasses && attempt.res?.ok) {
+                if ((skillsClasses || homeworkRead) && attempt.res?.ok) {
                     requireInitiatingProfile(attempt.res.profileContext, initiating.owner);
                 }
                 if (schedule && scheduleRevision !== scheduleWindowRevisions.get(msg.windowId)) {
