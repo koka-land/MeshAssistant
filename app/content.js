@@ -206,6 +206,35 @@
             return true;
         }
 
+        if (action === "preview_no_homework") {
+            if (window.meshNoHomeworkReadPending) {
+                sendResponse?.({ ok: false, code: "BUSY" });
+                return false;
+            }
+            window.meshNoHomeworkReadPending = true;
+            (async () => {
+                const context = captureApiContext();
+                requireApiProfile(data.profileContext, context);
+                const today = globalThis.MeshSubjectContext.getMoscowScheduleTime(Date.now()).date;
+                const guard = () => {
+                    assertApiContext(context);
+                    if (globalThis.MeshSubjectContext.getMoscowScheduleTime(Date.now()).date !== today) {
+                        throw Object.assign(new Error("CONTEXT_CHANGED"), { code: "CONTEXT_CHANGED" });
+                    }
+                };
+                const preview = await window.MeshNoHomeworkRead.readPreview({
+                    profileContext: context.profileContext, today, guard,
+                    read: url => window.MeshCore.apiFetch(url, { method: "GET" }, context)
+                });
+                guard();
+                sendResponse?.({ ok: true, profileContext: context.profileContext, preview });
+            })().catch(err => sendResponse?.({
+                ok: false, code: err?.code || "READ_FAILED",
+                ...(err?.code === "API_HTTP_ERROR" && Number.isInteger(err.status) && { status: err.status })
+            })).finally(() => { window.meshNoHomeworkReadPending = false; });
+            return true;
+        }
+
         if (action === "fetch_skills_classes") {
             if (!window.MeshAssistants?.skills?.fetchTeacherClasses) {
                 sendResponse?.({ ok: false, error: "Модуль умений не загружен. Обновите страницу МЭШ." });
