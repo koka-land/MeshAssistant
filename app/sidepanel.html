@@ -127,6 +127,7 @@
                 <button type="button" class="btn btn-secondary empty-state-btn" data-open-guide>
                     Путеводитель по ассистентам
                 </button>
+                <button type="button" class="kgc-btn kgc-btn--outline kgc-btn--block" id="openNoHomeworkDemoBtn">Без ДЗ — офлайн-приёмка</button>
             </div>
 
             <div class="section-label">Полезные ссылки</div>
@@ -225,6 +226,41 @@
         <!-- Скрытое хранилище живых карточек ассистентов (монтируются в модалку по клику) -->
         <div id="assistantsStaging" class="assistants-staging" aria-hidden="true">
             <div id="assistantsSectionLabel" style="display:none;"></div>
+            <section id="noHomeworkPanel" class="kgc-stack" aria-label="Без домашнего задания">
+                <p class="settings-note">Проверка и запись в МЭШ недоступны до подтверждения контракта расписания и ДЗ.</p>
+                <button type="button" class="kgc-btn kgc-btn--outline" data-hw-demo>Открыть офлайн-демо</button>
+                <div data-hw-controls hidden>
+                    <div class="kgc-stack">
+                        <p class="settings-note">Синтетическое расписание. Текущий день и отменённые уроки исключены. Изменения происходят только в памяти демо.</p>
+                        <fieldset class="card kgc-stack">
+                            <legend>Опубликованный период и группы (демо)</legend>
+                            <label class="kgc-row kgc-row--between">Начало <input type="date" data-hw-from></label>
+                            <label class="kgc-row kgc-row--between">Конец <input type="date" data-hw-through></label>
+                            <label class="check-row"><input type="checkbox" data-hw-all checked> Все группы</label>
+                            <div class="kgc-stack" data-hw-groups></div>
+                        </fieldset>
+                        <div class="kgc-row">
+                            <button type="button" class="kgc-btn kgc-btn--primary" data-hw-check>Проверить</button>
+                            <button type="button" class="kgc-btn kgc-btn--outline" data-hw-stop disabled>Остановить</button>
+                        </div>
+                        <p data-hw-summary role="status"></p>
+                        <div data-hw-confirmation hidden>
+                            <label class="check-row">
+                                <input type="checkbox" data-hw-confirm> Подтверждаю отметки «Без ДЗ» в офлайн-демо
+                            </label>
+                            <button type="button" class="kgc-btn kgc-btn--outline" data-hw-apply disabled>Имитировать применение</button>
+                        </div>
+                        <div data-hw-progress-wrap hidden>
+                            <label for="noHomeworkProgress">Прогресс (демо)</label>
+                            <progress id="noHomeworkProgress" value="0" max="1"></progress>
+                        </div>
+                        <section data-hw-report-wrap hidden aria-label="Отчёт последней имитации">
+                            <h3>Отчёт последней имитации</h3>
+                            <p data-hw-report role="status"></p>
+                        </section>
+                    </div>
+                </div>
+            </section>
             <div id="assistantsAccordion" style="display:none;">
             <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
                 <div class="card">
@@ -765,6 +801,8 @@
     <script src="js/assistants/metrics.js"></script>
     <script src="js/metrics-ui.js"></script>
     <script src="js/subject-context.js"></script>
+    <script src="js/assistants/no-homework.js"></script>
+    <script src="js/no-homework-ui.js"></script>
     <script src="js/lessons-ui.js"></script>
     <script src="js/settings.js"></script>
     <script src="sidepanel.js"></script>

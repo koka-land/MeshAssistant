@@ -946,6 +946,7 @@ function scheduleStoppedStatusRemoval(assistantId, delayMs = 2000) {
 }
 
 function getAssistantDisplayName(assistantId) {
+    if (assistantId === "no-homework") return "Без ДЗ";
     if (assistantId === "lessons") return "Запуск уроков";
     if (assistantId === "metrics") return "Показатели эффективности";
     return "Учебные умения";
@@ -1065,6 +1066,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
+        globalThis.MeshNoHomeworkUI?.reset();
         invalidateSkillsClasses();
         reportsRequest += 1;
         reportsViewProfile = null;
@@ -1257,7 +1259,8 @@ const ROLE_CONFIG = {
         tools: [
             { id: "skills", label: "Учебные умения", modalTitle: "Учебные умения" },
             { id: "lessons", label: "Запуск уроков", modalTitle: "Запуск уроков" },
-            { id: "metrics", label: "Показатели эффективности", modalTitle: "Показатели эффективности" }
+            { id: "metrics", label: "Показатели эффективности", modalTitle: "Показатели эффективности" },
+            { id: "no-homework", label: "Без ДЗ", modalTitle: "Без ДЗ" }
         ]
     },
     homeroom: {
@@ -1275,6 +1278,9 @@ const ROLE_CONFIG = {
 };
 
 function getAssistantIconSvg(assistantId, size = 22) {
+    if (assistantId === "no-homework") {
+        return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 12h8"/></svg>`;
+    }
     if (assistantId === "lessons") {
         return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     }
@@ -1340,7 +1346,8 @@ function isAssistantFavorite(assistantId) {
 function syncModalFavoriteButton(assistantId = activeModalAssistantId) {
     if (!favoriteAssistantModalBtn) return;
     const isFav = isAssistantFavorite(assistantId);
-    favoriteAssistantModalBtn.disabled = !assistantId;
+    favoriteAssistantModalBtn.hidden = assistantId === "no-homework";
+    favoriteAssistantModalBtn.disabled = !assistantId || assistantId === "no-homework";
     favoriteAssistantModalBtn.classList.toggle("is-favorite", isFav);
     favoriteAssistantModalBtn.setAttribute("aria-pressed", String(isFav));
     favoriteAssistantModalBtn.textContent = isFav ? "★" : "☆";
@@ -1382,7 +1389,7 @@ async function toggleFavoriteAssistant(assistantId) {
 }
 
 favoriteAssistantModalBtn?.addEventListener("click", () => {
-    if (activeModalAssistantId) {
+    if (activeModalAssistantId && activeModalAssistantId !== "no-homework") {
         toggleFavoriteAssistant(activeModalAssistantId);
     }
 });
@@ -1483,6 +1490,7 @@ function openRoleScreen(roleId) {
 }
 
 function getAssistantModalNode(assistantId) {
+    if (assistantId === "no-homework") return document.getElementById("noHomeworkPanel");
     if (assistantId === "skills") return skillsCard?.element || null;
     if (assistantId === "lessons") return lessonsCard?.element || null;
     if (assistantId === "metrics") return document.getElementById("metricsDashboardSection");
@@ -1494,6 +1502,7 @@ function openAssistantModal(assistantId) {
 
     // Если уже открыто другое окно — вернём его узел на место
     if (activeModalNode && assistantsAccordion) {
+        if (activeModalAssistantId === "no-homework") globalThis.MeshNoHomeworkUI?.reset();
         assistantsAccordion.appendChild(activeModalNode);
         activeModalNode = null;
         activeModalAssistantId = null;
@@ -1551,6 +1560,7 @@ function openAssistantModal(assistantId) {
 }
 
 function restoreModalNodeToStaging() {
+    if (activeModalAssistantId === "no-homework") globalThis.MeshNoHomeworkUI?.reset();
     if (activeModalNode && assistantsAccordion) {
         assistantsAccordion.appendChild(activeModalNode);
     }
@@ -1587,7 +1597,9 @@ refreshAssistantModalBtn?.addEventListener("click", () => {
 });
 
 closeAssistantModalBtn?.addEventListener("click", closeAssistantModal);
-assistantModal?.addEventListener("close", restoreModalNodeToStaging);
+assistantModal?.addEventListener("close", () => {
+    if (!assistantModal.open) restoreModalNodeToStaging();
+});
 assistantModal?.addEventListener("click", (e) => {
     if (e.target === assistantModal) {
         closeAssistantModal();
@@ -1600,6 +1612,7 @@ document.querySelectorAll("[data-role-open]").forEach(btn => {
         openRoleScreen(btn.dataset.roleOpen);
     });
 });
+document.getElementById("openNoHomeworkDemoBtn")?.addEventListener("click", () => openAssistantModal("no-homework"));
 
 document.getElementById("roleBackBtn")?.addEventListener("click", () => {
     showDashScreen("home");
