@@ -75,21 +75,4 @@
     #dashboardRoot[data-nexus-navigation] .dash-screen:not([hidden]) { animation: none; }
 }
 
-#noHomeworkPanel input[type="date"] {
-    max-inline-size: 100%;
-    min-block-size: var(--control-h);
-    padding-inline: var(--space-2);
-    background: var(--surface);
-    color: var(--text);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius-md);
-}
-#noHomeworkPanel input[type="date"]:focus-visible {
-    outline: var(--kgc-focus-w) solid var(--primary);
-    outline-offset: var(--kgc-focus-offset);
-}
-#noHomeworkProgress {
-    display: block;
-    inline-size: 100%;
-    accent-color: var(--primary);
-}
+#noHomeworkPanel > .assistant-card > .assistant-card-header { display: none; }
