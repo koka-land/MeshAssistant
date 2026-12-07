@@ -226,31 +226,14 @@
         <div id="assistantsStaging" class="assistants-staging" aria-hidden="true">
             <div id="assistantsSectionLabel" style="display:none;"></div>
             <section id="noHomeworkPanel" class="kgc-stack" aria-label="Без домашнего задания">
-                <p class="settings-note">Проверка журнала — только чтение. Запись в МЭШ отключена.</p>
+                <p class="settings-note" data-hw-note>Будущие уроки без ДЗ. Существующие задания не изменяются. Запись пока отключена.</p>
+                <fieldset class="card kgc-stack" data-hw-controls hidden>
+                    <legend>Группы</legend>
+                    <p class="settings-note">Период: <span data-hw-period>Определяется по расписанию</span></p>
+                    <label class="check-row"><input type="checkbox" data-hw-all checked> Все группы</label>
+                    <div class="kgc-stack" data-hw-groups></div>
+                </fieldset>
                 <button type="button" class="kgc-btn kgc-btn--primary" data-hw-live>Проверить журнал</button>
-                <button type="button" class="kgc-btn kgc-btn--outline" data-hw-demo>Открыть офлайн-демо</button>
-                <div data-hw-controls hidden>
-                    <div class="kgc-stack">
-                        <p class="settings-note" data-hw-note>Синтетическое расписание. Изменения только в памяти демо.</p>
-                        <fieldset class="card kgc-stack">
-                            <legend>Группы</legend>
-                            <p class="settings-note">Период: <span data-hw-period></span></p>
-                            <label class="check-row"><input type="checkbox" data-hw-all checked> Все группы</label>
-                            <div class="kgc-stack" data-hw-groups></div>
-                        </fieldset>
-                        <div class="kgc-row">
-                            <button type="button" class="kgc-btn kgc-btn--primary" data-hw-check>Проверить</button>
-                        </div>
-                        <p data-hw-summary role="status"></p>
-                        <div class="card kgc-stack" data-hw-gaps hidden></div>
-                        <div data-hw-confirmation hidden>
-                            <label class="check-row">
-                                <input type="checkbox" data-hw-confirm> Подтверждаю отметки «Без ДЗ» в офлайн-демо
-                            </label>
-                            <button type="button" class="kgc-btn kgc-btn--outline" data-hw-apply disabled>Имитировать применение</button>
-                        </div>
-                    </div>
-                </div>
             </section>
             <div id="assistantsAccordion" style="display:none;">
             <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
