@@ -1061,7 +1061,7 @@ function normalizeReportRecord(raw, fallbackIndex = 0) {
 }
 
 function reportOwner(context) {
-    return { profileId: context.profileId, storeId: context.storeId, academicYearId: context.academicYearId };
+    return { profileId: context.profileId, storeId: context.storeId };
 }
 
 function ownsReport(report, owner) {
@@ -2408,7 +2408,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     return;
                 }
                 const context = await readReportsContext(action, msg, sender);
-                const owner = reportOwner(context.owner);
+                const owner = { ...reportOwner(context.owner), academicYearId: context.owner.academicYearId };
                 const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext(context.owner);
                 const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
                 const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
@@ -2511,7 +2511,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     // R-036: сохраняем только разрешённые поля отчёта (allowlist)
                     const entry = {
                         id: generateReportId(),
-                        owner,
+                        owner: reportOwner(context.owner),
                         assistantId,
                         assistant: typeof raw.assistant === "string" && raw.assistant.trim() ? raw.assistant.trim() : assistantId,
                         createdAt: typeof raw.createdAt === "string" && raw.createdAt.trim() ? raw.createdAt : new Date().toISOString(),
