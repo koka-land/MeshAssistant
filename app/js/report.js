@@ -64,6 +64,8 @@ function isLessonsReport(report) {
     return Boolean(report && (report.assistantId === "lessons" || Array.isArray(report.lessons)));
 }
 
+function isHomeworkReport(report) { return report?.assistantId === "no-homework"; }
+
 function getAssistantTitle(report) {
     if (!report) return "";
     if (report.assistant) return report.assistant;
@@ -168,6 +170,9 @@ function renderHistorySelect() {
         if (isLessonsReport(r)) {
             const st = getLessonsSummary(r);
             suffix = st.total ? ` · тайм. ${st.timerCompleted}/${st.total}` : "";
+        } else if (isHomeworkReport(r)) {
+            const h = r.homework;
+            suffix = h?.mode === "apply" ? ` · проставлено ${h.totals.applied}` : ` · пропусков ${h?.totals?.candidates ?? 0}`;
         } else {
             const disputedCount = r.summary?.disputed ?? 0;
             const disputedWord = pluralizeRu(disputedCount, "спорный", "спорных", "спорных");
@@ -185,7 +190,7 @@ function renderHistorySelect() {
 
 function renderClassFilter() {
     const select = document.getElementById("classFilter");
-    const source = isLessonsReport(currentReport)
+    const source = isHomeworkReport(currentReport) ? (currentReport.homework?.rows || []).map(row => ({className: row.group})) : isLessonsReport(currentReport)
         ? (currentReport?.lessons || [])
         : (currentReport?.items || []);
     const classes = [...new Set(source.map(i => i.className || "Без названия"))];
@@ -198,7 +203,7 @@ function syncControlsForReportType() {
     const onlyDisputedToggle = document.getElementById("onlyDisputedToggle");
     const disputedChip = onlyDisputedToggle?.closest(".filter-chip") || onlyDisputedToggle?.parentElement;
     if (disputedChip) {
-        disputedChip.hidden = !currentReport || isLessonsReport(currentReport);
+        disputedChip.hidden = !currentReport || isLessonsReport(currentReport) || isHomeworkReport(currentReport);
     }
 }
 
@@ -290,6 +295,31 @@ function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
     `;
 }
 
+function renderHomeworkReport(metaEl, summaryEl, contentEl, selectedGroup) {
+    const h = currentReport.homework;
+    summaryEl.classList.remove("summary-cols-4");
+    if (!h || !h.totals || !Array.isArray(h.rows)) {
+        metaEl.textContent = "Без ДЗ";
+        summaryEl.textContent = "";
+        contentEl.textContent = "Данные отчёта недоступны.";
+        return;
+    }
+    const t = h.totals, date = value => value ? value.split("-").reverse().join(".") : "—";
+    const applying = h.mode === "apply";
+    metaEl.textContent = `Без ДЗ · ${applying ? "Применение" : "Только чтение"} · ${date(h.from)} — ${date(h.through)} · ${formatDate(currentReport.createdAt)}`;
+    const stats = [["Групп",t.groups],["Проверено дат/слотов",t.homework+t.marked+t.candidates+t.blocked],
+        ["ДЗ уже задано",t.homework],["Без ДЗ уже есть",t.marked],
+        [applying ? "Проставлено" : "Возможных пропусков",applying ? t.applied : t.candidates],["Недоступно",t.blocked]];
+    if (applying) stats.push(["Заполнено при перепроверке",t.skipped],["Не подтверждено",t.uncertain],["Не обработано",t.remaining]);
+    summaryEl.innerHTML = stats.map(([label,value]) => `<div class="stat-item"><span class="stat-value">${escapeHtml(value)}</span><span class="stat-label">${escapeHtml(label)}</span></div>`).join("");
+    const labels = { candidate:"Возможный пропуск", blocked:"Недоступно", applied:"Проставлено", skipped:"Уже заполнено", uncertain:"Не подтверждено", remaining:"Не обработано" };
+    const rows = h.rows.filter(row => !selectedGroup || row.group === selectedGroup).sort((a,b) => a.date.localeCompare(b.date) || a.group.localeCompare(b.group,"ru"));
+    const note = [!applying ? "Проверка без записи. Изменения в журнал не внесены." : "", h.code ? "Операция завершена не полностью: " + h.code : "", t.blocked ? "Недоступные записи требуют проверки." : ""].filter(Boolean).join(" ");
+    contentEl.innerHTML = (note ? `<p class="empty-report">${escapeHtml(note)}</p>` : "") +
+        (rows.length ? `<div class="class-table-card"><table class="report-table"><thead><tr><th>Дата</th><th>Группа</th><th>Предмет</th><th>Результат</th></tr></thead><tbody>${rows.map(row => `<tr><td>${escapeHtml(date(row.date))}</td><td>${escapeHtml(row.group)}</td><td>${escapeHtml(row.subject)}</td><td>${escapeHtml(labels[row.status] || "Неизвестно")}</td></tr>`).join("")}</tbody></table></div>` :
+        `<div class="empty-report">${selectedGroup ? "Нет записей для выбранной группы." : h.code || t.blocked || t.uncertain || t.remaining ? "Нет подробных записей." : !t.groups ? "Будущие уроки не найдены." : "Дополнительные отметки не нужны."}</div>`);
+}
+
 function renderReport() {
     const metaEl = document.getElementById("reportMeta");
     const summaryEl = document.getElementById("reportSummary");
@@ -312,6 +342,11 @@ function renderReport() {
         summaryEl.classList.remove("summary-cols-4");
         summaryEl.innerHTML = "";
         contentEl.innerHTML = `<div class="empty-report">Сохранённых отчётов пока нет.</div>`;
+        return;
+    }
+
+    if (isHomeworkReport(currentReport)) {
+        renderHomeworkReport(metaEl, summaryEl, contentEl, selectedClass);
         return;
     }
 
