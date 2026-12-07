@@ -1,4 +1,4 @@
-/* MA-HW-002: read-only preview. No mutation transport. */
+/* MA-HW-003: verified read and guarded application, injected transports. */
 (() => {
     "use strict";
     const { normalizeMa003Id: id, getMoscowScheduleTime } = globalThis.MeshSubjectContext;
@@ -37,12 +37,16 @@
         for (const [k,v] of Object.entries(params)) u.searchParams.set(k, String(v));
         return u.toString();
     }
-    async function readPreview({ profileContext, read, guard, onProgress = () => {}, today = getMoscowScheduleTime(Date.now()).date }) {
+    async function readPreview({ profileContext, read, guard, onProgress = () => {}, today = getMoscowScheduleTime(Date.now()).date, day = null, groupIds = null }) {
         const teacher = id(profileContext?.profileId), year = id(profileContext?.academicYearId);
         if (!teacher || !year) fail("PROFILE_CONTEXT_MISSING");
         date(today);
         // Calendar horizon of the current academic year, not a publication-date assumption.
-        const end = `${Number(today.slice(0,4)) + (Number(today.slice(5,7)) >= 9 ? 1 : 0)}-08-31`;
+        const horizon = `${Number(today.slice(0,4)) + (Number(today.slice(5,7)) >= 9 ? 1 : 0)}-08-31`;
+        if (day !== null && (date(day) <= today || day > horizon)) fail("INVALID_RANGE");
+        const start = day || step(today, 1), end = day || horizon;
+        const selected = groupIds === null ? null : new Set(groupIds.map(id));
+        if (selected && (!selected.size || selected.has(null) || selected.has(undefined))) fail("INVALID_GROUPS");
         const readArray = async (path, params) => {
             await guard();
             const rows = await read(url(path, params));
@@ -66,10 +70,10 @@
             fail("INCOMPLETE");
         }
         const groups = new Map(), lessonIds = new Set();
-        const intervalTotal = Math.ceil((Date.parse(end + "T00:00:00Z") - Date.parse(today + "T00:00:00Z") + DAY) / (21 * DAY));
+        const intervalTotal = Math.ceil((Date.parse(end + "T00:00:00Z") - Date.parse(start + "T00:00:00Z") + DAY) / (21 * DAY));
         let intervalDone = 0;
         const progress = (phase, done, total) => onProgress({ phase, done, total });
-        for (let from = today; from <= end; from = step(from,21)) {
+        for (let from = start; from <= end; from = step(from,21)) {
             const to = [step(from,20), end].sort()[0];
             progress("schedule", intervalDone, intervalTotal);
             const rows = await pages(PLAN, { academic_year_id: year, teacher_id: teacher, from, to,
@@ -96,50 +100,108 @@
             intervalDone++;
             progress("schedule", intervalDone, intervalTotal);
         }
-        let through = today;
+        let through = null;
         const result = [];
-        for (const [gid, group] of groups) {
-            progress("homework", result.length, groups.size);
-            const short = await readArray(PLAN + "/short", { group_id: gid, from: today, per_page: 400 });
+        const chosen = [...groups].filter(([gid]) => !selected || selected.has(gid));
+        for (const [gid, group] of chosen) {
+            progress("homework", result.length, chosen.length);
+            const short = await readArray(PLAN + "/short", { group_id: gid, from: start, per_page: 400 });
             if (short.length >= 400) fail("INCOMPLETE");
-            const seen = new Set(), slots = new Map();
+            const seen = new Set(), slots = new Map(), daySubjects = new Map();
             for (const row of short) {
                 const rid = id(row.schedule_item_id), d = lessonDate(row), lesson = group.lessons.get(rid);
+                if (day !== null && d > end) continue;
                 if (!rid || seen.has(rid) || !lesson || lesson.date !== d) fail("INCOMPLETE");
                 seen.add(rid);
-                if (d > through) through = d;
+                if (!through || d > through) through = d;
+                const subjects = daySubjects.get(d) || new Set(); subjects.add(lesson.subject); daySubjects.set(d, subjects);
                 const k = key(d,gid,lesson.subject), has = homeworkRefs(row.homeworks_to_verify);
-                const slot = slots.get(k) || { date: d, subjectName: lesson.subjectName, homework: false, marked: false, eligible: true };
+                const slot = slots.get(k) || { date: d, subjectId: lesson.subject, subjectName: lesson.subjectName, homework: false, marked: false, eligible: true, marks: [] };
                 slot.homework ||= has || lesson.occupied;
                 slot.eligible &&= lesson.eligible;
                 slots.set(k, slot);
             }
             if (seen.size !== group.lessons.size) fail("INCOMPLETE");
-            progress("absences", result.length, groups.size);
-            const abs = await pages(ABS, { group_id_list: gid, begin_date: ru(today), end_date: ru(end) },100);
+            progress("absences", result.length, chosen.length);
+            const abs = await pages(ABS, { group_id_list: gid, begin_date: ru(start), end_date: ru(end) },100);
             for (const row of abs) {
                 const d = absenceDate(row.date), sid = id(row.subject_id);
-                if (id(row.group_id) !== gid || !sid || d < today || d > end ||
+                if (id(row.group_id) !== gid || (row.subject_id !== null && !sid) || d < start || d > end ||
                     typeof row.lesson_is_deleted !== "boolean" ||
                     !(row.deleted_at === null || typeof row.deleted_at === "string")) fail("INVALID_RECORD");
                 if (row.lesson_is_deleted || row.deleted_at !== null) continue;
+                if (row.subject_id === null) {
+                    for (const slot of slots.values()) if (slot.date === d) slot.eligible = false;
+                    continue;
+                }
                 const slot = slots.get(key(d,gid,sid));
-                if (slot) slot.marked = true;
+                if (slot) { slot.marked = true; slot.marks.push({ id: id(row.id), author: id(row.created_by) }); }
             }
             const counts = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
-            const gaps = [];
+            const gaps = [], marks = [];
             for (const slot of slots.values()) {
                 if (slot.homework) counts.homework++;
                 else if (slot.marked) counts.marked++;
-                else if (!slot.eligible) counts.blocked++;
-                else { counts.candidates++; gaps.push({ date: slot.date, subjectName: slot.subjectName }); }
+                else if (!slot.eligible || daySubjects.get(slot.date)?.size !== 1) counts.blocked++;
+                else { counts.candidates++; gaps.push({ date: slot.date, subjectId: slot.subjectId, subjectName: slot.subjectName }); }
+                if (day !== null) for (const mark of slot.marks) marks.push({ ...mark, date: slot.date, subjectId: slot.subjectId });
             }
-            result.push({ id: gid, title: group.title, ...counts, gaps });
-            progress("groupDone", result.length, groups.size);
+            result.push({ id: gid, title: group.title, ...counts, gaps, ...(day !== null && { marks }) });
+            progress("groupDone", result.length, chosen.length);
         }
         await guard();
         progress("summary", 1, 1);
-        return { from: today, through: groups.size ? through : null, groups: result };
+        return { from: start, through, groups: result };
     }
-    globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview });
+    async function applyPreview({ profileContext, read, guard, post, reserve, release, groupIds = null,
+        today = getMoscowScheduleTime(Date.now()).date, onProgress = () => {} }) {
+        const teacher = id(profileContext?.profileId);
+        if (!teacher || typeof post !== "function" || typeof reserve !== "function" || typeof release !== "function") fail("INVALID_RECORD");
+        const preview = await readPreview({ profileContext, read, guard, today, groupIds, onProgress });
+        if (groupIds !== null && groupIds.some(g => !preview.groups.some(row => row.id === id(g)))) fail("INVALID_GROUPS");
+        const candidates = preview.groups.flatMap(group => group.gaps.map(gap => ({ ...gap, groupId: group.id })))
+            .sort((a,b) => a.date.localeCompare(b.date) || Number(a.groupId)-Number(b.groupId));
+        const result = { from: preview.from, through: preview.through, groups: preview.groups.length,
+            total: candidates.length, applied: 0, skipped: 0, blocked: preview.groups.reduce((n,g) => n + g.blocked,0),
+            uncertain: 0, remaining: candidates.length, code: null };
+        const readDay = item => readPreview({ profileContext, read, guard, today, day: item.date, groupIds: [item.groupId] });
+        const format = value => value.split("-").reverse().join(".");
+        for (const item of candidates) {
+            let attempted = false;
+            try {
+                await guard();
+                onProgress({ phase: "apply", done: result.total-result.remaining, total: result.total });
+                const fresh = (await readDay(item)).groups[0];
+                if (!fresh) fail("CONTEXT_CHANGED");
+                if (!fresh.gaps.some(g => g.date === item.date && g.subjectId === item.subjectId)) {
+                    if (fresh.gaps.length || fresh.blocked) fail("CONTEXT_CHANGED");
+                    if (!fresh.homework && !fresh.marks.some(m => m.subjectId === item.subjectId)) fail("CONTEXT_CHANGED");
+                    result.skipped++; result.remaining--; continue;
+                }
+                const slotKey = key(item.date,item.groupId,item.subjectId);
+                if (!await reserve(slotKey)) fail("UNRESOLVED_WRITE");
+                await guard();
+                attempted = true;
+                const created = await post({ group_id: Number(item.groupId), date: format(item.date),
+                    created_by: Number(teacher), date_assigned_on: format(today) });
+                await guard();
+                if (!object(created) || !id(created.id) || id(created.group_id) !== item.groupId ||
+                    id(created.created_by) !== teacher || created.date !== format(item.date) ||
+                    created.date_assigned_on !== format(today) || created.lesson_is_deleted !== false ||
+                    created.deleted_at !== null || (created.subject_id !== null && id(created.subject_id) !== item.subjectId)) fail("UNKNOWN_RESULT");
+                const observed = (await readDay(item)).groups[0];
+                if (!observed?.marks.some(m => m.id === id(created.id) && m.subjectId === item.subjectId && m.author === teacher)) fail("UNKNOWN_RESULT");
+                result.applied++; result.remaining--; attempted = false;
+                await release(slotKey);
+            } catch (error) {
+                if (attempted) { result.uncertain++; result.remaining--; }
+                result.code = attempted ? "UNKNOWN_RESULT" : (error?.code || "READ_FAILED");
+                break;
+            }
+        }
+        if (result.total) onProgress({ phase: "apply", done: result.total-result.remaining, total: result.total });
+        await guard();
+        return result;
+    }
+    globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview, applyPreview });
 })();
