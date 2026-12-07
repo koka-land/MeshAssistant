@@ -519,7 +519,8 @@ function validateScenarioLaunchUrl(rawUrl) {
         return { ok: false, error: "DISALLOWED_PATH" };
     }
     const materialSegment = extractScenarioMaterialSegment(parsed.pathname);
-    if (!materialSegment || !/^[\w-]+$/.test(materialSegment) || parsed.username || parsed.password) {
+    if (!materialSegment || !/^[1-9]\d*$/.test(materialSegment) ||
+        globalThis.MeshSubjectContext.normalizeMa003Id(materialSegment) === null || parsed.username || parsed.password) {
         return { ok: false, error: "DISALLOWED_PATH" };
     }
     const clean = new URL(parsed.origin + ALLOWED_SCENARIO_PATH_PREFIX + materialSegment + "/management");
@@ -1735,8 +1736,9 @@ function normalizeDidacticIds(raw) {
 
 function buildScenarioLaunchUrl(mat, context = {}) {
     const id = mat?.id ?? mat?.material_id;
-    if (!/^[\w-]+$/.test(String(id ?? ""))) return "";
-    const url = new URL(`${MOS_LIB_ORIGIN}/composer3/lesson/${encodeURIComponent(String(id))}/management`);
+    const numericId = globalThis.MeshSubjectContext.normalizeMa003Id(id);
+    if (numericId === null) return "";
+    const url = new URL(`${MOS_LIB_ORIGIN}/composer3/lesson/${numericId}/management`);
     if (context.groupId) url.searchParams.set("group_id", String(context.groupId));
     if (context.subjectId) url.searchParams.set("subject_id", String(context.subjectId));
     if (context.teacherId) url.searchParams.set("teacher_id", String(context.teacherId));
