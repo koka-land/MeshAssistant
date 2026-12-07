@@ -45,6 +45,7 @@
         const horizon = `${Number(today.slice(0,4)) + (Number(today.slice(5,7)) >= 9 ? 1 : 0)}-08-31`;
         if (day !== null && (date(day) <= today || day > horizon)) fail("INVALID_RANGE");
         const start = day || step(today, 1), end = day || horizon;
+        if (groupIds !== null && (!Array.isArray(groupIds) || groupIds.some(g => !id(g)))) fail("INVALID_GROUPS");
         const selected = groupIds === null ? null : new Set(groupIds.map(id));
         if (selected && (!selected.size || selected.has(null) || selected.has(undefined))) fail("INVALID_GROUPS");
         const readArray = async (path, params) => {
@@ -138,15 +139,18 @@
                 if (slot) { slot.marked = true; slot.marks.push({ id: id(row.id), author: id(row.created_by) }); }
             }
             const counts = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
-            const gaps = [], marks = [];
+            const gaps = [], marks = [], daySlots = [];
             for (const slot of slots.values()) {
                 if (slot.homework) counts.homework++;
                 else if (slot.marked) counts.marked++;
                 else if (!slot.eligible || daySubjects.get(slot.date)?.size !== 1) counts.blocked++;
                 else { counts.candidates++; gaps.push({ date: slot.date, subjectId: slot.subjectId, subjectName: slot.subjectName }); }
-                if (day !== null) for (const mark of slot.marks) marks.push({ ...mark, date: slot.date, subjectId: slot.subjectId });
+                if (day !== null) {
+                    daySlots.push({ subjectId: slot.subjectId, homework: slot.homework, marked: slot.marked });
+                    for (const mark of slot.marks) marks.push({ ...mark, date: slot.date, subjectId: slot.subjectId });
+                }
             }
-            result.push({ id: gid, title: group.title, ...counts, gaps, ...(day !== null && { marks }) });
+            result.push({ id: gid, title: group.title, ...counts, gaps, ...(day !== null && { marks, daySlots }) });
             progress("groupDone", result.length, chosen.length);
         }
         await guard();
@@ -175,10 +179,10 @@
                 if (!fresh) fail("CONTEXT_CHANGED");
                 if (!fresh.gaps.some(g => g.date === item.date && g.subjectId === item.subjectId)) {
                     if (fresh.gaps.length || fresh.blocked) fail("CONTEXT_CHANGED");
-                    if (!fresh.homework && !fresh.marks.some(m => m.subjectId === item.subjectId)) fail("CONTEXT_CHANGED");
+                    if (!fresh.daySlots.some(slot => slot.subjectId === item.subjectId && (slot.homework || slot.marked))) fail("CONTEXT_CHANGED");
                     result.skipped++; result.remaining--; continue;
                 }
-                const slotKey = key(item.date,item.groupId,item.subjectId);
+                const slotKey = `${item.date}/${item.groupId}`;
                 if (!await reserve(slotKey)) fail("UNRESOLVED_WRITE");
                 await guard();
                 attempted = true;
@@ -190,7 +194,7 @@
                     created.date_assigned_on !== format(today) || created.lesson_is_deleted !== false ||
                     created.deleted_at !== null || (created.subject_id !== null && id(created.subject_id) !== item.subjectId)) fail("UNKNOWN_RESULT");
                 const observed = (await readDay(item)).groups[0];
-                if (!observed?.marks.some(m => m.id === id(created.id) && m.subjectId === item.subjectId && m.author === teacher)) fail("UNKNOWN_RESULT");
+                if (observed?.marks.length !== 1 || !observed.marks.some(m => m.id === id(created.id) && m.subjectId === item.subjectId && m.author === teacher)) fail("UNKNOWN_RESULT");
                 result.applied++; result.remaining--; attempted = false;
                 await release(slotKey);
             } catch (error) {
