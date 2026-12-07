@@ -2001,6 +2001,9 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
         themes.set(id, set);
     }
     const ids = [...themes.keys()];
+    // Native catalogue can return a common scenario from another programme associated
+    // with this lesson, even when the matched DE has a narrower programme list.
+    const lessonPrograms = new Set([...themes.values()].flatMap(set => [...set]));
     const candidates = [], seen = new Set();
     let expectedTotal = null, expectedEntities = null;
     const validIds = values => Array.isArray(values) && values.length &&
@@ -2039,8 +2042,8 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
             const subjects = validIds(mat.subject_ids), levels = validIds(mat.class_level_ids);
             const frames = validIds(mat.theme_frame_ids), programs = validIds(mat.subject_program_ids);
             if (!subjects?.includes(context.subjectId) || !levels?.includes(level) || !frames || !programs) continue;
-            const overlap = new Set(frames.filter(frame => themes.has(frame) &&
-                programs.some(program => themes.get(frame).has(program))));
+            if (!programs.some(program => lessonPrograms.has(program))) continue;
+            const overlap = new Set(frames.filter(frame => themes.has(frame)));
             if (!overlap.size) continue;
             if (mat.launch_url !== `${MOS_LIB_ORIGIN}/cms/materials/${mat.uuid}/launch`) continue;
             candidates.push({ mat, overlap: overlap.size });
@@ -2132,7 +2135,7 @@ async function pickScenarioForLesson({
 
     // The native journal route is bound to the initiating school profile.
     // The DE/program association is evidence from this lesson, not a global programme guess.
-    if (initiating && context.source === "api_schedule" && catalogThemes.length) {
+    if (initiating && context.source === "api_schedule" && Array.isArray(catalogThemes) && catalogThemes.length) {
         if (String(context.teacherId) !== String(initiating.owner.profileId)) {
             return smartPickFailure("PROFILE_CONTEXT_CHANGED");
         }
