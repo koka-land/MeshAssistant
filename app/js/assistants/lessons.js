@@ -462,7 +462,9 @@
             SUBJECT_PLAN_UNVERIFIED: "Принадлежность плана КТП не подтверждена.",
             SUBJECT_PLAN_AMBIGUOUS: "Обнаружено несколько неоднозначных планов КТП.",
             SUBJECT_PROGRAMS_MISSING: "Подтверждено отсутствие предметных программ.",
-            SUBJECT_PROGRAMS_UNAVAILABLE: "Не подтверждены предметные программы.",
+            SUBJECT_PROGRAMS_UNAVAILABLE: "Недостаточно данных о предметных программах урока.",
+            DIDACTIC_UNITS_MISSING: "Не хватает дидактических единиц урока для подбора сценария.",
+            LIBRARY_SEARCH_LIMIT: "Слишком много результатов каталога. Требуется ручной выбор сценария.",
             CLASS_LEVEL_ID_UNVERIFIED: "Не подтверждён словарный ID уровня класса.",
             CLASS_LEVEL_ID_CONFLICT: "Идентификаторы уровня класса не совпадают.",
             KTP_READ_FAILED: "Ошибка чтения КТП.",
@@ -473,7 +475,7 @@
             MATERIALS_RESPONSE_INCOMPLETE: "Неполный ответ материалов.",
             LIBRARY_READ_FAILED: "Ошибка чтения каталога.",
             INVALID_LIBRARY_RESPONSE: "Некорректный ответ каталога.",
-            NO_SCENARIO_FOUND: "Подходящий сценарий не найден.",
+            NO_SCENARIO_FOUND: "Не найден сценарий с подтверждённым соответствием дидактическим единицам и предмету.",
             SMART_PICK_READ_FAILED: "Не удалось подтвердить результат чтения материалов."
         };
         const rawCode = response?.ok === true ? response.result?.reason : response?.code;
