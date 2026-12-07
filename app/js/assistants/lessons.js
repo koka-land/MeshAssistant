@@ -360,18 +360,20 @@
         if (code) return { code };
         for (const item of candidates) {
             const material = byUuid.get(item.uuid);
-            const id = typeof material.original_uuid === "string" ? material.original_uuid : "";
-            if (material.type === "LessonTemplate" && /^[\w-]+$/.test(id) &&
-                (!item.originalUuid || String(item.originalUuid) === id)) {
-                return { materialId: id };
+            const originalUuid = typeof material.original_uuid === "string" ? material.original_uuid : "";
+            const materialId = globalThis.MeshSubjectContext.normalizeMa003Id(material.id);
+            if (material.type === "LessonTemplate" && /^[\w-]+$/.test(originalUuid) &&
+                (!item.originalUuid || String(item.originalUuid) === originalUuid) && materialId !== null) {
+                return { materialId: String(materialId) };
             }
         }
         return { code: "ATTACHED_MATERIAL_UNVERIFIED" };
     }
 
     function buildLessonManagementUrl(lesson, materialId, teacherId) {
-        if (!/^[\w-]+$/.test(String(materialId ?? ""))) return "";
-        const url = new URL(`https://uchebnik.mos.ru/composer3/lesson/${materialId}/management`);
+        const id = globalThis.MeshSubjectContext.normalizeMa003Id(materialId);
+        if (id === null) return "";
+        const url = new URL(`https://uchebnik.mos.ru/composer3/lesson/${id}/management`);
         if (lesson.groupId) url.searchParams.set("group_id", String(lesson.groupId));
         if (lesson.subjectId) url.searchParams.set("subject_id", String(lesson.subjectId));
         if (teacherId) url.searchParams.set("teacher_id", String(teacherId));
@@ -527,7 +529,7 @@
 
         return {
             launchUrl: url,
-            materialId: scenario.id || scenario.uuid || "",
+            materialId: String(scenario.id),
             source: picked.result.source || "library",
             scenarioName: scenario.name || ""
         };
