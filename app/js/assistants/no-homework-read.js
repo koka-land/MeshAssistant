@@ -37,7 +37,7 @@
         for (const [k,v] of Object.entries(params)) u.searchParams.set(k, String(v));
         return u.toString();
     }
-    async function readPreview({ profileContext, read, guard, today = getMoscowScheduleTime(Date.now()).date }) {
+    async function readPreview({ profileContext, read, guard, onProgress = () => {}, today = getMoscowScheduleTime(Date.now()).date }) {
         const teacher = id(profileContext?.profileId), year = id(profileContext?.academicYearId);
         if (!teacher || !year) fail("PROFILE_CONTEXT_MISSING");
         date(today);
@@ -66,8 +66,12 @@
             fail("INCOMPLETE");
         }
         const groups = new Map(), lessonIds = new Set();
+        const intervalTotal = Math.ceil((Date.parse(end + "T00:00:00Z") - Date.parse(today + "T00:00:00Z") + DAY) / (21 * DAY));
+        let intervalDone = 0;
+        const progress = (phase, done, total) => onProgress({ phase, done, total });
         for (let from = today; from <= end; from = step(from,21)) {
             const to = [step(from,20), end].sort()[0];
+            progress("schedule", intervalDone, intervalTotal);
             const rows = await pages(PLAN, { academic_year_id: year, teacher_id: teacher, from, to,
                 with_group_class_subject_info: true, original: true }, 500);
             for (const row of rows) {
@@ -85,13 +89,17 @@
                 group.subjects.add(sid);
                 const occupied = homeworkRefs(row.homeworks_to_verify);
                 group.lessons.set(rid, { date: d, subject: sid, occupied,
+                    subjectName: typeof row.subject_name === "string" && row.subject_name.trim() ? row.subject_name.trim() : `Предмет (ID ${sid})`,
                     eligible: row.replaced === false && row.transferred === false &&
                         row.lesson_type === "NORMAL" && row.is_homework_add_allowed === true });
             }
+            intervalDone++;
+            progress("schedule", intervalDone, intervalTotal);
         }
         let through = today;
         const result = [];
         for (const [gid, group] of groups) {
+            progress("homework", result.length, groups.size);
             const short = await readArray(PLAN + "/short", { group_id: gid, from: today, per_page: 400 });
             if (short.length >= 400) fail("INCOMPLETE");
             const seen = new Set(), slots = new Map();
@@ -101,12 +109,13 @@
                 seen.add(rid);
                 if (d > through) through = d;
                 const k = key(d,gid,lesson.subject), has = homeworkRefs(row.homeworks_to_verify);
-                const slot = slots.get(k) || { homework: false, marked: false, eligible: true };
+                const slot = slots.get(k) || { date: d, subjectName: lesson.subjectName, homework: false, marked: false, eligible: true };
                 slot.homework ||= has || lesson.occupied;
                 slot.eligible &&= lesson.eligible;
                 slots.set(k, slot);
             }
             if (seen.size !== group.lessons.size) fail("INCOMPLETE");
+            progress("absences", result.length, groups.size);
             const abs = await pages(ABS, { group_id_list: gid, begin_date: ru(today), end_date: ru(end) },100);
             for (const row of abs) {
                 const d = absenceDate(row.date), sid = id(row.subject_id);
@@ -118,15 +127,18 @@
                 if (slot) slot.marked = true;
             }
             const counts = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
+            const gaps = [];
             for (const slot of slots.values()) {
                 if (slot.homework) counts.homework++;
                 else if (slot.marked) counts.marked++;
                 else if (!slot.eligible) counts.blocked++;
-                else counts.candidates++;
+                else { counts.candidates++; gaps.push({ date: slot.date, subjectName: slot.subjectName }); }
             }
-            result.push({ id: gid, title: group.title, ...counts });
+            result.push({ id: gid, title: group.title, ...counts, gaps });
+            progress("groupDone", result.length, groups.size);
         }
         await guard();
+        progress("summary", 1, 1);
         return { from: today, through: groups.size ? through : null, groups: result };
     }
     globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview });
