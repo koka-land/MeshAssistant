@@ -8,7 +8,7 @@
     const note = part("note");
     const all = part("all"), groups = part("groups"), check = part("check");
     const confirm = part("confirm"), apply = part("apply"), summary = part("summary");
-    const confirmation = part("confirmation");
+    const confirmation = part("confirmation"), gapsPanel = part("gaps");
     const ID = "no-homework";
     const errors = {
         BUSY: "Демонстрация уже выполняется.",
@@ -23,7 +23,7 @@
         UNKNOWN_RESULT: "Результат попытки неизвестен. Повтор заблокирован."
     };
     let simulation = null, fixture = null, running = false, paused = false, stopping = false;
-    let livePreview = null, generation = 0;
+    let livePreview = null, generation = 0, activeReadId = null;
     let completed = 0, total = 0, currentGroup = "", currentDate = "";
     const status = (state, detail) => globalThis.upsertAssistantStatus?.(ID, { state, detail });
     const clearStatus = () => globalThis.clearNoHomeworkStatus?.();
@@ -68,7 +68,8 @@
     }
 
     function reset() {
-        generation++; livePreview = null;
+        generation++; livePreview = null; activeReadId = null;
+        gapsPanel.hidden = true; gapsPanel.replaceChildren();
         simulation?.close(); simulation = null; fixture = null;
         paused = stopping = false;
         controls.hidden = true; check.hidden = false; check.textContent = "Проверить"; groups.replaceChildren();
@@ -98,11 +99,15 @@
     });
 
 
+    function selectedLiveRows() {
+        const selected = new Set([...groups.querySelectorAll("input")].filter(input => all.checked || input.checked).map(input => input.value));
+        return livePreview?.groups.filter(group => selected.has(String(group.id))) || [];
+    }
+
     function renderLiveCounts() {
         if (!livePreview) return;
-        const chosen = [...groups.querySelectorAll("input")].filter(input => all.checked || input.checked);
-        const selected = new Set(chosen.map(input => input.value));
-        const rows = livePreview.groups.filter(group => selected.has(String(group.id)));
+        const rows = selectedLiveRows();
+        check.disabled = !rows.length;
         if (!rows.length) {
             summary.textContent = "Выберите хотя бы одну группу.";
             card.refs.summary.textContent = summary.textContent;
@@ -121,10 +126,49 @@
         status("done", detail);
     }
 
+    function showGaps() {
+        const rows = selectedLiveRows();
+        gapsPanel.replaceChildren(); gapsPanel.hidden = false;
+        const heading = document.createElement("strong");
+        heading.textContent = "Возможные пропуски"; gapsPanel.append(heading);
+        if (!rows.length) { gapsPanel.append(document.createTextNode("Выберите хотя бы одну группу.")); return; }
+        if (rows.some(row => !Array.isArray(row.gaps) || row.gaps.length !== row.candidates)) {
+            gapsPanel.append(document.createTextNode("Детали недоступны. Обновите расширение и повторите проверку.")); return;
+        }
+        const items = rows.flatMap(row => row.gaps.map(gap => ({ ...gap, group: row.title })));
+        items.sort((a,b) => a.date.localeCompare(b.date) || a.group.localeCompare(b.group, "ru"));
+        if (!items.length) gapsPanel.append(document.createTextNode("В выбранных группах пропусков не найдено."));
+        for (const item of items) {
+            const line = document.createElement("div");
+            line.textContent = `${item.date.split("-").reverse().join(".")} · ${item.group} · ${item.subjectName}`;
+            gapsPanel.append(line);
+        }
+        const note = document.createElement("p"); note.className = "settings-note";
+        note.textContent = "Сверьте список с журналом. Изменения не внесены."; gapsPanel.append(note);
+        gapsPanel.scrollIntoView?.({ block: "nearest", behavior: "auto" });
+    }
+
+    function handleProgress(msg) {
+        if (!running || !activeReadId || msg.readId !== activeReadId) return;
+        const { phase, done, total } = msg.progress || {};
+        if (!Number.isSafeInteger(done) || !Number.isSafeInteger(total) || total < 1 || done < 0 || done > total) return;
+        const labels = { schedule: "Загрузка расписания", homework: "Проверка ДЗ и ЦДЗ", absences: "Проверка отметок «Без ДЗ»", groupDone: "Группа проверена", summary: "Подготовка результата" };
+        if (!Object.hasOwn(labels, phase)) return;
+        const isSchedule = phase === "schedule", isSummary = phase === "summary";
+        const counter = isSummary ? "Сводка" : `${done} из ${total}`;
+        card.refs.status.textContent = labels[phase];
+        card.refs.className.textContent = isSchedule ? "Этап 1 из 3 · интервалы" : isSummary ? "Этап 3 из 3" : "Этап 2 из 3 · группы";
+        card.refs.studentName.textContent = "Только чтение";
+        card.refs.counter.textContent = counter;
+        card.refs.barFill.style.width = `${isSummary ? 0 : 100 * done / total}%`;
+        status("running", `${labels[phase]} · ${counter}`);
+    }
+
     live.addEventListener("click", async () => {
         if (running) return;
         reset();
         const request = generation;
+        activeReadId = crypto.randomUUID();
         card.showRunPanel("neutral"); setRunning(true);
         // No pause/stop protocol for this diagnostic read. Never imply cancellation.
         card.refs.pauseBtn.disabled = card.refs.stopBtn.disabled = true;
@@ -136,10 +180,11 @@
         let response;
         try {
             response = await globalThis.sendMessageToBackground({
-                target: "content", payload: { action: "preview_no_homework" }
+                target: "content", payload: { action: "preview_no_homework", readId: activeReadId }
             });
         } catch { response = { ok: false, code: "READ_FAILED" }; }
         if (generation !== request) return;
+        activeReadId = null;
         setRunning(false);
         const result = response?.preview;
         if (!response?.ok || !result || !Array.isArray(result.groups)) {
@@ -165,7 +210,7 @@
             label.append(input, document.createTextNode(group.title)); groups.append(label);
         }
         controls.hidden = false; setRunning(false);
-        check.hidden = false; check.textContent = "Проверить выбранные";
+        check.hidden = false; check.textContent = "Показать пропуски";
         card.showRunPanel("success"); card.setResultBadge("success");
         card.refs.status.textContent = "Чтение завершено";
         card.refs.summary.classList.add("visible");
@@ -180,14 +225,14 @@
 
     controls.addEventListener("change", event => {
         if (running) return;
-        if (livePreview) { setRunning(false); renderLiveCounts(); return; }
+        if (livePreview) { gapsPanel.hidden = true; gapsPanel.replaceChildren(); setRunning(false); renderLiveCounts(); return; }
         if (event.target === confirm) { apply.disabled = !confirm.checked; return; }
         invalidatePreview(); setRunning(false);
     });
 
     check.addEventListener("click", () => {
         if (running) return;
-        if (livePreview) { renderLiveCounts(); return; }
+        if (livePreview) { renderLiveCounts(); showGaps(); return; }
         if (!simulation) return;
         invalidatePreview();
         const inputs = [...groups.querySelectorAll("input")];
@@ -250,5 +295,5 @@
         status(success ? "done" : stopped ? "stopped" : "error", `Демо · ${detail}`);
     });
 
-    globalThis.MeshNoHomeworkUI = Object.freeze({ reset });
+    globalThis.MeshNoHomeworkUI = Object.freeze({ reset, handleProgress });
 })();
