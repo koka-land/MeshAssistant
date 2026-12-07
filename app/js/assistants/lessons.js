@@ -323,20 +323,28 @@
         if (!candidates.length) return { code: "ATTACHED_MATERIAL_UNVERIFIED" };
         const uuids = [...new Set(candidates.map(item => item.uuid))];
 
+        assertScheduleContext(ctx.snapshot);
+        const core = window.MeshCore;
+        const apiContext = core.captureApiContext();
+        core.requireApiProfile(getInitiatingProfile(ctx.snapshot), apiContext);
+        if (String(ctx.teacherId) !== String(apiContext.profileContext.profileId)) {
+            throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Профиль учителя не совпадает с контекстом запроса материалов.");
+        }
+
         let raw;
         try {
-            const response = await fetch("https://school.mos.ru/api/materials/v3/materials/bulk/uuids", {
+            raw = await core.apiFetch("https://school.mos.ru/api/materials/v3/materials/bulk/uuids", {
                 method: "POST",
-                credentials: "include",
-                headers: { ...ctx.headers, "content-type": "application/json" },
                 body: JSON.stringify(uuids)
-            });
-            if (!response.ok) return { code: "MATERIALS_READ_FAILED" };
-            raw = await response.json();
-        } catch {
+            }, apiContext);
+        } catch (error) {
+            assertScheduleContext(ctx.snapshot);
+            core.assertApiContext(apiContext);
+            if (error?.code === "PROFILE_CONTEXT_CHANGED" || error?.code === "PROFILE_CONTEXT_MISSING") throw error;
             return { code: "MATERIALS_READ_FAILED" };
         }
         assertScheduleContext(ctx.snapshot);
+        core.assertApiContext(apiContext);
 
         const { code, byUuid } = globalThis.MeshSubjectContext.indexMaterialBatch(raw, uuids);
         if (code) return { code };
