@@ -140,31 +140,44 @@
                 else for (const other of slots.values()) if (other.date === d) other.eligible = false;
             }
             const counts = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
-            const gaps = [], marks = [], daySlots = [];
+            const gaps = [], blockedSlots = [], marks = [], daySlots = [];
             for (const slot of slots.values()) {
                 if (slot.homework) counts.homework++;
                 else if (slot.marked) counts.marked++;
-                else if (!slot.eligible || daySubjects.get(slot.date)?.size !== 1) counts.blocked++;
+                else if (!slot.eligible || daySubjects.get(slot.date)?.size !== 1) {
+                    counts.blocked++; blockedSlots.push({ date: slot.date, subjectName: slot.subjectName });
+                }
                 else { counts.candidates++; gaps.push({ date: slot.date, subjectId: slot.subjectId, subjectName: slot.subjectName }); }
                 if (day !== null) {
                     daySlots.push({ subjectId: slot.subjectId, homework: slot.homework, marked: slot.marked });
                     for (const mark of slot.marks) marks.push({ ...mark, date: slot.date, subjectId: slot.subjectId });
                 }
             }
-            result.push({ id: gid, title: group.title, ...counts, gaps, ...(day !== null && { marks, daySlots }) });
+            result.push({ id: gid, title: group.title, ...counts, gaps, blockedSlots, ...(day !== null && { marks, daySlots }) });
             progress("groupDone", result.length, chosen.length);
         }
         await guard();
         progress("summary", 1, 1);
         return { from: start, through, groups: result };
     }
+    function reportPreview(preview) {
+        const totals = { groups: preview.groups.length, homework: 0, marked: 0, candidates: 0, blocked: 0, applied: 0, skipped: 0, uncertain: 0, remaining: 0 };
+        const rows = [];
+        for (const group of preview.groups) {
+            for (const k of ["homework", "marked", "candidates", "blocked"]) totals[k] += group[k];
+            for (const gap of group.gaps) rows.push({ date: gap.date, group: group.title, subject: gap.subjectName, status: "candidate" });
+            for (const gap of group.blockedSlots) rows.push({ date: gap.date, group: group.title, subject: gap.subjectName, status: "blocked" });
+        }
+        return { mode: "read", from: preview.from, through: preview.through, totals, rows, code: null };
+    }
     async function applyPreview({ profileContext, read, guard, post, reserve, release, groupIds = null,
-        today = getMoscowScheduleTime(Date.now()).date, onProgress = () => {} }) {
+        today = getMoscowScheduleTime(Date.now()).date, onProgress = () => {}, shouldStop = () => false }) {
         const teacher = id(profileContext?.profileId);
         if (!teacher || typeof post !== "function" || typeof reserve !== "function" || typeof release !== "function") fail("INVALID_RECORD");
-        const preview = await readPreview({ profileContext, read, guard, today, groupIds, onProgress, futureOnly: true });
+        const checkStop = () => { if (shouldStop()) fail("STOPPED"); };
+        const preview = await readPreview({ profileContext, read, guard: async () => { await guard(); checkStop(); }, today, groupIds, onProgress, futureOnly: true });
         if (groupIds !== null && groupIds.some(g => !preview.groups.some(row => row.id === id(g)))) fail("INVALID_GROUPS");
-        const candidates = preview.groups.flatMap(group => group.gaps.map(gap => ({ ...gap, groupId: group.id })))
+        const candidates = preview.groups.flatMap(group => group.gaps.map(gap => ({ ...gap, groupId: group.id, group: group.title, status: "remaining" })))
             .sort((a,b) => a.date.localeCompare(b.date) || Number(a.groupId)-Number(b.groupId));
         const result = { from: preview.from, through: preview.through, groups: preview.groups.length,
             total: candidates.length, applied: 0, skipped: 0, blocked: preview.groups.reduce((n,g) => n + g.blocked,0),
@@ -174,18 +187,20 @@
         for (const item of candidates) {
             let attempted = false;
             try {
-                await guard();
+                await guard(); checkStop();
                 onProgress({ phase: "apply", done: result.total-result.remaining, total: result.total });
                 const fresh = (await readDay(item)).groups[0];
                 if (!fresh) fail("CONTEXT_CHANGED");
                 if (!fresh.gaps.some(g => g.date === item.date && g.subjectId === item.subjectId)) {
                     if (fresh.gaps.length || fresh.blocked) fail("CONTEXT_CHANGED");
                     if (!fresh.daySlots.some(slot => slot.subjectId === item.subjectId && (slot.homework || slot.marked))) fail("CONTEXT_CHANGED");
-                    result.skipped++; result.remaining--; continue;
+                    result.skipped++; result.remaining--; item.status = "skipped"; continue;
                 }
                 const slotKey = `${item.date}/${item.groupId}`;
+                checkStop();
                 if (!await reserve(slotKey)) fail("UNRESOLVED_WRITE");
                 await guard();
+                if (shouldStop()) { await release(slotKey); fail("STOPPED"); }
                 attempted = true;
                 const created = await post({ group_id: Number(item.groupId), date: format(item.date),
                     created_by: Number(teacher), date_assigned_on: format(today) });
@@ -196,17 +211,21 @@
                     created.deleted_at !== null || (created.subject_id !== null && id(created.subject_id) !== item.subjectId)) fail("UNKNOWN_RESULT");
                 const observed = (await readDay(item)).groups[0];
                 if (observed?.marks.length !== 1 || !observed.marks.some(m => m.id === id(created.id) && m.subjectId === item.subjectId && m.author === teacher)) fail("UNKNOWN_RESULT");
-                result.applied++; result.remaining--; attempted = false;
+                result.applied++; result.remaining--; item.status = "applied"; attempted = false;
                 await release(slotKey);
             } catch (error) {
-                if (attempted) { result.uncertain++; result.remaining--; }
+                if (attempted) { result.uncertain++; result.remaining--; item.status = "uncertain"; }
                 result.code = attempted ? "UNKNOWN_RESULT" : (error?.code || "READ_FAILED");
                 break;
             }
         }
         if (result.total) onProgress({ phase: "apply", done: result.total-result.remaining, total: result.total });
         await guard();
-        return result;
+        const report = reportPreview(preview);
+        report.mode = "apply"; report.code = result.code;
+        Object.assign(report.totals, { applied: result.applied, skipped: result.skipped, uncertain: result.uncertain, remaining: result.remaining });
+        report.rows = report.rows.filter(row => row.status === "blocked").concat(candidates.map(item => ({ date: item.date, group: item.group, subject: item.subjectName, status: item.status })));
+        return { ...result, report };
     }
-    globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview, applyPreview });
+    globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview, applyPreview, reportPreview });
 })();
