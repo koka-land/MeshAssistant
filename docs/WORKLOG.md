@@ -179,3 +179,7 @@ Progress, Charts, Ring и Gauges используют общую последо�
 ### 2026-12-07 — ручная проверка Smart Pick
 
 В режиме одного урока без прикреплённого сценария, с включённым поиском КТП, получен `SUBJECT_PROGRAMS_UNAVAILABLE`. Изолированный прямой подбор не вернул подтверждённый сценарий; дальнейший каскад закрыт при unknown programStatus. Это соответствует открытому AUD-A01, но не доказывает отсутствие сценария в КТП. Нужна проверка штатного КТП для конкретного урока и источника предметных программ. Код не изменён.
+
+### 2026-12-07 — штатный каталог материалов
+
+Владелец подтвердил поиск материалов из интерфейса урока: POST materials (полный URL ещё не подтверждён), query.aliases scenario с children lesson/theme/meeting/class/summary, filter.class_level_ids и theme_frame_ids, scope vvm, sort updated_at desc, page/per_page. В показанном запросе нет subject_program_ids. Ответ data + page; 13 результатов, 10 common и 3 thematic, type LessonTemplate, subject_ids/class_level_ids/subject_program_ids/theme_frame_ids, uuid и launch_url. Перед поиском видны subject-program (page/size) и didactic-themes (subject_program_id). Требуется установить происхождение theme_frame_ids и связь предмета/программы/урока, точный URL и авторизацию; не считать результаты одного урока универсальным контрактом. Не снимать fail-closed до проверки. Код без изменений, реальные ID и авторы не публикуются.
