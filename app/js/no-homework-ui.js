@@ -64,7 +64,7 @@
     function reset() {
         generation++; activeReadId = null; running = false; applying = false; started = false; stopping = false; reportId = null;
         preview = profile = null; writeEnabled = false; all.checked = true;
-        groups.replaceChildren(); controls.hidden = true;
+        groups.replaceChildren(); controls.hidden = true; period.textContent = "Определяется по расписанию";
         card.setRunning(false); card.hideRunPanel(); clearStatus(); syncControls();
     }
     function start(isApply) {
