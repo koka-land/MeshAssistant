@@ -165,18 +165,18 @@
         const rows = [];
         for (const group of preview.groups) {
             for (const k of ["homework", "marked", "candidates", "blocked"]) totals[k] += group[k];
-            for (const gap of group.gaps) rows.push({ date: gap.date, group: group.title, subject: gap.subjectName, status: "candidate" });
-            for (const gap of group.blockedSlots) rows.push({ date: gap.date, group: group.title, subject: gap.subjectName, status: "blocked" });
+            for (const gap of group.gaps) rows.push({ date: gap.date, groupId: String(group.id), group: group.title, subject: gap.subjectName, status: "candidate" });
+            for (const gap of group.blockedSlots) rows.push({ date: gap.date, groupId: String(group.id), group: group.title, subject: gap.subjectName, status: "blocked" });
         }
-        return { mode: "read", from: preview.from, through: preview.through, totals, rows, code: null };
+        const groups = preview.groups.map(({ id, title }) => ({ id: String(id), title }));
+        return { mode: "read", from: preview.from, through: preview.through, totals, groups, rows, code: null };
     }
-    async function applyPreview({ profileContext, read, guard, post, reserve, release, groupIds = null,
+    async function applyPreview({ profileContext, read, guard, post, reserve, release,
         today = getMoscowScheduleTime(Date.now()).date, onProgress = () => {}, shouldStop = () => false }) {
         const teacher = id(profileContext?.profileId);
         if (!teacher || typeof post !== "function" || typeof reserve !== "function" || typeof release !== "function") fail("INVALID_RECORD");
         const checkStop = () => { if (shouldStop()) fail("STOPPED"); };
-        const preview = await readPreview({ profileContext, read, guard: async () => { await guard(); checkStop(); }, today, groupIds, onProgress, futureOnly: true });
-        if (groupIds !== null && groupIds.some(g => !preview.groups.some(row => row.id === id(g)))) fail("INVALID_GROUPS");
+        const preview = await readPreview({ profileContext, read, guard: async () => { await guard(); checkStop(); }, today, onProgress, futureOnly: true });
         const candidates = preview.groups.flatMap(group => group.gaps.map(gap => ({ ...gap, groupId: group.id, group: group.title, status: "remaining" })))
             .sort((a,b) => a.date.localeCompare(b.date) || Number(a.groupId)-Number(b.groupId));
         const result = { from: preview.from, through: preview.through, groups: preview.groups.length,
@@ -224,7 +224,7 @@
         const report = reportPreview(preview);
         report.mode = "apply"; report.code = result.code;
         Object.assign(report.totals, { applied: result.applied, skipped: result.skipped, uncertain: result.uncertain, remaining: result.remaining });
-        report.rows = report.rows.filter(row => row.status === "blocked").concat(candidates.map(item => ({ date: item.date, group: item.group, subject: item.subjectName, status: item.status })));
+        report.rows = report.rows.filter(row => row.status === "blocked").concat(candidates.map(item => ({ date: item.date, groupId: String(item.groupId), group: item.group, subject: item.subjectName, status: item.status })));
         return { ...result, report };
     }
     globalThis.MeshNoHomeworkRead = Object.freeze({ readPreview, applyPreview, reportPreview });

@@ -76,4 +76,3 @@
 }
 
 #noHomeworkPanel > .assistant-card > .assistant-card-header { display: none; }
-#noHomeworkPanel [data-hw-controls][hidden] { display: none !important; }

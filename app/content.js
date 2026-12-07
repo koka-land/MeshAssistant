@@ -218,11 +218,9 @@
         }
 
         if (action === "preview_no_homework" || action === "apply_no_homework") {
-            // MA-HW-003 pilot interlock: enable only after explicit owner acceptance.
-            const writeEnabled = false;
             const applying = action === "apply_no_homework";
-            if (applying && (!writeEnabled || data.confirmed !== true)) {
-                sendResponse?.({ ok: false, code: "WRITE_DISABLED" });
+            if (applying && (data.confirmed !== true || data.scope !== "all")) {
+                sendResponse?.({ ok: false, code: "CONFIRMATION_REQUIRED" });
                 return false;
             }
             if (window.meshNoHomeworkReadPending) {
@@ -268,20 +266,15 @@
                     if (run.stop) throw Object.assign(new Error("STOPPED"), { code: "STOPPED" });
                     const reportId = await save(window.MeshNoHomeworkRead.reportPreview(preview));
                     guard();
-                    sendResponse?.({ ok: true, profileContext: context.profileContext, preview, writeEnabled, reportId });
+                    sendResponse?.({ ok: true, profileContext: context.profileContext, preview, reportId });
                     return;
-                }
-                // First real pilot is intentionally limited to one explicitly selected group.
-                if (!Array.isArray(data.groupIds) || data.groupIds.length !== 1 ||
-                    !globalThis.MeshSubjectContext.normalizeMa003Id(data.groupIds[0])) {
-                    throw Object.assign(new Error("PILOT_ONE_GROUP"), { code: "PILOT_ONE_GROUP" });
                 }
                 if (!navigator.locks?.request) throw Object.assign(new Error("LOCK_UNAVAILABLE"), { code: "LOCK_UNAVAILABLE" });
                 const prefix = "meshNoHomeworkPending:" + context.profileContext.profileId + ":" + context.profileContext.academicYearId + ":";
                 const result = await navigator.locks.request("MeshAssistant.noHomework.write", { ifAvailable: true }, async lock => {
                     if (!lock) throw Object.assign(new Error("BUSY"), { code: "BUSY" });
                     return window.MeshNoHomeworkRead.applyPreview({
-                        ...options, groupIds: data.groupIds, shouldStop: () => run.stop,
+                        ...options, shouldStop: () => run.stop,
                         reserve: async slot => {
                             guard();
                             const key = prefix + slot;

@@ -89,6 +89,10 @@ body {
     white-space: nowrap;
 }
 
+.filter-chip[hidden] {
+    display: none;
+}
+
 .btn-primary {
     border: none;
     border-radius: 0.55rem;
@@ -174,6 +178,25 @@ body {
     border-radius: 0.75rem;
     cursor: pointer;
     user-select: none;
+}
+
+.homework-group {
+    margin-top: 0.55rem;
+    margin-bottom: 0;
+}
+
+div.homework-group .class-header {
+    cursor: default;
+}
+
+.homework-group summary .class-meta::after {
+    content: "▸";
+    display: inline-block;
+    margin-left: 0.5rem;
+}
+
+.homework-group[open] summary .class-meta::after {
+    transform: rotate(90deg);
 }
 
 .class-header::-webkit-details-marker {
@@ -466,8 +489,13 @@ html[data-style="editorial"] .stat-item {
     padding: 0.85rem 1rem;
 }
 
-html[data-style="editorial"] .stat-item:nth-child(2) {
+html[data-style="editorial"] .report-summary:not(.summary-homework) .stat-item:nth-child(2),
+html[data-style="editorial"] .stat-homework-marked {
     border-left-color: #16a34a;
+}
+
+html[data-style="editorial"] .stat-homework-gaps {
+    border-left-color: #d97706;
 }
 
 html[data-style="editorial"] .stat-item.disputed {
@@ -802,8 +830,13 @@ html[data-style="editorial"] .report-table tr.row-disputed td:first-child {
         border-radius: 6px !important;
     }
 
-    html[data-style="editorial"] .stat-item:nth-child(2) {
+    html[data-style="editorial"] .report-summary:not(.summary-homework) .stat-item:nth-child(2),
+    html[data-style="editorial"] .stat-homework-marked {
         border-left-color: #16a34a !important;
+    }
+
+    html[data-style="editorial"] .stat-homework-gaps {
+        border-left-color: #d97706 !important;
     }
 
     html[data-style="editorial"] .stat-item.disputed {

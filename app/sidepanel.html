@@ -226,14 +226,10 @@
         <div id="assistantsStaging" class="assistants-staging" aria-hidden="true">
             <div id="assistantsSectionLabel" style="display:none;"></div>
             <section id="noHomeworkPanel" class="kgc-stack" aria-label="Без домашнего задания">
-                <p class="settings-note" data-hw-note>Будущие уроки без ДЗ. Существующие задания не изменяются. Запись пока отключена.</p>
+                <p class="settings-note" data-hw-note>Ассистент проверит будущие уроки всех групп и проставит «Без ДЗ» там, где есть пропуски.</p>
                 <p class="settings-note">Период: <span data-hw-period>Определяется по расписанию</span></p>
-                <fieldset class="card kgc-stack" data-hw-controls hidden>
-                    <legend>Группа для первой приёмки</legend>
-                    <label class="check-row"><input type="checkbox" data-hw-all checked> Все группы</label>
-                    <div class="kgc-stack" data-hw-groups></div>
-                </fieldset>
-                <button type="button" class="kgc-btn kgc-btn--primary" data-hw-live>Проверить журнал</button>
+                <button type="button" class="kgc-btn kgc-btn--primary" data-hw-live>Проверить и проставить «Без ДЗ»</button>
+                <button type="button" class="kgc-btn" data-hw-preview>Только проверить</button>
             </section>
             <div id="assistantsAccordion" style="display:none;">
             <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
@@ -688,11 +684,11 @@
                 <div class="guide-assistants-list">
                     <details class="guide-changelog">
                         <summary class="guide-changelog-trigger">
-                            <span>Показатели эффективности</span>
+                            <span>Без ДЗ</span>
                             <span class="guide-changelog-chevron">▾</span>
                         </summary>
                         <div class="guide-changelog-body">
-                            <p>Работает на любой странице <code>school.mos.ru</code>. Показывает обязательные и дополнительные показатели учителя, позволяет переключать расчётные периоды и рассчитывает примерную надбавку.</p>
+                            <p>Проверяет будущие уроки всех групп и проставляет «Без ДЗ» там, где есть пропуски. Кнопка «Только проверить» показывает пропуски в отчёте без изменений в журнале.</p>
                         </div>
                     </details>
 
@@ -703,6 +699,16 @@
                         </summary>
                         <div class="guide-changelog-body">
                             <p>Работает на любой странице <code>school.mos.ru</code>. Показывает расписание уроков на сегодня и запускает прикреплённые сценарии по времени урока в фоновом режиме.</p>
+                        </div>
+                    </details>
+
+                    <details class="guide-changelog">
+                        <summary class="guide-changelog-trigger">
+                            <span>Показатели эффективности</span>
+                            <span class="guide-changelog-chevron">▾</span>
+                        </summary>
+                        <div class="guide-changelog-body">
+                            <p>Работает на любой странице <code>school.mos.ru</code>. Показывает обязательные и дополнительные показатели учителя, позволяет переключать расчётные периоды и рассчитывает примерную надбавку.</p>
                         </div>
                     </details>
 
@@ -732,9 +738,10 @@
                     <div class="guide-release">
                         <div class="guide-release-title">Текущее обновление</div>
                         <ul class="guide-release-list">
-                            <li>Добавлен блок показателей эффективности учителя на school.mos.ru с наглядными полукруговыми шкалами порога и факта.</li>
-                            <li>Появился выбор расчётного периода, кнопка быстрого обновления данных и расчёт примерной надбавки.</li>
-                            <li>Выровнены отступы, скругления и шрифты во всех вкладках, добавлен кастомный выпадающий список в стиле панели.</li>
+                            <li>Новый ассистент «Без ДЗ» проверяет будущие уроки и проставляет отметки там, где есть пропуски.</li>
+                            <li>Обновили работу «Запуска уроков» с расписанием и сценариями.</li>
+                            <li>Добавили NexusUI и обновили оформление панели ассистентов.</li>
+                            <li>Готовим версию 2.6.0 к публикации в магазине расширений.</li>
                         </ul>
                     </div>
 
@@ -746,6 +753,14 @@
                         <div class="guide-changelog-body">
                             <div class="guide-release">
                                 <div class="guide-release-title">Предыдущее обновление</div>
+                                <ul class="guide-release-list">
+                                    <li>Добавлен блок показателей эффективности учителя на school.mos.ru с наглядными полукруговыми шкалами порога и факта.</li>
+                                    <li>Появился выбор расчётного периода, кнопка быстрого обновления данных и расчёт примерной надбавки.</li>
+                                    <li>Выровнены отступы, скругления и шрифты во всех вкладках, добавлен кастомный выпадающий список в стиле панели.</li>
+                                </ul>
+                            </div>
+                            <div class="guide-release">
+                                <div class="guide-release-title">Более ранние изменения</div>
                                 <ul class="guide-release-list">
                                     <li>Обновлён интерфейс: единые отступы, новые тумблеры и плавные переходы.</li>
                                     <li>Добавлен путеводитель по ассистентам и быстрый доступ к справке (?).</li>

@@ -1079,7 +1079,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
-        globalThis.MeshNoHomeworkUI?.reset();
+        if (msg.reason !== "tab_activated") globalThis.MeshNoHomeworkUI?.reset();
         invalidateSkillsClasses();
         reportsRequest += 1;
         reportsViewProfile = null;
@@ -1292,7 +1292,7 @@ const ROLE_CONFIG = {
 
 function getAssistantIconSvg(assistantId, size = 22) {
     if (assistantId === "no-homework") {
-        return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 12h8"/></svg>`;
+        return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.4 6.7 11 3.8a1.6 1.6 0 0 1 2 0l6.2 5a4 4 0 0 1 1.5 3.1v7.5a1.5 1.5 0 0 1-1.5 1.5h-3.1M5.2 8.5a4.2 4.2 0 0 0-1.9 3.4v7.5a1.5 1.5 0 0 0 1.5 1.5h7.8"/><path d="m3.3 11 17.4 8.6m0-8.6-17.4 8.6" stroke-width="2.5"/></svg>`;
     }
     if (assistantId === "lessons") {
         return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;

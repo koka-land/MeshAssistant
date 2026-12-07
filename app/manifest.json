@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "МЭШ Ассистент",
   "version": "2.6.0",
-  "version_name": "2.6.0 RC1 (Nexus Edition)",
+  "version_name": "2.6.0 (Nexus Edition)",
   "description": "Автоматизация работы с электронным журналом МЭШ",
   "permissions": [
     "sidePanel",

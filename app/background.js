@@ -1082,6 +1082,16 @@ function validateHomeworkReport(raw) {
         if (!Number.isSafeInteger(n) || n < 0 || n > 100000) fail();
         totals[k] = n;
     }
+    const groupTitles = new Map();
+    if (raw.groups !== undefined) {
+        if (!Array.isArray(raw.groups) || raw.groups.length !== totals.groups) fail();
+        for (const group of raw.groups) {
+            if (!group || typeof group.id !== "string" || !/^\d+$/.test(group.id) ||
+                groupTitles.has(group.id) || typeof group.title !== "string" ||
+                !group.title.trim() || group.title.length > 500) fail();
+            groupTitles.set(group.id, group.title);
+        }
+    }
     if (!Array.isArray(raw.rows) || raw.rows.length > 10000) fail();
     const counts = { candidate: 0, blocked: 0, applied: 0, skipped: 0, uncertain: 0, remaining: 0 };
     const rows = raw.rows.map(row => {
@@ -1090,12 +1100,19 @@ function validateHomeworkReport(raw) {
             typeof row.subject !== "string" || !row.subject.trim() || row.subject.length > 500 ||
             !Object.hasOwn(counts,row.status)) fail();
         counts[row.status]++;
-        return { date: row.date, group: row.group, subject: row.subject, status: row.status };
+        if (raw.groups !== undefined && groupTitles.get(row.groupId) !== row.group) fail();
+        return {
+            date: row.date, group: row.group, subject: row.subject, status: row.status,
+            ...(raw.groups !== undefined && { groupId: row.groupId })
+        };
     });
     if (counts.blocked !== totals.blocked || ["applied","skipped","uncertain","remaining"].some(k => counts[k] !== totals[k]) ||
         (raw.mode === "read" ? counts.candidate !== totals.candidates || totals.applied+totals.skipped+totals.uncertain+totals.remaining !== 0 :
             counts.candidate !== 0 || totals.candidates !== totals.applied+totals.skipped+totals.uncertain+totals.remaining)) fail();
-    return { mode: raw.mode, from: raw.from, through: raw.through, totals, rows, code: raw.code };
+    return {
+        mode: raw.mode, from: raw.from, through: raw.through, totals, rows, code: raw.code,
+        ...(raw.groups !== undefined && { groups: Array.from(groupTitles, ([id, title]) => ({ id, title })) })
+    };
 }
 
 function publicReport(record, index) {
@@ -2350,7 +2367,7 @@ async function broadcastSchoolMosAvailability(preferredWindowId = null) {
     }).catch(() => {});
 }
 
-function invalidateLessonsSchedule(windowId) {
+function invalidateLessonsSchedule(windowId, reason) {
     if (Number.isInteger(windowId)) {
         const revision = scheduleWindowRevisions.get(windowId) || 0;
         scheduleWindowRevisions.set(windowId, revision + 1);
@@ -2358,7 +2375,7 @@ function invalidateLessonsSchedule(windowId) {
     chrome.runtime.sendMessage({
         target: "sidepanel", type: "lessons_schedule_invalidated", windowId
     }).catch(() => {});
-    chrome.runtime.sendMessage({ target: "sidepanel", type: "mesh_context_changed", windowId }).catch(() => {});
+    chrome.runtime.sendMessage({ target: "sidepanel", type: "mesh_context_changed", windowId, reason }).catch(() => {});
 }
 
 chrome.cookies?.onChanged?.addListener(({ cookie }) => {
@@ -2368,7 +2385,7 @@ chrome.cookies?.onChanged?.addListener(({ cookie }) => {
 });
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-    invalidateLessonsSchedule(windowId);
+    invalidateLessonsSchedule(windowId, "tab_activated");
     untrackPendingCloseTab(tabId).catch(() => {});
     chrome.tabs.get(tabId, (tab) => {
         if (!chrome.runtime.lastError && tab) {
@@ -3098,11 +3115,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (action === "reload_active_tab") {
         (async () => {
-            const meshTab = await findSchoolMosTab(msg.windowId);
+            const meshTab = await findSchoolMosTab(msg.windowId, { requireWindow: msg.meshOnly === true });
             if (meshTab?.id) {
                 chrome.tabs.reload(meshTab.id);
                 return;
             }
+            if (msg.meshOnly === true) return;
             const tabs = await chrome.tabs.query(getActiveTabQuery(msg.windowId));
             if (tabs?.[0]?.id) chrome.tabs.reload(tabs[0].id);
         })();
@@ -3134,7 +3152,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const homeworkRead = payload.action === "preview_no_homework" || homeworkApply || homeworkStop;
             if (homeworkStop && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") ||
                 typeof payload.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.readId))) throw smartPickReadError("UNAUTHORIZED_SENDER");
-            if (homeworkApply && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") || payload.confirmed !== true)) {
+            if (homeworkApply && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") || (payload.confirmed !== true || payload.scope !== "all"))) {
                 throw smartPickReadError("CONFIRMATION_REQUIRED");
             }
             const profileBound = schedule || skillsClasses || startSkills || homeworkRead;
@@ -3155,7 +3173,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const tabUrl = tab.url || "";
 
             const initiating = profileBound ? await readLessonTabContext(tab) : null;
-            if (startSkills || homeworkApply) requireInitiatingProfile(payload.profileContext, initiating.owner);
+            if (startSkills) requireInitiatingProfile(payload.profileContext, initiating.owner);
             const routedPayload = profileBound ? {
                 ...payload,
                 profileContext: globalThis.MeshSubjectContext.normalizeProfileContext(initiating.owner)
