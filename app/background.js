@@ -1983,6 +1983,80 @@ async function searchLibraryCascade({
     return null;
 }
 
+// Native journal catalogue: observed same-origin query, exact schedule evidence.
+async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, context, schoolHeaders, urlContext }) {
+    const normalize = globalThis.MeshSubjectContext.normalizeMa003Id;
+    const level = normalize(catalogClassLevel);
+    if (level === null) throw smartPickReadError("CLASS_LEVEL_ID_UNVERIFIED");
+    if (!Array.isArray(catalogThemes) || !catalogThemes.length) throw smartPickReadError("SUBJECT_PROGRAMS_UNAVAILABLE");
+    const themes = new Map();
+    for (const unit of catalogThemes) {
+        const id = normalize(unit?.id);
+        const programs = Array.isArray(unit?.programIds) ? unit.programIds.map(normalize) : [];
+        if (id === null || !programs.length || programs.some(p => p === null)) {
+            throw smartPickReadError("SUBJECT_PROGRAMS_UNAVAILABLE");
+        }
+        const set = themes.get(id) || new Set();
+        for (const p of programs) set.add(p);
+        themes.set(id, set);
+    }
+    const ids = [...themes.keys()];
+    const candidates = [], seen = new Set();
+    let expectedTotal = null, expectedEntities = null;
+    const validIds = values => Array.isArray(values) && values.length &&
+        values.every(v => normalize(v) !== null) ? values.map(normalize) : null;
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    for (let page = 1; page <= 5; page++) {
+        const json = await readSmartPickJson(`${MOS_SCHOOL_ORIGIN}/api/lib/search/v3/materials`, {
+            method: "POST",
+            credentials: "include",
+            redirect: "error",
+            headers: { ...schoolHeaders, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                query: {
+                    aliases: [{ code: "scenario", children: ["lesson", "theme", "meeting", "class", "summary"].map(code => ({ code })) }],
+                    filter: { class_level_ids: [level], theme_frame_ids: ids }
+                },
+                scope: "vvm", sort: { field: "updated_at", order: "desc" },
+                page, per_page: 30
+            })
+        }, schoolHeaders, "LIBRARY_READ_FAILED");
+        const meta = json?.page;
+        if (!Array.isArray(json?.data) || !Number.isInteger(meta?.total) ||
+            !Number.isInteger(meta?.total_entities) || meta.total_entities < 0 ||
+            meta.total < 0 || meta.total > 5 || meta.number !== page ||
+            meta.size !== 30 || json.data.length > 30 ||
+            (expectedTotal !== null && (meta.total !== expectedTotal || meta.total_entities !== expectedEntities))) {
+            throw smartPickReadError("INVALID_LIBRARY_RESPONSE");
+        }
+        expectedTotal = meta.total; expectedEntities = meta.total_entities;
+        if (expectedTotal === 0 && (expectedEntities !== 0 || json.data.length)) throw smartPickReadError("INVALID_LIBRARY_RESPONSE");
+        for (const mat of json.data) {
+            if (!mat || typeof mat !== "object" || typeof mat.uuid !== "string" ||
+                !uuidPattern.test(mat.uuid) || seen.has(mat.uuid)) throw smartPickReadError("INVALID_LIBRARY_RESPONSE");
+            seen.add(mat.uuid);
+            if (mat.type !== "LessonTemplate" || mat.template_type !== "common" || mat.alias !== "lesson_template") continue;
+            const subjects = validIds(mat.subject_ids), levels = validIds(mat.class_level_ids);
+            const frames = validIds(mat.theme_frame_ids), programs = validIds(mat.subject_program_ids);
+            if (!subjects?.includes(context.subjectId) || !levels?.includes(level) || !frames || !programs) continue;
+            const overlap = new Set(frames.filter(frame => themes.has(frame) &&
+                programs.some(program => themes.get(frame).has(program))));
+            if (!overlap.size) continue;
+            if (mat.launch_url !== `${MOS_LIB_ORIGIN}/cms/materials/${mat.uuid}/launch`) continue;
+            candidates.push({ mat, overlap: overlap.size });
+        }
+        if (page >= expectedTotal) break;
+    }
+    if (seen.size !== expectedEntities) throw smartPickReadError("INVALID_LIBRARY_RESPONSE");
+    if (!candidates.length) return null;
+    // Keep DE priority and Wilson ranking; no neighbouring grade or title-only fallback.
+    candidates.sort((a,b) => b.overlap - a.overlap ||
+        (Number(b.mat.wilson_score) || 0) - (Number(a.mat.wilson_score) || 0));
+    const best = candidates[0].mat;
+    const launchMat = { ...best, id: best.uuid };
+    return formatSmartScenario(launchMat, { step: "native_de", materialNumericId: String(best.id ?? "") }, urlContext);
+}
+
 async function pickScenarioForLesson({
     groupId,
     lessonId = null,
@@ -1995,6 +2069,8 @@ async function pickScenarioForLesson({
     teacherId = null,
     subjectProgramIds,
     programStatus,
+    catalogClassLevel = null,
+    catalogThemes = [],
     source = "explicit"
 }, initiating = null) {
     const contract = globalThis.MeshSubjectContext;
@@ -2052,6 +2128,19 @@ async function pickScenarioForLesson({
                 scenario: formatSmartScenario(directCandidates[0].mat, {}, urlContext)
             };
         }
+    }
+
+    // The native journal route is bound to the initiating school profile.
+    // The DE/program association is evidence from this lesson, not a global programme guess.
+    if (initiating && context.source === "api_schedule" && catalogThemes.length) {
+        if (String(context.teacherId) !== String(initiating.owner.profileId)) {
+            return smartPickFailure("PROFILE_CONTEXT_CHANGED");
+        }
+        const scenario = await searchNativeLessonCatalogue({
+            catalogClassLevel, catalogThemes, context, schoolHeaders, urlContext
+        });
+        await assertSmartPickContext(schoolHeaders);
+        return scenario ? { ok: true, source: "library", scenario } : smartPickFailure("NO_SCENARIO_FOUND");
     }
 
     // Do not fall through to alternative materials when the program contract
