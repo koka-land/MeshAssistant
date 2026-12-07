@@ -2079,8 +2079,12 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
         candidates.sort((a,b) => b.overlap - a.overlap ||
             (Number(b.mat.wilson_score) || 0) - (Number(a.mat.wilson_score) || 0));
         const best = candidates[0].mat;
-        const launchMat = { ...best, id: best.uuid };
-        return formatSmartScenario(launchMat, { step: tier.step, materialNumericId: String(best.id ?? "") }, urlContext);
+        // Composer management takes the catalogue numeric material ID, not its UUID.
+        const materialId = String(best.id ?? "");
+        if (!/^[1-9]\d*$/.test(materialId) || !Number.isSafeInteger(Number(materialId))) {
+            throw smartPickReadError("INVALID_LIBRARY_RESPONSE");
+        }
+        return formatSmartScenario(best, { step: tier.step, materialNumericId: materialId }, urlContext);
     }
     return null;
 }
