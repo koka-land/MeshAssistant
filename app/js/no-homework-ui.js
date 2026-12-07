@@ -19,7 +19,7 @@
         WRITE_DISABLED: "Реальная запись пока отключена.",
         LOCK_UNAVAILABLE: "Не удалось получить безопасную блокировку записи."
     };
-    let running = false, generation = 0, activeReadId = null, applying = false;
+    let running = false, generation = 0, activeReadId = null, applying = false, started = false;
     let preview = null, profile = null, writeEnabled = false;
     const status = (state, detail) => globalThis.upsertAssistantStatus?.(ID, { state, detail });
     const clearStatus = () => globalThis.clearNoHomeworkStatus?.();
@@ -44,13 +44,13 @@
             : "Только будущие даты. Проверка журнала без записи; реальное применение пока отключено.";
     }
     function reset() {
-        generation++; activeReadId = null; running = false; applying = false;
+        generation++; activeReadId = null; running = false; applying = false; started = false;
         preview = profile = null; writeEnabled = false; all.checked = true;
         groups.replaceChildren(); controls.hidden = true;
         card.setRunning(false); card.hideRunPanel(); clearStatus(); syncControls();
     }
     function start(isApply) {
-        running = true; applying = isApply; activeReadId = crypto.randomUUID();
+        running = true; started = true; applying = isApply; activeReadId = crypto.randomUUID();
         card.hideRunPanel(); card.showRunPanel("neutral"); card.setRunning(true);
         card.refs.pauseBtn.disabled = card.refs.stopBtn.disabled = true;
         card.refs.status.textContent = "Подготовка";
@@ -114,7 +114,7 @@
         if (!response?.ok) {
             const code = response?.code || (isApply ? "UNKNOWN_RESULT" : "READ_FAILED");
             if (isApply) { writeEnabled = false; profile = null; }
-            finish(false, "Проверка не завершена", errors[code] || `Операция недоступна (${code}).`);
+            finish(false, "Проверка не завершена", errors[code] || (isApply ? `${errors.UNKNOWN_RESULT} (${code})` : `Операция недоступна (${code}).`));
             return;
         }
         if (isApply) {
@@ -143,6 +143,6 @@
     }
     controls.addEventListener("change", syncControls);
     button.addEventListener("click", () => run(writeEnabled));
-    globalThis.MeshNoHomeworkUI = Object.freeze({ reset, handleProgress, open: () => { if (!running && !preview) run(); } });
+    globalThis.MeshNoHomeworkUI = Object.freeze({ reset, handleProgress, open: () => { if (!running && !started) run(); } });
     syncControls();
 })();
