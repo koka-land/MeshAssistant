@@ -3086,7 +3086,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const schedule = payload.action === "fetch_today_schedule";
             const skillsClasses = payload.action === "fetch_skills_classes";
             const startSkills = payload.action === "start";
-            const homeworkRead = payload.action === "preview_no_homework";
+            const homeworkApply = payload.action === "apply_no_homework";
+            const homeworkRead = payload.action === "preview_no_homework" || homeworkApply;
+            if (homeworkApply && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") || payload.confirmed !== true)) {
+                throw smartPickReadError("CONFIRMATION_REQUIRED");
+            }
             const profileBound = schedule || skillsClasses || startSkills || homeworkRead;
             const scheduleRevision = schedule ? scheduleWindowRevisions.get(msg.windowId) : undefined;
             const tab = await findSchoolMosTab(msg.windowId, {
@@ -3105,14 +3109,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const tabUrl = tab.url || "";
 
             const initiating = profileBound ? await readLessonTabContext(tab) : null;
-            if (startSkills) requireInitiatingProfile(payload.profileContext, initiating.owner);
+            if (startSkills || homeworkApply) requireInitiatingProfile(payload.profileContext, initiating.owner);
             const routedPayload = profileBound ? {
                 ...payload,
                 profileContext: globalThis.MeshSubjectContext.normalizeProfileContext(initiating.owner)
             } : payload;
             let attempt = await sendMessageToTabOnce(tab.id, routedPayload);
 
-            if (!attempt.ok) {
+            if (!attempt.ok && !homeworkApply) {
                 const injected = await injectContentScripts(tab.id);
                 if (injected) {
                     attempt = await sendMessageToTabOnce(tab.id, routedPayload);
@@ -3122,6 +3126,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!attempt.ok) {
                 sendResponse?.({
                     ok: false,
+                    ...(homeworkApply && { code: "UNKNOWN_RESULT" }),
                     isSchoolMos: true,
                     isClassJournal: false,
                     url: "",
