@@ -1063,6 +1063,13 @@ function upsertAssistantStatus(assistantId, patch) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (msg?.target === "no_homework_progress") {
+        if (currentWindowId !== null && sender?.tab?.windowId === currentWindowId &&
+            isSchoolMosUrl(sender?.url || sender?.tab?.url || "")) {
+            globalThis.MeshNoHomeworkUI?.handleProgress(msg);
+        }
+        return;
+    }
     if (msg?.target !== "sidepanel") return;
 
     const incomingWindowId = msg.windowId ?? sender?.tab?.windowId;
