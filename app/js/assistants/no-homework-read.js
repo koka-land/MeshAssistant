@@ -37,14 +37,14 @@
         for (const [k,v] of Object.entries(params)) u.searchParams.set(k, String(v));
         return u.toString();
     }
-    async function readPreview({ profileContext, read, guard, onProgress = () => {}, today = getMoscowScheduleTime(Date.now()).date, day = null, groupIds = null }) {
+    async function readPreview({ profileContext, read, guard, onProgress = () => {}, today = getMoscowScheduleTime(Date.now()).date, day = null, groupIds = null, futureOnly = false }) {
         const teacher = id(profileContext?.profileId), year = id(profileContext?.academicYearId);
         if (!teacher || !year) fail("PROFILE_CONTEXT_MISSING");
         date(today);
         // Calendar horizon of the current academic year, not a publication-date assumption.
         const horizon = `${Number(today.slice(0,4)) + (Number(today.slice(5,7)) >= 9 ? 1 : 0)}-08-31`;
         if (day !== null && (date(day) <= today || day > horizon)) fail("INVALID_RANGE");
-        const start = day || step(today, 1), end = day || horizon;
+        const start = day || (futureOnly ? step(today, 1) : today), end = day || horizon;
         if (groupIds !== null && (!Array.isArray(groupIds) || groupIds.some(g => !id(g)))) fail("INVALID_GROUPS");
         const selected = groupIds === null ? null : new Set(groupIds.map(id));
         if (selected && (!selected.size || selected.has(null) || selected.has(undefined))) fail("INVALID_GROUPS");
@@ -161,7 +161,7 @@
         today = getMoscowScheduleTime(Date.now()).date, onProgress = () => {} }) {
         const teacher = id(profileContext?.profileId);
         if (!teacher || typeof post !== "function" || typeof reserve !== "function" || typeof release !== "function") fail("INVALID_RECORD");
-        const preview = await readPreview({ profileContext, read, guard, today, groupIds, onProgress });
+        const preview = await readPreview({ profileContext, read, guard, today, groupIds, onProgress, futureOnly: true });
         if (groupIds !== null && groupIds.some(g => !preview.groups.some(row => row.id === id(g)))) fail("INVALID_GROUPS");
         const candidates = preview.groups.flatMap(group => group.gaps.map(gap => ({ ...gap, groupId: group.id })))
             .sort((a,b) => a.date.localeCompare(b.date) || Number(a.groupId)-Number(b.groupId));
