@@ -206,6 +206,17 @@
             return true;
         }
 
+        if (action === "stop_no_homework") {
+            const run = window.meshNoHomeworkActiveRun;
+            if (!run || run.id !== data.readId || !_sender || _sender.id !== chrome.runtime.id) {
+                sendResponse?.({ ok: false, code: "NO_ACTIVE_RUN" });
+                return false;
+            }
+            run.stop = true;
+            sendResponse?.({ ok: true });
+            return false;
+        }
+
         if (action === "preview_no_homework" || action === "apply_no_homework") {
             // MA-HW-003 pilot interlock: enable only after explicit owner acceptance.
             const writeEnabled = false;
@@ -219,6 +230,8 @@
                 return false;
             }
             window.meshNoHomeworkReadPending = true;
+            const run = { id: data.readId, stop: false };
+            window.meshNoHomeworkActiveRun = run;
             (async () => {
                 const context = captureApiContext();
                 requireApiProfile(data.profileContext, context);
@@ -240,10 +253,22 @@
                         } catch { /* No status receiver. */ }
                     }
                 };
+                const save = async homework => {
+                    try {
+                        const response = await saveReportToHistory({ assistantId: "no-homework", homework }, context);
+                        return response?.ok && typeof response.id === "string" ? response.id : null;
+                    } catch { return null; }
+                };
                 if (!applying) {
-                    const preview = await window.MeshNoHomeworkRead.readPreview(options);
+                    const preview = await window.MeshNoHomeworkRead.readPreview({ ...options, guard: () => {
+                        guard();
+                        if (run.stop) throw Object.assign(new Error("STOPPED"), { code: "STOPPED" });
+                    }});
                     guard();
-                    sendResponse?.({ ok: true, profileContext: context.profileContext, preview, writeEnabled });
+                    if (run.stop) throw Object.assign(new Error("STOPPED"), { code: "STOPPED" });
+                    const reportId = await save(window.MeshNoHomeworkRead.reportPreview(preview));
+                    guard();
+                    sendResponse?.({ ok: true, profileContext: context.profileContext, preview, writeEnabled, reportId });
                     return;
                 }
                 // First real pilot is intentionally limited to one explicitly selected group.
@@ -256,7 +281,7 @@
                 const result = await navigator.locks.request("MeshAssistant.noHomework.write", { ifAvailable: true }, async lock => {
                     if (!lock) throw Object.assign(new Error("BUSY"), { code: "BUSY" });
                     return window.MeshNoHomeworkRead.applyPreview({
-                        ...options, groupIds: data.groupIds,
+                        ...options, groupIds: data.groupIds, shouldStop: () => run.stop,
                         reserve: async slot => {
                             guard();
                             const key = prefix + slot;
@@ -272,11 +297,16 @@
                     });
                 });
                 guard();
-                sendResponse?.({ ok: true, profileContext: context.profileContext, result });
+                const reportId = await save(result.report);
+                guard();
+                sendResponse?.({ ok: true, profileContext: context.profileContext, result, reportId });
             })().catch(err => sendResponse?.({
                 ok: false, code: err?.code || "READ_FAILED",
                 ...(err?.code === "API_HTTP_ERROR" && Number.isInteger(err.status) && { status: err.status })
-            })).finally(() => { window.meshNoHomeworkReadPending = false; });
+            })).finally(() => {
+                window.meshNoHomeworkReadPending = false;
+                if (window.meshNoHomeworkActiveRun === run) window.meshNoHomeworkActiveRun = null;
+            });
             return true;
         }
 
