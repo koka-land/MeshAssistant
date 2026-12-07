@@ -1061,11 +1061,41 @@ function normalizeReportRecord(raw, fallbackIndex = 0) {
 }
 
 function reportOwner(context) {
-    return { profileId: context.profileId, storeId: context.storeId };
+    return { profileId: context.profileId, storeId: context.storeId, academicYearId: context.academicYearId };
 }
 
 function ownsReport(report, owner) {
-    return report?.owner?.profileId === owner.profileId && report.owner.storeId === owner.storeId;
+    return report?.owner?.profileId === owner.profileId && report.owner.storeId === owner.storeId &&
+        (report.assistantId !== "no-homework" || (Boolean(owner.academicYearId) && report.owner.academicYearId === owner.academicYearId));
+}
+
+function validateHomeworkReport(raw) {
+    const fail = () => { throw smartPickReadError("INVALID_PAYLOAD"); };
+    const isDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        Number.isFinite(Date.parse(value + "T00:00:00Z")) && new Date(value + "T00:00:00Z").toISOString().slice(0,10) === value;
+    if (!raw || typeof raw !== "object" || !["read","apply"].includes(raw.mode) || !isDate(raw.from) ||
+        !(raw.through === null || (isDate(raw.through) && raw.through >= raw.from)) ||
+        !(raw.code === null || (typeof raw.code === "string" && /^[A-Z_]{1,60}$/.test(raw.code)))) fail();
+    const totals = {};
+    for (const k of ["groups","homework","marked","candidates","blocked","applied","skipped","uncertain","remaining"]) {
+        const n = raw.totals?.[k];
+        if (!Number.isSafeInteger(n) || n < 0 || n > 100000) fail();
+        totals[k] = n;
+    }
+    if (!Array.isArray(raw.rows) || raw.rows.length > 10000) fail();
+    const counts = { candidate: 0, blocked: 0, applied: 0, skipped: 0, uncertain: 0, remaining: 0 };
+    const rows = raw.rows.map(row => {
+        if (!row || !isDate(row.date) || !raw.through || row.date < raw.from || row.date > raw.through ||
+            typeof row.group !== "string" || !row.group.trim() || row.group.length > 500 ||
+            typeof row.subject !== "string" || !row.subject.trim() || row.subject.length > 500 ||
+            !Object.hasOwn(counts,row.status)) fail();
+        counts[row.status]++;
+        return { date: row.date, group: row.group, subject: row.subject, status: row.status };
+    });
+    if (counts.blocked !== totals.blocked || ["applied","skipped","uncertain","remaining"].some(k => counts[k] !== totals[k]) ||
+        (raw.mode === "read" ? counts.candidate !== totals.candidates || totals.applied+totals.skipped+totals.uncertain+totals.remaining !== 0 :
+            counts.candidate !== 0 || totals.candidates !== totals.applied+totals.skipped+totals.uncertain+totals.remaining)) fail();
+    return { mode: raw.mode, from: raw.from, through: raw.through, totals, rows, code: raw.code };
 }
 
 function publicReport(record, index) {
@@ -2425,6 +2455,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
+                    if (assistantId === "no-homework") {
+                        if (!owner.academicYearId) throw smartPickReadError("PROFILE_CONTEXT_MISSING");
+                        const homework = validateHomeworkReport(raw.homework);
+                        const entry = { id: generateReportId(), owner, assistantId, assistant: "Без ДЗ", createdAt: new Date().toISOString(), homework };
+                        history.unshift(entry);
+                        await assertReportsContext(context);
+                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                        broadcastReportsUpdated();
+                        await assertReportsContext(context);
+                        sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
+                        return;
+                    }
+
                     // R-036: валидация числовых полей summary и allowlist полей
                     const ALLOWED_SUMMARY_KEYS = ["classes", "success", "skipped", "noData", "errors", "disputed"];
                     let cleanSummary;
@@ -3087,7 +3130,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const skillsClasses = payload.action === "fetch_skills_classes";
             const startSkills = payload.action === "start";
             const homeworkApply = payload.action === "apply_no_homework";
-            const homeworkRead = payload.action === "preview_no_homework" || homeworkApply;
+            const homeworkStop = payload.action === "stop_no_homework";
+            const homeworkRead = payload.action === "preview_no_homework" || homeworkApply || homeworkStop;
+            if (homeworkStop && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") ||
+                typeof payload.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.readId))) throw smartPickReadError("UNAUTHORIZED_SENDER");
             if (homeworkApply && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") || payload.confirmed !== true)) {
                 throw smartPickReadError("CONFIRMATION_REQUIRED");
             }
@@ -3116,7 +3162,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } : payload;
             let attempt = await sendMessageToTabOnce(tab.id, routedPayload);
 
-            if (!attempt.ok && !homeworkApply) {
+            if (!attempt.ok && !homeworkApply && !homeworkStop) {
                 const injected = await injectContentScripts(tab.id);
                 if (injected) {
                     attempt = await sendMessageToTabOnce(tab.id, routedPayload);
@@ -3141,7 +3187,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                 }
                 await assertLessonTabContext(initiating);
-                if ((skillsClasses || homeworkRead) && attempt.res?.ok) {
+                if ((skillsClasses || (homeworkRead && !homeworkStop)) && attempt.res?.ok) {
                     requireInitiatingProfile(attempt.res.profileContext, initiating.owner);
                 }
                 if (schedule && scheduleRevision !== scheduleWindowRevisions.get(msg.windowId)) {
