@@ -1616,7 +1616,6 @@ document.querySelectorAll("[data-role-open]").forEach(btn => {
         openRoleScreen(btn.dataset.roleOpen);
     });
 });
-document.getElementById("openNoHomeworkDemoBtn")?.addEventListener("click", () => openAssistantModal("no-homework"));
 
 document.getElementById("roleBackBtn")?.addEventListener("click", () => {
     showDashScreen("home");
