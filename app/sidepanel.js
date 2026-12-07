@@ -1554,6 +1554,7 @@ function openAssistantModal(assistantId) {
 
     assistantModalHost.innerHTML = "";
     assistantModalHost.appendChild(node);
+    if (assistantId === "no-homework") globalThis.MeshNoHomeworkUI?.open();
 
     const metricsGrids = assistantId === "metrics"
         ? Array.from(node.querySelectorAll(".metrics-grid-3x2"))
