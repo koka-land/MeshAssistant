@@ -72,8 +72,8 @@
         if (!running || !activeReadId || msg.readId !== activeReadId) return;
         const { phase, done, total } = msg.progress || {};
         if (!Number.isSafeInteger(done) || !Number.isSafeInteger(total) || total < 1 || done < 0 || done > total) return;
-        const labels = { schedule: "Загрузка расписания", homework: "Проверка ДЗ и ЦДЗ",
-            absences: "Проверка отметок «Без ДЗ»", groupDone: "Группа проверена",
+        const labels = { schedule: "Загрузка расписания", homework: "Проверка домашнего задания",
+            absences: "Проверка домашнего задания", groupDone: "Проверка домашнего задания",
             summary: "Подготовка результата", apply: "Проставление «Без ДЗ»" };
         if (!Object.hasOwn(labels, phase)) return;
         const counter = phase === "summary" ? "Сводка" : `${done} из ${total}`;
