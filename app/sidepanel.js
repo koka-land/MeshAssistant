@@ -1691,6 +1691,10 @@ function renderReportsGrid(reports = []) {
             infoText = `Таймеров: ${st.timerCompleted ?? 0} из ${st.total ?? 0}`;
             if ((st.openFailed ?? 0) > 0) infoText += ` · ошибок: ${st.openFailed}`;
             if ((st.interruptedUnknown ?? 0) > 0) infoText += ` · прервано: ${st.interruptedUnknown}`;
+        } else if (assistantId === "no-homework" && rep.homework?.totals) {
+            const h = rep.homework;
+            infoText = h.mode === "apply" ? `Проставлено: ${h.totals.applied}` : `Пропусков: ${h.totals.candidates}`;
+            if (h.code || h.totals.blocked || h.totals.uncertain || h.totals.remaining) infoText += " · требуется проверка";
         } else {
             const classes = rep.summary?.classes ?? 0;
             infoText = classes ? `Классов обработано: ${classes}` : "Готовый отчёт";
