@@ -161,6 +161,14 @@
                 .filter(n => Number.isFinite(n) && n > 0)
         )];
 
+        // Native catalogue filters use schedule class_level and DE integration_id.
+        // Keep programme associations per DE, not an inferred programme of the class.
+        const catalogClassLevel = normalizeId(item.class_level);
+        const catalogThemes = Array.isArray(item.didactic_units) ? item.didactic_units.map(unit => ({
+            id: normalizeId(unit?.integration_id),
+            programIds: Array.isArray(unit?.subject_program_integration_ids)
+                ? unit.subject_program_integration_ids.map(normalizeId) : []
+        })) : [];
         const scripts = extractScripts(item);
         const lessonScripts = scripts.filter(s => s?.learningTargets?.forLesson !== false);
         const hasScenario = lessonScripts.length > 0;
@@ -178,6 +186,8 @@
             classLevelId,
             classNumber,
             didacticIds,
+            catalogClassLevel,
+            catalogThemes,
             lessonNumber,
             startTime: start?.time || "",
             endTime: end?.time || "",
@@ -493,7 +503,9 @@
                 ...subject,
                 lessonId: lesson.id,
                 lessonName: lesson.lessonName || lesson.subjectName || "",
-                didacticIds: lesson.didacticIds || []
+                didacticIds: lesson.didacticIds || [],
+                catalogClassLevel: lesson.catalogClassLevel,
+                catalogThemes: lesson.catalogThemes || []
             }
         });
 
