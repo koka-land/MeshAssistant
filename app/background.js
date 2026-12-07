@@ -1544,7 +1544,7 @@ const smartPickContexts = new WeakMap();
 
 function affectsLessonContext(cookie) {
     return /^(?:\.)?(?:school\.mos\.ru|mos\.ru)$/.test(cookie?.domain || "") &&
-        ["aupd_token", "profile_id", "aid", "subsystem_id"].includes(cookie.name);
+        ["aupd_token", "profile_id", "aid", "subsystem_id", "aupd_current_role"].includes(cookie.name);
 }
 
 async function readLessonTabContext(tab) {
@@ -1635,11 +1635,12 @@ async function requireRunOwner(owner, runId, windowId, initiating) {
 }
 
 async function getSmartPickSchoolHeaders(includeJson = false, storeId, url = MOS_SCHOOL_ORIGIN) {
-    const [token, profileId, aid, subsystemId] = await Promise.all([
+    const [token, profileId, aid, subsystemId, currentRole] = await Promise.all([
         getSmartPickCookie(url, "aupd_token", storeId),
         getSmartPickCookie(url, "profile_id", storeId),
         getSmartPickCookie(url, "aid", storeId),
-        getSmartPickCookie(url, "subsystem_id", storeId)
+        getSmartPickCookie(url, "subsystem_id", storeId),
+        getSmartPickCookie(url, "aupd_current_role", storeId)
     ]);
     const year = globalThis.MeshSubjectContext.requireAcademicYearId({ cookieAid: aid });
     if (!token || !globalThis.MeshSubjectContext.normalizeMa003Id(profileId)) {
@@ -1648,6 +1649,11 @@ async function getSmartPickSchoolHeaders(includeJson = false, storeId, url = MOS
         throw error;
     }
     const sub = subsystemId || "9";
+    // The observed teacher session exposes the same role in both components.
+    // Do not guess which component is global when the roles differ.
+    const roleParts = currentRole.split(":");
+    const globalRole = /^\d+$/.test(subsystemId) && roleParts.length === 2 &&
+        roleParts.every(part => part === subsystemId) ? subsystemId : null;
     return {
         "Accept": "application/json",
         ...(includeJson ? { "Content-Type": "application/json" } : {}),
@@ -1656,7 +1662,8 @@ async function getSmartPickSchoolHeaders(includeJson = false, storeId, url = MOS
         ...(profileId ? { "profile-id": String(profileId) } : {}),
         "aid": year,
         "x-mes-hostid": String(sub),
-        "x-mes-roleid": String(sub)
+        "x-mes-roleid": String(sub),
+        ...(globalRole ? { "x-mes-globalroleid": globalRole } : {})
     };
 }
 
@@ -1681,7 +1688,7 @@ async function assertSmartPickContext(expected) {
         return;
     }
     const current = await getSmartPickSchoolHeaders(false);
-    for (const key of ["Authorization", "profile-id", "aid", "x-mes-hostid", "x-mes-roleid"]) {
+    for (const key of ["Authorization", "profile-id", "aid", "x-mes-hostid", "x-mes-roleid", "x-mes-globalroleid"]) {
         if (current[key] !== expected?.[key]) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
     }
 }
@@ -1985,6 +1992,7 @@ async function searchLibraryCascade({
 
 // Native journal catalogue: observed same-origin query, exact schedule evidence.
 async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, context, schoolHeaders, urlContext }) {
+    if (!schoolHeaders["x-mes-globalroleid"]) throw smartPickReadError("LIBRARY_ROLE_UNVERIFIED");
     const normalize = globalThis.MeshSubjectContext.normalizeMa003Id;
     const level = normalize(catalogClassLevel);
     if (level === null || level < 1 || level > 11) throw smartPickReadError("CLASS_LEVEL_ID_UNVERIFIED");
@@ -2022,7 +2030,12 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
                 method: "POST",
                 credentials: "include",
                 redirect: "error",
-                headers: { ...schoolHeaders, "Content-Type": "application/json" },
+                headers: {
+                    "Accept": "application/json", "Content-Type": "application/json",
+                    "Authorization": schoolHeaders.Authorization,
+                    "x-mes-subsystem": schoolHeaders["x-mes-subsystem"],
+                    "x-mes-globalroleid": schoolHeaders["x-mes-globalroleid"]
+                },
                 body: JSON.stringify({
                     query: {
                         aliases: [{ code: "scenario", children: ["lesson", "theme", "meeting", "class", "summary"].map(code => ({ code })) }],
