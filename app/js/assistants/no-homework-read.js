@@ -137,6 +137,7 @@
                 }
                 const slot = slots.get(key(d,gid,sid));
                 if (slot) { slot.marked = true; slot.marks.push({ id: id(row.id), author: id(row.created_by) }); }
+                else for (const other of slots.values()) if (other.date === d) other.eligible = false;
             }
             const counts = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
             const gaps = [], marks = [], daySlots = [];
