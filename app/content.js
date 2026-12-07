@@ -206,7 +206,14 @@
             return true;
         }
 
-        if (action === "preview_no_homework") {
+        if (action === "preview_no_homework" || action === "apply_no_homework") {
+            // MA-HW-003 pilot interlock: enable only after explicit owner acceptance.
+            const writeEnabled = false;
+            const applying = action === "apply_no_homework";
+            if (applying && (!writeEnabled || data.confirmed !== true)) {
+                sendResponse?.({ ok: false, code: "WRITE_DISABLED" });
+                return false;
+            }
             if (window.meshNoHomeworkReadPending) {
                 sendResponse?.({ ok: false, code: "BUSY" });
                 return false;
@@ -222,19 +229,50 @@
                         throw Object.assign(new Error("CONTEXT_CHANGED"), { code: "CONTEXT_CHANGED" });
                     }
                 };
-                const preview = await window.MeshNoHomeworkRead.readPreview({
-                    profileContext: context.profileContext, today, guard,
+                const options = {
+                    profileContext: context.profileContext, today, guard, futureOnly: true,
                     read: url => window.MeshCore.apiFetch(url, { method: "GET" }, context),
                     onProgress: progress => {
                         guard();
                         if (typeof data.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(data.readId)) return;
                         try {
                             chrome.runtime.sendMessage({ target: "no_homework_progress", readId: data.readId, progress }).catch(() => {});
-                        } catch { /* Closing the panel does not change the read result. */ }
+                        } catch { /* No status receiver. */ }
                     }
+                };
+                if (!applying) {
+                    const preview = await window.MeshNoHomeworkRead.readPreview(options);
+                    guard();
+                    sendResponse?.({ ok: true, profileContext: context.profileContext, preview, writeEnabled });
+                    return;
+                }
+                // First real pilot is intentionally limited to one explicitly selected group.
+                if (!Array.isArray(data.groupIds) || data.groupIds.length !== 1 ||
+                    !globalThis.MeshSubjectContext.normalizeMa003Id(data.groupIds[0])) {
+                    throw Object.assign(new Error("PILOT_ONE_GROUP"), { code: "PILOT_ONE_GROUP" });
+                }
+                if (!navigator.locks?.request) throw Object.assign(new Error("LOCK_UNAVAILABLE"), { code: "LOCK_UNAVAILABLE" });
+                const prefix = "meshNoHomeworkPending:" + context.profileContext.profileId + ":" + context.profileContext.academicYearId + ":";
+                const result = await navigator.locks.request("MeshAssistant.noHomework.write", { ifAvailable: true }, async lock => {
+                    if (!lock) throw Object.assign(new Error("BUSY"), { code: "BUSY" });
+                    return window.MeshNoHomeworkRead.applyPreview({
+                        ...options, groupIds: data.groupIds,
+                        reserve: async slot => {
+                            guard();
+                            const key = prefix + slot;
+                            const existing = await chrome.storage.local.get(key);
+                            if (existing[key] !== undefined) return false;
+                            await chrome.storage.local.set({ [key]: true });
+                            guard();
+                            return (await chrome.storage.local.get(key))[key] === true;
+                        },
+                        release: slot => chrome.storage.local.remove(prefix + slot),
+                        post: body => window.MeshCore.apiFetch("https://school.mos.ru/api/ej/core/teacher/v1/homework_absences",
+                            { method: "POST", body: JSON.stringify(body) }, context)
+                    });
                 });
                 guard();
-                sendResponse?.({ ok: true, profileContext: context.profileContext, preview });
+                sendResponse?.({ ok: true, profileContext: context.profileContext, result });
             })().catch(err => sendResponse?.({
                 ok: false, code: err?.code || "READ_FAILED",
                 ...(err?.code === "API_HTTP_ERROR" && Number.isInteger(err.status) && { status: err.status })
