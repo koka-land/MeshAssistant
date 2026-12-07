@@ -71,7 +71,7 @@
         generation++; livePreview = null;
         simulation?.close(); simulation = null; fixture = null;
         paused = stopping = false;
-        controls.hidden = true; check.hidden = false; groups.replaceChildren();
+        controls.hidden = true; check.hidden = false; check.textContent = "Проверить"; groups.replaceChildren();
         invalidatePreview(); setRunning(false); card.hideRunPanel(); clearStatus();
     }
 
@@ -102,10 +102,12 @@
         if (!livePreview) return;
         const chosen = [...groups.querySelectorAll("input")].filter(input => all.checked || input.checked);
         const selected = new Set(chosen.map(input => input.value));
-        const rows = livePreview.groups.filter(group => selected.has(group.id));
+        const rows = livePreview.groups.filter(group => selected.has(String(group.id)));
         if (!rows.length) {
             summary.textContent = "Выберите хотя бы одну группу.";
             card.refs.summary.textContent = summary.textContent;
+            card.refs.counter.textContent = "0 групп";
+            status("done", summary.textContent);
             return;
         }
         const sums = { candidates: 0, homework: 0, marked: 0, blocked: 0 };
@@ -163,7 +165,7 @@
             label.append(input, document.createTextNode(group.title)); groups.append(label);
         }
         controls.hidden = false; setRunning(false);
-        check.hidden = true;
+        check.hidden = false; check.textContent = "Проверить выбранные";
         card.showRunPanel("success"); card.setResultBadge("success");
         card.refs.status.textContent = "Чтение завершено";
         card.refs.summary.classList.add("visible");
@@ -184,7 +186,9 @@
     });
 
     check.addEventListener("click", () => {
-        if (!simulation || running || livePreview) return;
+        if (running) return;
+        if (livePreview) { renderLiveCounts(); return; }
+        if (!simulation) return;
         invalidatePreview();
         const inputs = [...groups.querySelectorAll("input")];
         const result = simulation.check({
