@@ -224,7 +224,14 @@
                 };
                 const preview = await window.MeshNoHomeworkRead.readPreview({
                     profileContext: context.profileContext, today, guard,
-                    read: url => window.MeshCore.apiFetch(url, { method: "GET" }, context)
+                    read: url => window.MeshCore.apiFetch(url, { method: "GET" }, context),
+                    onProgress: progress => {
+                        guard();
+                        if (typeof data.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(data.readId)) return;
+                        try {
+                            chrome.runtime.sendMessage({ target: "no_homework_progress", readId: data.readId, progress }).catch(() => {});
+                        } catch { /* Closing the panel does not change the read result. */ }
+                    }
                 });
                 guard();
                 sendResponse?.({ ok: true, profileContext: context.profileContext, preview });
