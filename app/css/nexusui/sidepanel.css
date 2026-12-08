@@ -45,6 +45,38 @@
 }
 .kgc[data-theme="dark"] { --tab-active-shadow: none; }
 
+.kgc-nav-symbols {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.kgc-nav-arrow {
+    display: block;
+    inline-size: var(--kgc-header-icon-size);
+    block-size: var(--kgc-header-icon-size);
+    flex: 0 0 auto;
+    color: var(--kgc-primary);
+    transition: color var(--kgc-tr-fast);
+}
+
+.kgc-nav-arrow--back {
+    transform: rotate(180deg);
+}
+
+.kgc-nav-trigger:hover:not(:disabled) {
+    background: var(--kgc-primary-soft);
+}
+
+.kgc-nav-trigger:active:not(:disabled) {
+    background: var(--kgc-secondary-hover);
+    transform: none;
+}
+
+.kgc-nav-trigger:is(:hover, :active):not(:disabled) .kgc-nav-arrow {
+    color: var(--kgc-primary-hover);
+}
+
 .dash-topbar.kgc-header {
     grid-template-columns: var(--kgc-header-nav-size) minmax(0, 1fr) auto;
     margin: 0 0 var(--space-4);

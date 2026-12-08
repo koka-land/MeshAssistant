@@ -83,6 +83,12 @@
     </style>
 </head>
 <body>
+    <svg class="kgc-nav-symbols" width="0" height="0" aria-hidden="true" focusable="false">
+        <symbol id="kgc-nav-arrow" viewBox="0 0 16 16">
+            <path d="M2 8h12m-5-4 5 4-5 4" fill="none" stroke="currentColor"
+                stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+    </svg>
     <div class="top-bar">
         <span class="app-title">МЭШ Ассистент</span>
         <div class="brand-logo" aria-hidden="true">
@@ -123,17 +129,17 @@
 
             <div class="section-label">Полезные ссылки</div>
             <div class="links-list">
-                <button class="link-btn" data-url="https://school.mos.ru">
+                <button class="link-btn kgc-nav-trigger" data-url="https://school.mos.ru">
                     <span>
                         <span class="link-title">Электронный журнал МЭШ</span>
                     </span>
-                    <span class="link-arrow">→</span>
+                    <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                 </button>
-                <button class="link-btn" data-url="https://uchebnik.mos.ru/">
+                <button class="link-btn kgc-nav-trigger" data-url="https://uchebnik.mos.ru/">
                     <span>
                         <span class="link-title">Библиотека МЭШ</span>
                     </span>
-                    <span class="link-arrow">→</span>
+                    <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                 </button>
             </div>
         </div>
@@ -146,32 +152,32 @@
                 </header>
                 <div class="section-label">Роли</div>
                 <div class="links-list">
-                    <button type="button" class="link-btn" data-role-open="teacher">
+                    <button type="button" class="link-btn kgc-nav-trigger" data-role-open="teacher">
                         <span class="link-title">Учитель</span>
-                        <span class="link-arrow">→</span>
+                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                     </button>
-                    <button type="button" class="link-btn" data-role-open="homeroom">
+                    <button type="button" class="link-btn kgc-nav-trigger" data-role-open="homeroom">
                         <span class="link-title">Классный руководитель</span>
-                        <span class="link-arrow">→</span>
+                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                     </button>
-                    <button type="button" class="link-btn" data-role-open="headteacher">
+                    <button type="button" class="link-btn kgc-nav-trigger" data-role-open="headteacher">
                         <span class="link-title">Завуч</span>
-                        <span class="link-arrow">→</span>
+                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                     </button>
-                    <button type="button" class="link-btn" data-role-open="admin">
+                    <button type="button" class="link-btn kgc-nav-trigger" data-role-open="admin">
                         <span class="link-title">Администратор</span>
-                        <span class="link-arrow">→</span>
+                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                     </button>
                 </div>
 
                 <div class="section-label">Сервисы</div>
                 <div class="links-list">
-                    <button type="button" id="openReportsScreenBtn" class="link-btn">
+                    <button type="button" id="openReportsScreenBtn" class="link-btn kgc-nav-trigger">
                         <span>
                             <span class="link-title">Отчёты</span>
                             <span id="reportsCountMeta" class="last-report-meta"></span>
                         </span>
-                        <span class="link-arrow">→</span>
+                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
                     </button>
                 </div>
             </div>
@@ -179,7 +185,9 @@
             <!-- Экран 2: Инструменты выбранной роли (сетка 4 в ряд) -->
             <div id="dashScreenRole" class="dash-screen" hidden>
                 <header class="dash-topbar kgc-header">
-                    <button type="button" id="roleBackBtn" class="kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">←</button>
+                    <button type="button" id="roleBackBtn" class="kgc-nav-trigger kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">
+                        <svg class="kgc-nav-arrow kgc-nav-arrow--back" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg>
+                    </button>
                     <h2 id="roleScreenTitle" class="dash-screen-title kgc-header__title" tabindex="-1">Учитель</h2>
                 </header>
                 <div id="roleFavoritesBlock" class="role-favorites-block" hidden>
@@ -197,7 +205,9 @@
             <!-- Экран 3: Отчёты (сетка до 8 отчётов, 4 в ряд) -->
             <div id="dashScreenReports" class="dash-screen" hidden>
                 <header class="dash-topbar kgc-header">
-                    <button type="button" id="reportsBackBtn" class="kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">←</button>
+                    <button type="button" id="reportsBackBtn" class="kgc-nav-trigger kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">
+                        <svg class="kgc-nav-arrow kgc-nav-arrow--back" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg>
+                    </button>
                     <h2 class="dash-screen-title kgc-header__title" tabindex="-1">Отчёты</h2>
                 </header>
                 <div id="reportsGrid" class="links-list reports-list"></div>

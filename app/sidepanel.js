@@ -960,7 +960,7 @@ function renderAssistantsStatusBlock() {
     for (const [assistantId, entry] of statusEntriesByAssistant.entries()) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "link-btn";
+        btn.className = "link-btn kgc-nav-trigger";
         btn.dataset.assistantId = assistantId;
         btn.style.alignItems = "center";
         btn.style.gap = "0.65rem";
@@ -982,7 +982,10 @@ function renderAssistantsStatusBlock() {
         const detail = createPanelText("span", "last-report-meta", entry.detail);
         detail.style.cssText = "display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;";
         labels.append(title, detail);
-        btn.append(icon, labels, createPanelText("span", "link-arrow", "→"));
+        const arrow = document.createElement("span");
+        arrow.className = "link-arrow";
+        arrow.innerHTML = `<svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg>`;
+        btn.append(icon, labels, arrow);
 
         btn.addEventListener("click", () => {
             document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));

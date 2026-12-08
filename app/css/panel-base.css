@@ -336,10 +336,13 @@ textarea,
 }
 
 .link-arrow {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    min-block-size: 1lh;
     font-size: 1rem;
     font-weight: 700;
-    color: var(--primary);
-    padding-left: var(--space-2);
+    padding-inline-start: var(--space-2);
 }
 
 .check-row {
