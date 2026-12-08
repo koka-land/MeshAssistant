@@ -3,7 +3,6 @@
 
     const STORAGE_KEY = "schoolMarkRules";
     const CACHE_TTL_MS = 15 * 60 * 1000;
-    const FORBIDDEN_TTL_MS = 12 * 60 * 60 * 1000;
 
     // Технический резерв исключительно для расчётов в роботах (не показывается в UI как реальные данные)
     const DEFAULT_SCHOOL_MARK_RULES = {
@@ -17,63 +16,18 @@
         testMarkDays: null,
         interimMarkDays: null,
         homeworkBlockedAt: null,
-        academicYearId: 14,
-        organizationId: 573,
         updatedAt: null
     };
 
-    let loggedForbiddenKey = "";
-
-    function isAccountOverviewPage() {
-        const p = window.location.pathname || "";
-        return p.includes("/teacher/account/schedule") || p.includes("/teacher/account/desktop");
+    function isSchoolRulesPage() {
+        return window.location.hostname === "school.mos.ru" &&
+            /^\/(?:teacher|journal|journal-app|grade)(?:\/|$)/.test(window.location.pathname);
     }
 
     function parseThreshold(val) {
         if (val === undefined || val === null || val === "") return null;
         const num = Number(String(val).replace(",", "."));
         return Number.isFinite(num) ? num : null;
-    }
-
-    function resolveJournalContextParams() {
-        let academicYearId = null;
-        let organizationId = null;
-
-        try {
-            const resources = performance.getEntriesByType("resource") || [];
-            for (let i = resources.length - 1; i >= 0; i--) {
-                const urlStr = resources[i].name || "";
-                if (!urlStr.includes("school.mos.ru")) continue;
-
-                const u = new URL(urlStr);
-                if (!academicYearId) {
-                    const ay = u.searchParams.get("academic_year_id") || u.searchParams.get("id");
-                    if (ay && /^\d+$/.test(ay)) academicYearId = Number(ay);
-                }
-                if (!organizationId) {
-                    const org = u.searchParams.get("organization_id") || u.searchParams.get("school_id");
-                    if (org && /^\d+$/.test(org)) organizationId = Number(org);
-                }
-                if (academicYearId && organizationId) break;
-            }
-        } catch {}
-
-        try {
-            const pageUrl = new URL(window.location.href);
-            if (!academicYearId) {
-                const ay = pageUrl.searchParams.get("academic_year_id");
-                if (ay && /^\d+$/.test(ay)) academicYearId = Number(ay);
-            }
-            if (!organizationId) {
-                const org = pageUrl.searchParams.get("organization_id") || pageUrl.searchParams.get("school_id");
-                if (org && /^\d+$/.test(org)) organizationId = Number(org);
-            }
-        } catch {}
-
-        return {
-            academicYearId: academicYearId || DEFAULT_SCHOOL_MARK_RULES.academicYearId,
-            organizationId: organizationId || DEFAULT_SCHOOL_MARK_RULES.organizationId
-        };
     }
 
     function pickFieldFromSources(sources, keys) {
@@ -158,123 +112,87 @@
             testMarkDays,
             interimMarkDays,
             homeworkBlockedAt,
-            academicYearId: params.academicYearId ?? DEFAULT_SCHOOL_MARK_RULES.academicYearId,
-            organizationId: params.organizationId ?? DEFAULT_SCHOOL_MARK_RULES.organizationId,
+            ...params,
             updatedAt: new Date().toISOString(),
             lastError: null
         };
     }
 
-    async function getSchoolMarkRules() {
-        try {
-            if (!chrome?.storage?.local) return null;
-            const data = await chrome.storage.local.get(STORAGE_KEY);
-            return data?.[STORAGE_KEY] || null;
-        } catch {
-            return null;
-        }
+    function schoolRulesError(code) {
+        return Object.assign(new Error(code), { code });
     }
 
-    // Гарантирует числовые значения только там, где они нужны для расчётов в ассистентах
-    async function getSchoolMarkRulesForCalc() {
-        const stored = await getSchoolMarkRules();
-        if (!stored) return { ...DEFAULT_SCHOOL_MARK_RULES };
-
-        return {
-            ...DEFAULT_SCHOOL_MARK_RULES,
-            ...Object.fromEntries(
-                Object.entries(stored).filter(([, v]) => v !== null && v !== undefined)
-            )
-        };
-    }
-
-    async function fetchSchoolMarkRulesByParams(params) {
-        const url =
-            `https://school.mos.ru/api/ej/core/teacher/v1/school_settings/get_setting` +
-            `?academic_year_id=${encodeURIComponent(params.academicYearId)}` +
-            `&organization_id=${encodeURIComponent(params.organizationId)}`;
-
-        const response = await window.MeshCore.apiFetch(url);
-        const normalized = normalizeSchoolMarkRules(response, params);
-        if (chrome?.storage?.local) {
-            await chrome.storage.local.set({ [STORAGE_KEY]: normalized });
-        }
-        return normalized;
+    async function resolveJournalContextParams(core, context) {
+        const { profileId, academicYearId } = context.profileContext;
+        const url = "https://school.mos.ru/api/ej/core/teacher/v1/teacher_profiles/" +
+            encodeURIComponent(profileId) + "?with_assigned_groups=true&with_replacement_groups=true";
+        const profile = await core.apiFetch(url, {}, context);
+        const organizationId = globalThis.MeshSubjectContext.normalizeMa003Id(profile?.school_integration_id);
+        if (!organizationId) throw schoolRulesError("SCHOOL_INTEGRATION_ID_MISSING");
+        return { profileId, academicYearId, organizationId };
     }
 
     async function syncSchoolMarkRules(force = false) {
-        const params = resolveJournalContextParams();
-        const existing = await getSchoolMarkRules();
+        const core = window.MeshCore;
+        const path = window.location.pathname;
+        let existing;
+        let checkContext;
 
         try {
-            if (!chrome?.storage?.local || !window.MeshCore?.apiFetch) {
+            if (!isSchoolRulesPage()) throw schoolRulesError("SCHOOL_RULES_PAGE_REQUIRED");
+            const context = core.captureApiContext();
+            checkContext = () => {
+                core.assertApiContext(context);
+                if (window.location.pathname !== path) throw schoolRulesError("PROFILE_CONTEXT_CHANGED");
+            };
+
+            const params = await resolveJournalContextParams(core, context);
+            checkContext();
+            const key = [STORAGE_KEY, params.profileId, params.organizationId, params.academicYearId].join(":");
+            const data = await chrome.storage.local.get(key);
+            checkContext();
+            existing = data?.[key];
+            if (!force && existing?.updatedAt && Date.now() - Date.parse(existing.updatedAt) < CACHE_TTL_MS) {
                 return existing;
             }
 
-            const sameContext =
-                existing?.academicYearId === params.academicYearId &&
-                existing?.organizationId === params.organizationId;
-
-            if (!force && existing?.forbiddenAt && sameContext) {
-                const forbiddenAgeMs = Date.now() - new Date(existing.forbiddenAt).getTime();
-                if (forbiddenAgeMs < FORBIDDEN_TTL_MS) {
-                    return existing;
-                }
+            const url = "https://school.mos.ru/api/ej/core/teacher/v1/school_settings/get_setting" +
+                `?academic_year_id=${encodeURIComponent(params.academicYearId)}` +
+                `&organization_id=${encodeURIComponent(params.organizationId)}`;
+            const response = await core.apiFetch(url, {}, context);
+            checkContext();
+            const rules = normalizeSchoolMarkRules(response, params);
+            if ([rules.mark2, rules.mark3, rules.mark4, rules.mark5, rules.creditThreshold,
+                rules.currentMarkDays, rules.testMarkDays, rules.interimMarkDays, rules.homeworkBlockedAt]
+                .every(value => value === null)) {
+                throw schoolRulesError("API_RESPONSE_INVALID");
             }
-
-            if (!force && existing?.updatedAt && !existing?.lastError) {
-                const ageMs = Date.now() - new Date(existing.updatedAt).getTime();
-                const hasNewSchemaFields =
-                    "currentMarkDays" in existing &&
-                    "testMarkDays" in existing &&
-                    "interimMarkDays" in existing &&
-                    "homeworkBlockedAt" in existing;
-                if (sameContext && hasNewSchemaFields && ageMs < CACHE_TTL_MS) {
-                    return existing;
-                }
+            await chrome.storage.local.set({ [key]: rules });
+            checkContext();
+            return rules;
+        } catch (error) {
+            try {
+                checkContext?.();
+            } catch (contextError) {
+                error = contextError;
             }
-
-            const normalized = await fetchSchoolMarkRulesByParams(params);
-            loggedForbiddenKey = "";
-            return normalized;
-        } catch (err) {
-            const msg = String(err?.message || "");
-            const isForbidden = /\b403\b/.test(msg);
-
-            if (isForbidden) {
-                const key = `${params.academicYearId}:${params.organizationId}`;
-                if (loggedForbiddenKey !== key) {
-                    loggedForbiddenKey = key;
-                    console.info("[МЭШ Ассистент] Правила школы недоступны для этой страницы/роли (403) — пропускаем повторные запросы");
-                }
-                const forbiddenState = {
-                    ...(existing || {}),
-                    academicYearId: params.academicYearId,
-                    organizationId: params.organizationId,
-                    updatedAt: existing?.updatedAt || null,
-                    forbiddenAt: new Date().toISOString(),
-                    lastError: existing?.updatedAt
-                        ? "Обновление недоступно на этой странице (403)"
-                        : "Недоступно для текущего пользователя в этом разделе (403)"
-                };
-                if (chrome?.storage?.local) {
-                    await chrome.storage.local.set({ [STORAGE_KEY]: forbiddenState }).catch(() => {});
-                }
-                return forbiddenState;
-            }
-
-            console.warn("[МЭШ Ассистент] Не удалось синхронизировать правила школы:", err);
-
-            const errorState = {
-                ...(existing || {}),
-                updatedAt: existing?.updatedAt || null,
-                lastError: "Что-то пошло не так при загрузке правил школы. Обновите страницу school.mos.ru и попробуйте ещё раз."
+            const messages = {
+                SCHOOL_RULES_PAGE_REQUIRED: "Откройте раздел учителя в МЭШ.",
+                ACADEMIC_YEAR_MISSING: "Ожидание данных учебного года в МЭШ.",
+                ACADEMIC_YEAR_SOURCE_MISMATCH: "Не удалось подтвердить учебный год.",
+                PROFILE_CONTEXT_MISSING: "Войдите в профиль учителя в МЭШ.",
+                PROFILE_CONTEXT_CHANGED: "Контекст МЭШ изменился. Повторите обновление.",
+                SCHOOL_INTEGRATION_ID_MISSING: "В профиле учителя отсутствует идентификатор интеграции школы.",
+                API_RESPONSE_INVALID: "МЭШ вернул некорректные данные настроек.",
+                API_NETWORK_ERROR: "Не удалось связаться с МЭШ."
             };
-
-            if (chrome?.storage?.local) {
-                await chrome.storage.local.set({ [STORAGE_KEY]: errorState }).catch(() => {});
-            }
-            return errorState;
+            const lastError = error?.status === 403
+                ? "Нет доступа к настройкам школы в текущем разделе (403)."
+                : messages[error?.code] || "Не удалось обновить настройки школы.";
+            return {
+                ...(error?.code === "PROFILE_CONTEXT_CHANGED" ? {} : existing),
+                lastError
+            };
         }
     }
 
@@ -336,7 +254,7 @@
             });
 
             if (rules.lastError) {
-                targetStatusEl.textContent = `Обновлено ${stamp} (ошибка обновления)`;
+                targetStatusEl.textContent = `Обновлено ${stamp} · ${rules.lastError}`;
             } else {
                 targetStatusEl.textContent = `Обновлено ${stamp}`;
             }
@@ -346,11 +264,8 @@
     window.MeshJournalStatic = {
         STORAGE_KEY,
         DEFAULT_SCHOOL_MARK_RULES,
-        isAccountOverviewPage,
-        resolveJournalContextParams,
+        isSchoolRulesPage,
         normalizeSchoolMarkRules,
-        getSchoolMarkRules,
-        getSchoolMarkRulesForCalc,
         syncSchoolMarkRules,
         formatThreshold,
         renderSchoolMarkRulesToDom

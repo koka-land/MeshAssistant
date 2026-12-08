@@ -17,11 +17,8 @@
 
     async function loadSchoolRules() {
         if (!window.MeshJournalStatic) return null;
-        return (
-            (await window.MeshJournalStatic.syncSchoolMarkRules(false)) ||
-            (await window.MeshJournalStatic.getSchoolMarkRules()) ||
-            null
-        );
+        const rules = await window.MeshJournalStatic.syncSchoolMarkRules(false);
+        return rules?.updatedAt ? rules : null;
     }
 
     async function runRobot(assistantId, options = {}) {
@@ -198,6 +195,12 @@
     chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         const action = request?.action || request?.payload?.action;
         const data = request?.payload || request || {};
+
+        if (action === "school_rules_context_changed") {
+            reportJournalContext(true);
+            sendResponse?.({ ok: true });
+            return;
+        }
 
         if (action === "sync_school_mark_rules") {
             Promise.resolve(window.MeshJournalStatic?.syncSchoolMarkRules(Boolean(data.force)))

@@ -52,11 +52,7 @@ schoolRulesRefreshBtn?.addEventListener("click", async () => {
     }
 
     try {
-        const res = await sendMessageToBackground({
-            target: "content",
-            payload: { action: "sync_school_mark_rules", force: true }
-        });
-        await refreshSchoolRulesUI(res?.rules || null);
+        await refreshSchoolRulesUI(true);
     } finally {
         schoolRulesRefreshBtn.disabled = false;
     }
@@ -126,10 +122,20 @@ async function refreshLastReportLink() {
     }
 }
 
-async function refreshSchoolRulesUI(rulesOverride = null) {
+let schoolRulesRequest = 0;
+
+async function refreshSchoolRulesUI(force = false) {
     if (!window.MeshJournalStatic) return;
-    const rules = rulesOverride || await window.MeshJournalStatic.getSchoolMarkRules();
-    window.MeshJournalStatic.renderSchoolMarkRulesToDom(rules, schoolRulesElements);
+    const request = ++schoolRulesRequest;
+    const result = await sendMessageToBackground({
+        target: "content",
+        payload: { action: "sync_school_mark_rules", force }
+    }).catch(() => null);
+    if (request !== schoolRulesRequest) return;
+    window.MeshJournalStatic.renderSchoolMarkRulesToDom(
+        result?.rules || { lastError: result?.error || "Не удалось получить настройки школы." },
+        schoolRulesElements
+    );
 }
 
 function refreshPaneScroll(pane) {
@@ -525,9 +531,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.reportHistory) {
         refreshLastReportLink();
-    }
-    if (changes.schoolMarkRules) {
-        refreshSchoolRulesUI(changes.schoolMarkRules.newValue);
     }
 });
 
@@ -1079,6 +1082,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
+        window.MeshJournalStatic?.renderSchoolMarkRulesToDom(null, schoolRulesElements);
+        refreshSchoolRulesUI();
         if (msg.reason !== "tab_activated") globalThis.MeshNoHomeworkUI?.reset();
         invalidateSkillsClasses();
         reportsRequest += 1;
@@ -1097,6 +1102,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "page_context") {
+        refreshSchoolRulesUI();
         clearTimeout(contextRetryTimer);
         const tabUrl = msg.url || sender?.tab?.url || "";
         applyPageAssistantsState({

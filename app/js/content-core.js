@@ -204,7 +204,7 @@
             if (
                 window.location.hostname === "school.mos.ru" &&
                 window.MeshJournalStatic?.syncSchoolMarkRules &&
-                window.MeshJournalStatic?.isAccountOverviewPage?.()
+                window.MeshJournalStatic?.isSchoolRulesPage?.()
             ) {
                 window.MeshJournalStatic.syncSchoolMarkRules(false);
             }
@@ -222,7 +222,11 @@
 
     function getCookie(name) {
         const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
-        return match ? decodeURIComponent(match[2]) : null;
+        try {
+            return match ? decodeURIComponent(match[2]) : null;
+        } catch {
+            return null;
+        }
     }
 
     // Until the profile API schema is confirmed, use only the validated aid cookie.

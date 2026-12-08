@@ -2398,7 +2398,11 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled?.addListener) {
             if (chrome.runtime.lastError || !Array.isArray(tabs)) return;
             for (const tab of tabs) {
                 if (tab?.id) {
-                    injectContentScripts(tab.id).catch(() => {});
+                    injectContentScripts(tab.id).then(injected => {
+                        if (injected && chrome.tabs.sendMessage) {
+                            return sendMessageToTabOnce(tab.id, { action: "school_rules_context_changed" });
+                        }
+                    }).catch(() => {});
                 }
             }
         });
@@ -2477,6 +2481,9 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         lastTabUrlMap.set(tabId, nextUrl);
         invalidateLessonsSchedule(tab?.windowId);
         broadcastSchoolMosAvailability(tab?.windowId).catch(() => {});
+        if (/^https:\/\/school\.mos\.ru(?:\/|$)/.test(nextUrl) && chrome.tabs.sendMessage) {
+            sendMessageToTabOnce(tabId, { action: "school_rules_context_changed" }).catch(() => {});
+        }
     }
 });
 
@@ -3268,6 +3275,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const payload = msg.payload || msg;
             const schedule = payload.action === "fetch_today_schedule";
             const skillsClasses = payload.action === "fetch_skills_classes";
+            const schoolRules = payload.action === "sync_school_mark_rules";
+            const schoolRulesRevision = lessonContextRevision;
             const startSkills = payload.action === "start";
             const homeworkApply = payload.action === "apply_no_homework";
             const homeworkStop = payload.action === "stop_no_homework";
@@ -3280,9 +3289,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const profileBound = schedule || skillsClasses || startSkills || homeworkRead;
             const scheduleRevision = schedule ? scheduleWindowRevisions.get(msg.windowId) : undefined;
             const tab = await findSchoolMosTab(msg.windowId, {
-                requireWindow: profileBound || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
+                requireWindow: profileBound || schoolRules || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
             });
-            if (!tab?.id) {
+            if (!tab?.id || (schoolRules && !tab.active)) {
                 sendResponse?.({
                     ok: false,
                     isSchoolMos: false,
@@ -3319,6 +3328,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     error: "Нет связи со страницей МЭШ"
                 });
                 return;
+            }
+
+            if (schoolRules) {
+                const selected = await findSchoolMosTab(msg.windowId, { requireWindow: true });
+                if (selected?.id !== tab.id || selected?.url !== tab.url || !selected.active ||
+                    lessonContextRevision !== schoolRulesRevision) {
+                    throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+                }
             }
 
             if (schedule || skillsClasses || homeworkRead) {
