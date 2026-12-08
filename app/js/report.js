@@ -13,7 +13,7 @@ const LESSON_RESULT_META = Object.freeze({
     legacy_unknown: { badgeKey: "legacy", rowClass: "row-lesson-skipped" }
 });
 
-const VALID_STYLES = new Set(["calm", "swiss", "bw", "editorial"]);
+const VALID_STYLES = new Set(["calm", "swiss", "bw"]);
 
 let historyList = [];
 let currentReport = null;
@@ -156,6 +156,7 @@ function applyReportStyle(style) {
     document.documentElement.setAttribute("data-style", valid);
     const select = document.getElementById("styleSelect");
     if (select) select.value = valid;
+    return valid;
 }
 
 function renderHistorySelect() {
@@ -219,7 +220,10 @@ function syncControlsForReportType() {
 function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
     const lessons = Array.isArray(currentReport.lessons) ? currentReport.lessons : [];
     const stats = getLessonsSummary(currentReport);
-    const stoppedLabel = stats.stopped ? " · остановлено пользователем" : "";
+    const protectedStop = lessons.some(lesson =>
+        /^(?:PROFILE_CONTEXT_(?:MISSING|CHANGED)|ACADEMIC_YEAR_(?:MISSING|SOURCE_MISMATCH))$/.test(lesson.reasonCode || "")
+    );
+    const stoppedLabel = stats.stopped ? (protectedStop ? " · защитная остановка" : " · остановлено пользователем") : "";
     const legacyLabel = currentReport.legacyMigrated ? " · старый формат" : "";
     metaEl.textContent = `${getAssistantTitle(currentReport)} · Фоновый режим · ${formatDate(currentReport.createdAt)}${stoppedLabel}${legacyLabel}`;
 
@@ -229,8 +233,8 @@ function renderLessonsReport(metaEl, summaryEl, contentEl, selectedClass) {
     summaryEl.classList.add("summary-cols-4");
     summaryEl.innerHTML = `
         <div class="stat-item"><span class="stat-value">${stats.total}</span><span class="stat-label">${totalLabel}</span></div>
-        <div class="stat-item"><span class="stat-value">${stats.timerCompleted}</span><span class="stat-label">Таймер завершён</span></div>
-        <div class="stat-item"><span class="stat-value">${stats.scenarioPicked}</span><span class="stat-label">Сценарий подобран</span></div>
+        <div class="stat-item stat-success"><span class="stat-value">${stats.timerCompleted}</span><span class="stat-label">Таймер завершён</span></div>
+        <div class="stat-item stat-info"><span class="stat-value">${stats.scenarioPicked}</span><span class="stat-label">Сценарий подобран</span></div>
         <div class="stat-item${issuesCount > 0 ? " disputed" : ""}"><span class="stat-value">${stats.openFailed} / ${stats.interruptedUnknown} / ${stats.skipped}${stats.legacyUnknown > 0 ? ` / ${stats.legacyUnknown}` : ""}</span><span class="stat-label">Ошибки / Прерв. / Проп.${stats.legacyUnknown > 0 ? " / Legacy" : ""}</span></div>
     `;
 
@@ -339,7 +343,7 @@ function renderHomeworkReport(metaEl, summaryEl, contentEl, selectedGroup, onlyG
         ["Проверено дат/слотов", t.homework + t.marked + t.candidates + t.blocked],
         ["ДЗ уже задано", t.homework],
         ["Без ДЗ уже есть", t.marked, "stat-homework-marked"],
-        applying ? ["Проставлено", t.applied] : ["Пропуски", t.candidates, "stat-homework-gaps"]
+        applying ? ["Проставлено", t.applied, "stat-success"] : ["Пропуски", t.candidates, "stat-homework-gaps"]
     ];
     if (t.blocked) stats.push(["Требуют проверки", t.blocked]);
     if (applying) stats.push(["Было пропусков", t.candidates], ["Заполнено при перепроверке", t.skipped], ["Не подтверждено", t.uncertain], ["Не обработано", t.remaining]);
@@ -445,7 +449,7 @@ function renderReport() {
 
     summaryEl.innerHTML = `
         <div class="stat-item"><span class="stat-value">${classesCount}</span><span class="stat-label">${classLabel}</span></div>
-        <div class="stat-item"><span class="stat-value">${s.success ?? 0}</span><span class="stat-label">Выставлено</span></div>
+        <div class="stat-item stat-success"><span class="stat-value">${s.success ?? 0}</span><span class="stat-label">Выставлено</span></div>
         <div class="stat-item"><span class="stat-value">${s.skipped ?? 0}</span><span class="stat-label">Пропущено</span></div>
         <div class="stat-item"><span class="stat-value">${(s.noData ?? 0) + (s.errors ?? 0)}</span><span class="stat-label">Нет данных / ошибки</span></div>
         <div class="stat-item disputed"><span class="stat-value">${disputedCount}</span><span class="stat-label">${disputedLabel}</span></div>
@@ -542,12 +546,14 @@ async function init() {
     const { themeMode } = globalThis.MeshSettings.normalize(prefs.settings);
     document.documentElement.setAttribute("data-theme", themeMode);
 
-    applyReportStyle(prefs.reportStyle || "calm");
+    const style = applyReportStyle(prefs.reportStyle);
+    if (prefs.reportStyle && prefs.reportStyle !== style) {
+        chrome.storage.local.set({ reportStyle: style }).catch(() => {});
+    }
     loadReportHistory();
 
     document.getElementById("styleSelect").addEventListener("change", async (e) => {
-        const nextStyle = e.target.value;
-        applyReportStyle(nextStyle);
+        const nextStyle = applyReportStyle(e.target.value);
         await chrome.storage.local.set({ reportStyle: nextStyle });
     });
 
@@ -565,14 +571,16 @@ async function init() {
     document.getElementById("classFilter").addEventListener("change", renderReport);
     document.getElementById("onlyDisputedToggle").addEventListener("change", renderReport);
     document.getElementById("printPdfBtn").addEventListener("click", () => window.print());
-    let openedForPrint = [];
+    const openedForPrint = new Set();
     window.addEventListener("beforeprint", () => {
-        openedForPrint = Array.from(document.querySelectorAll("[data-homework-details]:not([open])"));
-        openedForPrint.forEach(details => { details.open = true; });
+        document.querySelectorAll("#reportContent details:not([open])").forEach(details => {
+            openedForPrint.add(details);
+            details.open = true;
+        });
     });
     window.addEventListener("afterprint", () => {
         openedForPrint.forEach(details => { details.open = false; });
-        openedForPrint = [];
+        openedForPrint.clear();
     });
 }
 
