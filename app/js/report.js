@@ -13,8 +13,6 @@ const LESSON_RESULT_META = Object.freeze({
     legacy_unknown: { badgeKey: "legacy", rowClass: "row-lesson-skipped" }
 });
 
-const VALID_STYLES = new Set(["calm", "swiss", "bw"]);
-
 let historyList = [];
 let currentReport = null;
 let missingRequestedReportId = null;
@@ -149,14 +147,6 @@ function getLessonsSummary(report) {
         if (l?.scenarioPicked === true) stats.scenarioPicked += 1;
     }
     return stats;
-}
-
-function applyReportStyle(style) {
-    const valid = VALID_STYLES.has(style) ? style : "calm";
-    document.documentElement.setAttribute("data-style", valid);
-    const select = document.getElementById("styleSelect");
-    if (select) select.value = valid;
-    return valid;
 }
 
 function renderHistorySelect() {
@@ -542,20 +532,11 @@ async function loadReportHistory() {
 }
 
 async function init() {
-    const prefs = await chrome.storage.local.get(["settings", "reportStyle"]);
-    const { themeMode } = globalThis.MeshSettings.normalize(prefs.settings);
+    const { settings } = await chrome.storage.local.get("settings");
+    const { themeMode } = globalThis.MeshSettings.normalize(settings);
     document.documentElement.setAttribute("data-theme", themeMode);
 
-    const style = applyReportStyle(prefs.reportStyle);
-    if (prefs.reportStyle && prefs.reportStyle !== style) {
-        chrome.storage.local.set({ reportStyle: style }).catch(() => {});
-    }
     loadReportHistory();
-
-    document.getElementById("styleSelect").addEventListener("change", async (e) => {
-        const nextStyle = applyReportStyle(e.target.value);
-        await chrome.storage.local.set({ reportStyle: nextStyle });
-    });
 
     document.getElementById("historySelect").addEventListener("change", (e) => {
         missingRequestedReportId = null;

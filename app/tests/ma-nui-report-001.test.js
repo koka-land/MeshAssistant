@@ -6,8 +6,14 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../js/report.js"), "utf8");
 
-test("NUI-REPORT-001 migrates editorial and restores closed groups after printing", async () => {
-    const attributes = new Map(), writes = [], callbacks = new Map(), elements = new Map();
+test("NUI-REPORT-001 uses the shared theme for any stored report style and restores print groups", async () => {
+    for (const reportStyle of ["editorial", "swiss", "bw", "calm", undefined]) {
+        await verifyReport(reportStyle);
+    }
+});
+
+async function verifyReport(reportStyle) {
+    const attributes = new Map(), callbacks = new Map(), elements = new Map();
     const groups = [{ open: true }, { open: false }];
     function element(id) {
         if (!elements.has(id)) elements.set(id, {
@@ -20,7 +26,7 @@ test("NUI-REPORT-001 migrates editorial and restores closed groups after printin
     }
     const context = vm.createContext({
         URLSearchParams,
-        MeshSettings: { normalize: () => ({ themeMode: "light" }) },
+        MeshSettings: { normalize: settings => ({ themeMode: settings.themeMode }) },
         window: {
             location: { search: "" },
             addEventListener(event, callback) { callbacks.set(event, callback); }
@@ -35,8 +41,11 @@ test("NUI-REPORT-001 migrates editorial and restores closed groups after printin
         },
         chrome: {
             storage: { local: {
-                async get() { return { reportStyle: "editorial" }; },
-                async set(value) { writes.push(value.reportStyle); }
+                async get(key) {
+                    assert.equal(key, "settings");
+                    return { settings: { themeMode: "dark" }, reportStyle };
+                },
+                async set() { assert.fail("Obsolete style preferences must not be rewritten."); }
             } },
             runtime: {
                 onMessage: { addListener() {} },
@@ -46,12 +55,12 @@ test("NUI-REPORT-001 migrates editorial and restores closed groups after printin
     });
     vm.runInContext(source, context);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(writes, ["calm"]);
-    assert.equal(attributes.get("data-style"), "calm");
-    assert.equal(element("styleSelect").value, "calm");
+    assert.equal(attributes.get("data-theme"), "dark");
+    assert.equal(attributes.has("data-style"), false);
+    assert.equal(elements.has("styleSelect"), false);
     callbacks.get("beforeprint")();
     callbacks.get("beforeprint")();
     assert.deepEqual(groups.map(group => group.open), [true, true]);
     callbacks.get("afterprint")();
     assert.deepEqual(groups.map(group => group.open), [true, false]);
-});
+}
