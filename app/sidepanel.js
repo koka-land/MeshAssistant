@@ -407,9 +407,12 @@ function isSchoolMosUrl(url = "") {
     return /^https:\/\/school\.mos\.ru\//.test(url);
 }
 
-async function applyPageAssistantsState({ isClassJournal, tabUrl = "" }) {
-    const resolvedUrl = tabUrl || (await getActiveTabInfo()).url;
-    const isSchoolMos = Boolean(isClassJournal) || isSchoolMosUrl(resolvedUrl);
+let teacherSessionRequest = 0;
+let hasAuthorizedTeacherSession = false;
+
+function applyPageAssistantsState({ state, url: resolvedUrl = "" }) {
+    const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl);
+    if (isSchoolMos) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
 
     const assistantsCount = isSchoolMos ? 3 : 0;
@@ -442,6 +445,19 @@ async function applyPageAssistantsState({ isClassJournal, tabUrl = "" }) {
 
     if (notClassJournalHint) {
         notClassJournalHint.style.display = isSchoolMos ? "none" : "block";
+        const status = state === "signed_out" && hasAuthorizedTeacherSession ? "lost" : state;
+        const copy = {
+            missing: ["Откройте МЭШ", "Откройте электронный журнал МЭШ в этом окне."],
+            signed_out: ["Войдите в МЭШ", "Войдите в профиль учителя. Ассистенты откроются автоматически."],
+            checking: ["Проверяем профиль", "Ассистенты появятся после подтверждения авторизации."],
+            lost: ["Авторизация завершилась", "Войдите в профиль учителя, чтобы продолжить работу."],
+            ambiguous: ["Несколько контекстов МЭШ", "Оставьте открытой одну авторизованную сессию учителя."],
+            unavailable: ["Не удалось проверить профиль", "Попробуйте обновить вкладку МЭШ."]
+        };
+        if (copy[status]) {
+            document.getElementById("teacherSessionTitle").textContent = copy[status][0];
+            document.getElementById("teacherSessionMessage").textContent = copy[status][1];
+        }
     }
 
     if (!isSchoolMos) {
@@ -469,43 +485,17 @@ async function applyPageAssistantsState({ isClassJournal, tabUrl = "" }) {
     }
 }
 
-function requestPageContextFast(retriesLeft = 2, knownUrl = "") {
+async function requestTeacherSession({ invalidate = false, retries = 2 } = {}) {
     clearTimeout(contextRetryTimer);
-
-    sendMessageToBackground({
-        target: "content",
-        payload: { action: "check_context" }
-    }).then((res) => {
-        const resolvedUrl = res?.url || knownUrl || "";
-        if (res && typeof res.isClassJournal === "boolean") {
-            applyPageAssistantsState({
-                isClassJournal: res.isClassJournal,
-                tabUrl: resolvedUrl
-            });
-            if (!res.isClassJournal && isSchoolMosUrl(resolvedUrl) && retriesLeft > 0) {
-                contextRetryTimer = setTimeout(() => {
-                    requestPageContextFast(retriesLeft - 1, resolvedUrl);
-                }, 450);
-            }
-            return;
-        }
-
-        if (isSchoolMosUrl(resolvedUrl) && retriesLeft > 0) {
-            contextRetryTimer = setTimeout(() => {
-                requestPageContextFast(retriesLeft - 1, resolvedUrl);
-            }, 450);
-        } else {
-            applyPageAssistantsState({ isClassJournal: false, tabUrl: resolvedUrl });
-        }
-    }).catch(() => {
-        if (retriesLeft > 0) {
-            contextRetryTimer = setTimeout(() => {
-                requestPageContextFast(retriesLeft - 1, knownUrl);
-            }, 450);
-        } else {
-            applyPageAssistantsState({ isClassJournal: false, tabUrl: knownUrl });
-        }
-    });
+    const request = ++teacherSessionRequest;
+    if (invalidate || !currentIsClassJournal) applyPageAssistantsState({ state: "checking" });
+    const result = await sendMessageToBackground({ action: "teacher_session:state" })
+        .catch(() => ({ state: "unavailable" }));
+    if (request !== teacherSessionRequest) return;
+    applyPageAssistantsState(result || { state: "unavailable" });
+    if (retries > 0 && ["checking", "unavailable"].includes(result?.state)) {
+        contextRetryTimer = setTimeout(() => requestTeacherSession({ retries: retries - 1 }), 450);
+    }
 }
 
 document.querySelectorAll(".link-btn[data-url]").forEach(btn => {
@@ -569,12 +559,9 @@ loadSettingsUI().catch(() => {
 refreshSchoolRulesUI();
 refreshLastReportLink();
 
-getActiveTabInfo().then(({ url }) => {
-    applyPageAssistantsState({ isClassJournal: false, tabUrl: url });
-    if (isSchoolMosUrl(url)) {
-        requestPageContextFast(2, url);
-    }
-});
+document.addEventListener("DOMContentLoaded", () => requestTeacherSession(), { once: true });
+window.addEventListener("focus", () => requestTeacherSession());
+
 
 function readSettingsUI() {
     const themeMode = document.querySelector('input[name="themeMode"]:checked')?.value || "mesh";
@@ -881,7 +868,7 @@ async function startSkillsExecution({ assistantId = "skills", forceRecalc, proce
 startBtn?.addEventListener("click", async () => {
     const { url } = await getActiveTabInfo();
     if (!isSchoolMosUrl(url)) {
-        applyPageAssistantsState({ isClassJournal: false, tabUrl: url });
+        requestTeacherSession({ invalidate: true });
         return;
     }
 
@@ -1074,6 +1061,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
+        requestTeacherSession({ invalidate: msg.reason === "authorization_changed" });
         if (msg.reason === "authorization_changed") {
             ++schoolRulesRequest;
             window.MeshJournalStatic?.renderSchoolMarkRulesToDom(null, schoolRulesElements);
@@ -1096,27 +1084,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         return;
     }
 
-    if (msg.type === "page_context") {
-        refreshSchoolRulesUI();
-        clearTimeout(contextRetryTimer);
-        const tabUrl = msg.url || sender?.tab?.url || "";
-        applyPageAssistantsState({
-            isClassJournal: Boolean(msg.isClassJournal),
-            tabUrl
-        });
-        return;
-    }
-
-    if (msg.type === "context_changed") {
-        clearTimeout(contextRetryTimer);
-        const tabUrl = msg.url || sender?.tab?.url || "";
-        if (!isSchoolMosUrl(tabUrl)) {
-            applyPageAssistantsState({ isClassJournal: false, tabUrl });
-        } else {
-            const urlLooksLikeJournal = /(?:\/journal\/|\/grade(?:\/|$)|journal-app)/i.test(tabUrl);
-            applyPageAssistantsState({ isClassJournal: urlLooksLikeJournal, tabUrl });
-            requestPageContextFast(3, tabUrl);
-        }
+    if (msg.type === "page_context" || msg.type === "context_changed") {
+        if (msg.type === "page_context") refreshSchoolRulesUI();
+        requestTeacherSession();
         return;
     }
 

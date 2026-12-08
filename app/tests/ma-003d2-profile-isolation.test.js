@@ -99,7 +99,7 @@ function createHarness() {
             },
             get({ name, storeId }, callback) {
                 cookieReads.push({ name, storeId });
-                const value = cookieValues()[name];
+                const value = storeId === "1" && io.otherStoreSignedOut ? null : cookieValues()[name];
                 callback(value ? { value, storeId: storeId ?? "0" } : null);
             },
             onChanged: { addListener(fn) { cookieChange = fn; } }
@@ -377,6 +377,49 @@ const tests = [
         assert.equal((await h.send({ action: "lessons_run:resume", windowId: 7 })).ok, false);
         assert.equal(h.created.length, 1);
         assert.equal(h.local.has(runKey), false);
+    }],
+    ["NSC-003: one confirmed teacher opens the workspace and ambiguous contexts are refused", async () => {
+        const h = createHarness();
+        const ask = windowId => h.send({ action: "teacher_session:state", windowId });
+        assert.equal((await ask(99)).state, "missing");
+        h.io.signedOut = true;
+        assert.equal((await ask(7)).state, "signed_out");
+        assert.equal(h.reads.length, 0);
+        h.io.signedOut = false;
+        h.tabStores.set(21, "1");
+        assert.equal((await ask(7)).state, "ambiguous");
+        assert.equal(h.reads.length, 0);
+        h.tabStores.set(21, "0");
+        h.io.workerFetch = async url => {
+            assert.match(url.pathname, /teacher_profiles\/901$/);
+            return ok({ school_integration_id: 711 });
+        };
+        const confirmed = await ask(7);
+        assert.equal(confirmed.state, "authorized");
+        assert.equal(h.reads.length, 1);
+        assert.equal(confirmed.profileId, undefined);
+        h.signOut();
+        assert.equal((await ask(7)).state, "signed_out");
+        assert.equal(h.reads.length, 1);
+    }],
+    ["NSC-003: stale and failed verification cannot unlock the workspace or start a write", async () => {
+        const h = createHarness();
+        const deferredCheck = deferred();
+        const started = deferred();
+        h.io.workerFetch = async () => { started.resolve(); return deferredCheck.promise; };
+        const pending = h.send({ action: "teacher_session:state", windowId: 7 });
+        await started.promise;
+        h.changeProfile("902");
+        deferredCheck.resolve(ok({ school_integration_id: 711 }));
+        assert.equal((await pending).state, "checking");
+        h.io.workerFetch = async () => ({ status: 403, ok: false });
+        assert.equal((await h.send({ action: "teacher_session:state", windowId: 7 })).state, "signed_out");
+        let forwarded = 0;
+        h.replyFrom(11, () => { forwarded++; return { ok: true }; });
+        const refused = await h.send({ target: "content", windowId: 7,
+            payload: { action: "start", profileContext: { ...profileContext, profileId: "902" } } });
+        assert.equal(refused.code, "TEACHER_NOT_AUTHORIZED");
+        assert.equal(forwarded, 0);
     }],
     ["MA-REL-002.1: confirmed settings are routed across windows and reject another profile", async () => {
         const h = createHarness();

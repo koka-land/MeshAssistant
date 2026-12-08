@@ -111,18 +111,10 @@
         <div id="notClassJournalHint" style="display:none;">
             <div class="empty-state">
                 <div class="empty-state-title">
-                    <span class="ready-icon" aria-hidden="true">
-                        <svg viewBox="0 0 20 20" width="13" height="13" fill="none">
-                            <path d="M4.5 10.5L8.2 14.2L15.5 6.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
-                    </span>
-                    <strong>Ассистенты готовы</strong>
+                    <strong id="teacherSessionTitle">Проверяем профиль</strong>
                 </div>
-                <p class="empty-state-desc">
-                    Для начала работы вам нужно открыть подходящий раздел на school.mos.ru — нужные инструменты появятся здесь автоматически.
-                </p>
-                <p class="empty-state-hint">
-                    Сейчас журнал класса не открыт. Перейдите в любой класс или откройте путеводитель, чтобы узнать о доступных возможностях.
+                <p id="teacherSessionMessage" class="empty-state-desc" role="status" aria-live="polite">
+                    Ассистенты появятся после подтверждения авторизации.
                 </p>
                 <button type="button" class="btn btn-secondary empty-state-btn" data-open-guide>
                     Путеводитель по ассистентам

@@ -2527,6 +2527,70 @@ async function findSchoolMosTab(preferredWindowId = null, { requireWindow = fals
     return tabs.find(t => t.active) || tabs[0];
 }
 
+const pendingTeacherChecks = new Map();
+
+async function confirmTeacherSession(context) {
+    const { owner, revision, headers } = context;
+    const pending = pendingTeacherChecks.get(owner.tabId);
+    if (pending?.revision === revision && sameSessionOwner(pending.owner, owner)) return pending.result;
+
+    const result = (async () => {
+        await assertLessonTabContext(context);
+        const url = MOS_SCHOOL_ORIGIN + "/api/ej/core/teacher/v1/teacher_profiles/" +
+            encodeURIComponent(owner.profileId) + "?with_assigned_groups=true&with_replacement_groups=true";
+        let response;
+        try {
+            response = await fetch(url, { headers, credentials: "include" });
+        } catch {
+            throw smartPickReadError("TEACHER_CHECK_UNAVAILABLE");
+        }
+        await assertLessonTabContext(context);
+        if (response.status === 401 || response.status === 403) throw smartPickReadError("TEACHER_NOT_AUTHORIZED");
+        if (!response.ok) throw smartPickReadError("TEACHER_CHECK_UNAVAILABLE");
+        const profile = await response.json().catch(() => null);
+        await assertLessonTabContext(context);
+        if (!MeshSubjectContext.normalizeMa003Id(profile?.school_integration_id) &&
+            !MeshSubjectContext.normalizeMa003Id(profile?.school_id)) {
+            throw smartPickReadError("TEACHER_NOT_AUTHORIZED");
+        }
+    })();
+    pendingTeacherChecks.set(owner.tabId, { owner, revision, result });
+    try {
+        await result;
+    } finally {
+        if (pendingTeacherChecks.get(owner.tabId)?.result === result) pendingTeacherChecks.delete(owner.tabId);
+    }
+}
+
+async function readPanelTeacherSession(windowId) {
+    if (!Number.isInteger(windowId)) return { state: "missing" };
+    const tabs = (await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] }))
+        .filter(tab => tab.url?.startsWith(MOS_SCHOOL_ORIGIN + "/"));
+    if (!tabs.some(tab => tab.windowId === windowId)) return { state: "missing" };
+    const stores = await chrome.cookies.getAllCookieStores();
+    const usedStores = stores.filter(store => tabs.some(tab => store.tabIds.includes(tab.id)));
+    const credentialedStores = (await Promise.all(usedStores.map(async store => {
+        const token = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", store.id);
+        return token?.value ? store : null;
+    }))).filter(Boolean);
+    if (credentialedStores.length > 1) return { state: "ambiguous" };
+    if (!credentialedStores.length) return { state: "signed_out" };
+
+    const tab = await findSchoolMosTab(windowId, { requireWindow: true });
+    try {
+        const context = await readLessonTabContext(tab);
+        await confirmTeacherSession(context);
+        // UI readiness is tied to the selected authenticated tab, including after a tab switch.
+        const selected = await findSchoolMosTab(windowId, { requireWindow: true });
+        if (selected?.id !== tab.id || selected?.url !== tab.url) return { state: "checking" };
+        await assertLessonTabContext(context);
+        return { state: "authorized", url: tab.url };
+    } catch (error) {
+        if (error.code === "PROFILE_CONTEXT_CHANGED") return { state: "checking" };
+        return { state: error.code === "TEACHER_CHECK_UNAVAILABLE" ? "unavailable" : "signed_out" };
+    }
+}
+
 async function findSchoolRulesTab(windowId) {
     const tabs = (await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] }))
         .filter(tab => /^\/(?:teacher|journal|journal-app|grade)(?:\/|$)/.test(new URL(tab.url).pathname));
@@ -2617,6 +2681,12 @@ chrome.tabs.onRemoved.addListener((tabId, info) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const action = msg?.action;
+
+    if (action === "teacher_session:state") {
+        readPanelTeacherSession(msg.windowId).then(result => sendResponse?.(result))
+            .catch(() => sendResponse?.({ state: "unavailable" }));
+        return true;
+    }
 
     if (action && action.startsWith("reports:")) {
         withReportHistoryLock(async () => {
@@ -3430,6 +3500,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             const initiating = profileBound || schoolRules ? await readLessonTabContext(tab) : null;
             if (startSkills) requireInitiatingProfile(payload.profileContext, initiating.owner);
+            if (startSkills || homeworkApply) {
+                await confirmTeacherSession(initiating);
+                const selected = await findSchoolMosTab(msg.windowId, { requireWindow: true });
+                if (selected?.id !== tab.id || selected?.url !== tab.url) {
+                    throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+                }
+                await assertLessonTabContext(initiating);
+            }
             const routedPayload = profileBound ? {
                 ...payload,
                 profileContext: globalThis.MeshSubjectContext.normalizeProfileContext(initiating.owner)
