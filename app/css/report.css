@@ -128,8 +128,8 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.2rem;
-    padding: var(--kgc-space-3) var(--kgc-space-4);
+    gap: var(--kgc-space-1);
+    padding: var(--kgc-space-4);
     text-align: center;
     border-right: 1px solid var(--kgc-divider, var(--kgc-border));
 }
@@ -139,7 +139,7 @@ body {
 }
 
 .stat-value {
-    font-size: var(--kgc-fs-xl);
+    font-size: calc(var(--kgc-fs-xl) + var(--kgc-space-1));
     font-weight: 600;
     line-height: 1.1;
     font-variant-numeric: tabular-nums;
@@ -147,7 +147,7 @@ body {
 }
 
 .stat-label {
-    font-size: var(--kgc-fs-xs);
+    font-size: var(--kgc-fs-sm);
     color: var(--kgc-muted);
 }
 
@@ -434,7 +434,7 @@ details[open] > .class-header .class-meta::after {
         background: #fff !important;
         border: none !important;
         border-radius: 0 !important;
-        padding: 6px 8px;
+        padding: 10px 8px;
         border-right: 1px solid #e5e7eb !important;
     }
 
@@ -443,11 +443,11 @@ details[open] > .class-header .class-meta::after {
     }
 
     .stat-value {
-        font-size: 14px;
+        font-size: 18px;
     }
 
     .stat-label {
-        font-size: 8px;
+        font-size: 10px;
         color: #6b7280 !important;
     }
 
@@ -606,12 +606,15 @@ details[open] > .class-header .class-meta::after {
     margin-top: 0.15rem;
 }
 
-@media print {
-    .lessons-report-table th:nth-child(1) { width: 18%; }
-    .lessons-report-table th:nth-child(2) { width: 14%; }
-    .lessons-report-table th:nth-child(3) { width: 34%; }
+@media print, screen and (min-width: 52rem) {
+    .lessons-report-table { table-layout: fixed; }
+    .lessons-report-table th:nth-child(1) { width: 14%; }
+    .lessons-report-table th:nth-child(2) { width: 10%; }
+    .lessons-report-table th:nth-child(3) { width: 42%; }
     .lessons-report-table th:nth-child(4) { width: 34%; }
+}
 
+@media print {
     .event-badge {
         font-size: 9px;
         padding: 2px 6px;
