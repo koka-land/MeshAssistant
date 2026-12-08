@@ -389,6 +389,147 @@ function renderHomeworkReport(metaEl, summaryEl, contentEl, selectedGroup, onlyG
         (groupCards.join("") || `<div class="empty-report">${escapeHtml(empty)}</div>`);
 }
 
+function countSkillsLearners(rows) {
+    if (!rows.length || rows.some(row => !Number.isSafeInteger(row?.studentRef) || row.studentRef < 1)) return null;
+    return new Set(rows.map(row => row.studentRef)).size;
+}
+
+function formatSkillsRowCount(rows) {
+    const count = rows.length;
+    return `${count} ${pluralizeRu(count, "запись", "записи", "записей")}`;
+}
+
+function groupSkillsRows(items) {
+    const classes = new Map();
+    for (const row of items) {
+        const className = row.className || "Без названия";
+        if (!classes.has(className)) classes.set(className, new Map());
+        const subjects = classes.get(className);
+        const subjectId = Number.isSafeInteger(row.subjectId) && row.subjectId > 0 ? row.subjectId : null;
+        if (!subjects.has(subjectId)) subjects.set(subjectId, { names: new Set(), groups: new Map() });
+        const subject = subjects.get(subjectId);
+        if (subjectId && typeof row.subjectName === "string" && row.subjectName.trim()) {
+            subject.names.add(row.subjectName.trim());
+        }
+        const groupId = Number.isSafeInteger(row.groupId) && row.groupId > 0 ? row.groupId : null;
+        if (!subject.groups.has(groupId)) subject.groups.set(groupId, []);
+        subject.groups.get(groupId).push(row);
+    }
+    return classes;
+}
+
+function renderSkillsTable(rows) {
+    return `
+        <div class="class-table-card">
+            <table class="report-table skills-report-table">
+                <thead>
+                    <tr>
+                        <th>Ученик</th>
+                        <th>Статус</th>
+                        <th class="num">Ср. балл</th>
+                        <th class="num">Пропуски</th>
+                        <th>Комментарий</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows.map(row => {
+                        const status = escapeHtml(row.status || "skipped");
+                        const label = Object.hasOwn(STATUS_LABELS, row.status) ? STATUS_LABELS[row.status] : status;
+                        return `
+                            <tr class="${row.disputed ? "row-disputed" : ""}">
+                                <td class="student-cell">${escapeHtml(row.student)}</td>
+                                <td class="status-cell"><span class="status-dot st-${status}"></span><span>${label}</span></td>
+                                <td class="num">${row.avg != null ? escapeHtml(row.avg) : "—"}</td>
+                                <td class="num">${row.absencePct != null ? `${escapeHtml(row.absencePct)}%` : "—"}</td>
+                                <td class="note-cell">${escapeHtml(row.note || (row.disputed ? "Требует проверки" : "—"))}</td>
+                            </tr>
+                        `;
+                    }).join("")}
+                </tbody>
+            </table>
+        </div>
+    `;
+}
+
+function renderSkillsReport(metaEl, summaryEl, contentEl, selectedClass, onlyDisputed) {
+    summaryEl.classList.remove("summary-cols-4");
+
+    const items = Array.isArray(currentReport.items) ? currentReport.items.filter(Boolean) : [];
+    const uniqueCount = countSkillsLearners(items);
+    const modeLabel = currentReport.mode === "realtime" ? "В реальном времени" : "Фоновый режим";
+    const stoppedLabel = currentReport.stopped ? " · остановлено" : "";
+    const countLabel = items.length ? ` · ${formatSkillsRowCount(items)}` : "";
+    const uniqueLabel = uniqueCount === null ? "" : ` · Уникальных учеников: ${uniqueCount}`;
+    metaEl.textContent = `${getAssistantTitle(currentReport)} · ${modeLabel} · ${formatDate(currentReport.createdAt)}${stoppedLabel}${countLabel}${uniqueLabel}`;
+
+    const s = currentReport.summary || {};
+    const classesCount = s.classes ?? 0;
+    const disputedCount = s.disputed ?? 0;
+    const classLabel = pluralizeRu(classesCount, "Класс", "Класса", "Классов");
+
+    summaryEl.innerHTML = `
+        <div class="stat-item"><span class="stat-value">${classesCount}</span><span class="stat-label">${classLabel}</span></div>
+        <div class="stat-item stat-success"><span class="stat-value">${s.success ?? 0}</span><span class="stat-label">Записей выставлено</span></div>
+        <div class="stat-item"><span class="stat-value">${s.skipped ?? 0}</span><span class="stat-label">Записей пропущено</span></div>
+        <div class="stat-item"><span class="stat-value">${(s.noData ?? 0) + (s.errors ?? 0)}</span><span class="stat-label">Записей без данных или с ошибками</span></div>
+        <div class="stat-item disputed"><span class="stat-value">${disputedCount}</span><span class="stat-label">Спорных записей</span></div>
+    `;
+
+    const classes = Array.from(groupSkillsRows(items))
+        .filter(([name]) => !selectedClass || selectedClass === name)
+        .map(([name, subjects]) => {
+            const visibleSubjects = Array.from(subjects, ([subjectId, subject]) => {
+                const groups = Array.from(subject.groups, ([id, rows], index) => ({
+                    rows: onlyDisputed ? rows.filter(row => row.disputed) : rows,
+                    title: subject.groups.size > 1 ? (id === null ? "Группа не указана" : `Группа ${index + 1}`) : ""
+                })).filter(group => group.rows.length);
+                const title = subject.names.size === 1 ? subject.names.values().next().value :
+                    subjectId === null ? "Предмет не указан" : "Название предмета не подтверждено";
+                return { title, groups, rows: groups.flatMap(group => group.rows) };
+            }).filter(subject => subject.rows.length);
+            return { name, subjects: visibleSubjects, rows: visibleSubjects.flatMap(subject => subject.rows) };
+        }).filter(group => group.rows.length);
+
+    if (!classes.length) {
+        contentEl.innerHTML = `<div class="empty-report">${onlyDisputed ? "Спорных записей в этом запуске нет." : "Нет записей для отображения."}</div>`;
+        return;
+    }
+
+    contentEl.innerHTML = classes.map(({ name, subjects, rows }) => {
+        const classDisputed = rows.filter(row => row.disputed).length;
+        const open = selectedClass || onlyDisputed ? "open" : "";
+        const disputedLabel = pluralizeRu(classDisputed, "спорная", "спорные", "спорных");
+        return `
+            <details class="class-block skills-report-class" ${open}>
+                <summary class="class-header">
+                    <span class="class-title">${escapeHtml(name)}</span>
+                    <span class="class-meta">
+                        ${formatSkillsRowCount(rows)}${classDisputed ? ` · <span class="text-disputed">${classDisputed} ${disputedLabel}</span>` : ""}
+                    </span>
+                </summary>
+                <div class="skills-report-sections">
+                    ${subjects.map(subject => `
+                        <details class="skills-report-subject" ${open}>
+                            <summary class="class-header">
+                                <span class="class-title">${escapeHtml(subject.title)}</span>
+                                <span class="class-meta">${formatSkillsRowCount(subject.rows)}</span>
+                            </summary>
+                            <div class="skills-report-sections">
+                                ${subject.groups.map(group => `
+                                    <section>
+                                        ${group.title ? `<h3 class="skills-report-group-title">${group.title} · ${formatSkillsRowCount(group.rows)}</h3>` : ""}
+                                        ${renderSkillsTable(group.rows)}
+                                    </section>
+                                `).join("")}
+                            </div>
+                        </details>
+                    `).join("")}
+                </div>
+            </details>
+        `;
+    }).join("");
+}
+
 function renderReport() {
     const metaEl = document.getElementById("reportMeta");
     const summaryEl = document.getElementById("reportSummary");
@@ -425,90 +566,7 @@ function renderReport() {
         return;
     }
 
-    summaryEl.classList.remove("summary-cols-4");
-
-    const s = currentReport.summary || {};
-    const modeLabel = currentReport.mode === "realtime" ? "В реальном времени" : "Фоновый режим";
-    const stoppedLabel = currentReport.stopped ? " · остановлено" : "";
-    metaEl.textContent = `${getAssistantTitle(currentReport)} · ${modeLabel} · ${formatDate(currentReport.createdAt)}${stoppedLabel}`;
-
-    const classesCount = s.classes ?? 0;
-    const disputedCount = s.disputed ?? 0;
-    const classLabel = pluralizeRu(classesCount, "Класс", "Класса", "Классов");
-    const disputedLabel = pluralizeRu(disputedCount, "Спорный", "Спорных", "Спорных");
-
-    summaryEl.innerHTML = `
-        <div class="stat-item"><span class="stat-value">${classesCount}</span><span class="stat-label">${classLabel}</span></div>
-        <div class="stat-item stat-success"><span class="stat-value">${s.success ?? 0}</span><span class="stat-label">Выставлено</span></div>
-        <div class="stat-item"><span class="stat-value">${s.skipped ?? 0}</span><span class="stat-label">Пропущено</span></div>
-        <div class="stat-item"><span class="stat-value">${(s.noData ?? 0) + (s.errors ?? 0)}</span><span class="stat-label">Нет данных / ошибки</span></div>
-        <div class="stat-item disputed"><span class="stat-value">${disputedCount}</span><span class="stat-label">${disputedLabel}</span></div>
-    `;
-
-    const items = (currentReport.items || []).filter(item => {
-        if (onlyDisputed && !item.disputed) return false;
-        if (selectedClass && (item.className || "Без названия") !== selectedClass) return false;
-        return true;
-    });
-
-    if (!items.length) {
-        contentEl.innerHTML = `<div class="empty-report">${onlyDisputed ? "Спорных записей в этом запуске нет." : "Нет записей для отображения."}</div>`;
-        return;
-    }
-
-    const groups = new Map();
-    for (const item of items) {
-        const key = item.className || "Без названия";
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(item);
-    }
-
-    const isMultiClass = groups.size > 1;
-
-    contentEl.innerHTML = Array.from(groups.entries()).map(([className, rows]) => {
-        const rowDisputedCount = rows.filter(r => r.disputed).length;
-        const isOpen = !isMultiClass || onlyDisputed || rowDisputedCount > 0;
-        const rowDisputedWord = pluralizeRu(rowDisputedCount, "спорный", "спорных", "спорных");
-
-        return `
-            <details class="class-block" ${isOpen ? "open" : ""}>
-                <summary class="class-header">
-                    <span class="class-title">${escapeHtml(className)}</span>
-                    <span class="class-meta">
-                        ${rows.length} уч.${rowDisputedCount ? ` · <span class="text-disputed">${rowDisputedCount} ${rowDisputedWord}</span>` : ""}
-                    </span>
-                </summary>
-                <div class="class-table-card">
-                    <table class="report-table">
-                        <thead>
-                            <tr>
-                                <th>Ученик</th>
-                                <th>Статус</th>
-                                <th class="num">Ср. балл</th>
-                                <th class="num">Пропуски</th>
-                                <th>Комментарий</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${rows.map(row => {
-                                const st = escapeHtml(row.status || "skipped");
-                                const label = STATUS_LABELS[row.status] || st;
-                                return `
-                                    <tr class="${row.disputed ? "row-disputed" : ""}">
-                                        <td class="student-cell">${escapeHtml(row.student)}</td>
-                                        <td class="status-cell"><span class="status-dot st-${st}"></span><span>${escapeHtml(label)}</span></td>
-                                        <td class="num">${row.avg != null ? escapeHtml(row.avg) : "—"}</td>
-                                        <td class="num">${row.absencePct != null ? `${escapeHtml(row.absencePct)}%` : "—"}</td>
-                                        <td class="note-cell">${escapeHtml(row.note || (row.disputed ? "Требует проверки" : "—"))}</td>
-                                    </tr>
-                                `;
-                            }).join("")}
-                        </tbody>
-                    </table>
-                </div>
-            </details>
-        `;
-    }).join("");
+    renderSkillsReport(metaEl, summaryEl, contentEl, selectedClass, onlyDisputed);
 }
 
 async function loadReportHistory() {

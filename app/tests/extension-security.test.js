@@ -86,6 +86,12 @@ function createHarness() {
                 action: "fetch_skills_classes", profileContext: { profileId, academicYearId: "15" }
             }, {}, resolve));
         },
+        startSelection(selectedClasses, forceRecalc, profileId = "901") {
+            return listener({
+                action: "start", forceRecalc, selectedClasses,
+                profileContext: { profileId, academicYearId: "15" }
+            }, {});
+        },
         startClasses(profileId = "901", includeSecond = true) {
             return listener({
                 action: "start",
@@ -191,6 +197,78 @@ const tests = [
         assert.equal(h.window.isMeshRobotRunning, false);
         assert.equal(h.calls.length, 0);
         assert.match(h.traffic.find(message => message.type === "error").summary, /Профиль или учебный год/);
+    }],
+    ["NUI-REPORT-002: confirmed subjects follow the group and learner references stay local to the report", async () => {
+        for (const forceRecalc of [false, true]) {
+            const h = createHarness();
+            const groups = [{ id: 21, subject_id: 55 }, { id: 22, subject_id: 56 }];
+            const shared = { ...student, groups };
+            const learnerB = { ...student, id: 34, person_id: 145, short_name: "Synthetic learner B", groups: [groups[0]] };
+            const learnerC = { ...student, id: 35, person_id: 146, short_name: "Synthetic learner C", groups: [groups[1]] };
+            const savedAnswers = new Set();
+            const surveyCalls = [];
+            const defaultFetch = h.hooks.fetch;
+            h.hooks.fetch = (url, options) => {
+                const groupId = Number(url.searchParams.get("group_ids"));
+                switch (url.pathname.split("/").at(-1)) {
+                    case "schedule_items": return response(groups.map((group, i) => ({
+                        group_id: group.id, subject_id: group.subject_id,
+                        class_unit_name: "Синтетический класс", subject_name: "Синтетический предмет " + (i + 1)
+                    })));
+                    case "student_profiles": return response([shared, groupId === 21 ? learnerB : learnerC]);
+                    case "marks": return response([shared, groupId === 21 ? learnerB : learnerC].map(learner => ({
+                        student_profile_id: learner.id, values: [{ grade: { five: groupId === 21 ? 5 : 2 } }]
+                    })));
+                    case "periods": {
+                        const personId = Number(url.searchParams.get("student_person_id"));
+                        return response({ periods: [{
+                            is_current: true, period_id: 12, exist_teacher_answer: savedAnswers.has(personId)
+                        }] });
+                    }
+                    case "survey": {
+                        const body = JSON.parse(options.body);
+                        savedAnswers.add(body.student_person_id);
+                        surveyCalls.push(body);
+                        return response({});
+                    }
+                    default: return defaultFetch(url, options);
+                }
+            };
+            const selection = await h.requestClasses("901");
+            assert.equal(selection.ok, true);
+            h.startSelection(selection.classes, forceRecalc);
+            await tick();
+            const report = h.traffic.find(message => message.action === "reports:save").report;
+            assert.equal(report.items.length, 4);
+            assert.deepEqual(report.items.map(row => [row.groupId, row.subjectId, row.subjectName]), [
+                [21, 55, "Синтетический предмет 1"], [21, 55, "Синтетический предмет 1"],
+                [22, 56, "Синтетический предмет 2"], [22, 56, "Синтетический предмет 2"]
+            ]);
+            assert.deepEqual(report.items.map(row => row.studentRef), [1, 2, 1, 3]);
+            assert.doesNotMatch(JSON.stringify(report), /person_id|student_profile_id|synthetic-token/);
+            const repeats = surveyCalls.filter(call => call.student_person_id === shared.person_id);
+            assert.equal(repeats.length, forceRecalc ? 2 : 1);
+            assert.ok(repeats.every(call => call.period_id === 12 && !("subject_id" in call) && !("group_id" in call)));
+            if (forceRecalc) assert.notDeepEqual(repeats[0].answers, repeats[1].answers);
+            assert.equal(report.summary.success, forceRecalc ? 4 : 3);
+            assert.equal(report.summary.skipped, forceRecalc ? 0 : 1);
+        }
+    }],
+    ["NUI-REPORT-002: a conflicting schedule title cannot be assigned to a roster subject", async () => {
+        const h = createHarness();
+        const defaultFetch = h.hooks.fetch;
+        h.hooks.fetch = (url, options) => url.pathname.endsWith("/schedule_items")
+            ? response(["Название А", "Название Б"].map(subject_name => ({
+                class_unit_name: "7-A", group_id: 21, subject_id: 55, subject_name
+            })))
+            : defaultFetch(url, options);
+        const selection = await h.requestClasses("901");
+        h.startSelection(selection.classes, false);
+        await tick();
+        const row = h.traffic.find(message => message.action === "reports:save").report.items[0];
+        assert.equal(row.groupId, 21);
+        assert.equal(row.subjectId, 55);
+        assert.equal(row.subjectName, undefined);
     }],
     ["HTTP, parse, and network failures omit raw API body, identifiers and tokens from panel and console", async () => {
         for (const [fail, publicCode, expected] of [

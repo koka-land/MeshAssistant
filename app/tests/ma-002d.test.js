@@ -347,6 +347,36 @@ async function main() {
         }
     });
 
+    await runTest("NUI-REPORT-002: storage preserves report fields and discards raw identities", async () => {
+        const ctx = loadBackground();
+        try {
+            const reply = await ctx.dispatchMessage({
+                action: "reports:save",
+                report: {
+                    assistantId: "skills",
+                    items: [
+                        { student: "Synthetic A", groupId: "21", subjectId: 55, subjectName: "  Учебный пример  ",
+                            studentRef: 1, student_person_id: 123 },
+                        { student: "Synthetic B", groupId: -1, subjectName: "Название без ID", studentRef: 17 }
+                    ]
+                }
+            });
+            assert.equal(reply.ok, true);
+            const response = await ctx.dispatchMessage({ action: "reports:get", id: reply.id });
+            const [known, invalid] = response.report.items;
+            assert.equal(known.groupId, 21);
+            assert.equal(known.subjectId, 55);
+            assert.equal(known.subjectName, "Учебный пример");
+            assert.equal(known.studentRef, 1);
+            assert.equal(known.student_person_id, undefined);
+            assert.equal(invalid.groupId, undefined);
+            assert.equal(invalid.subjectName, undefined);
+            assert.equal(invalid.studentRef, undefined);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
     // 3. R-031: Лимит истории — 50 записей, уникальные стабильные ID
     await runTest("3. R-031: выдача ограничена 50 записями без удаления хранимой истории", async () => {
         const ctx = loadBackground();

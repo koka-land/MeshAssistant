@@ -35,7 +35,6 @@
             end: `31.08.${beginYear + 1}`
         };
     }
-+79164679674
     const BEHAVIOR_RULE_NOTE = "Поведенческие навыки выставляются по пропускам: пропусков мало — «Часто», много — «Затрудняюсь ответить» (при необходимости правьте вручную)";
 
     function normalizeWeight(rawWeight) {
@@ -350,7 +349,8 @@
             if (!byClass.has(className)) {
                 byClass.set(className, {
                     className,
-                    groupIds: []
+                    groupIds: [],
+                    groupSubjects: new Map()
                 });
             }
             const entry = byClass.get(className);
@@ -358,16 +358,28 @@
             if (!entry.groupIds.includes(gid)) {
                 entry.groupIds.push(gid);
             }
+
+            const groupId = MeshSubjectContext.normalizeMa003Id(item.group_id);
+            const subjectId = MeshSubjectContext.normalizeMa003Id(item.subject_id);
+            const subjectName = typeof item.subject_name === "string" ? item.subject_name.trim().replace(/\s+/g, " ") : "";
+            if (groupId && subjectId && subjectName) {
+                const key = groupId + ":" + subjectId;
+                const known = entry.groupSubjects.get(key);
+                entry.groupSubjects.set(key, {
+                    groupId, subjectId,
+                    subjectName: !known || known.subjectName === subjectName ? subjectName : ""
+                });
+            }
         }
 
-        return Array.from(byClass.values()).sort((a, b) =>
-            a.className.localeCompare(b.className, "ru", { numeric: true, sensitivity: "base" })
-        );
+        return Array.from(byClass.values(), ({ className, groupIds, groupSubjects }) => ({
+            className, groupIds, groupSubjects: Array.from(groupSubjects.values())
+        })).sort((a, b) => a.className.localeCompare(b.className, "ru", { numeric: true, sensitivity: "base" }));
     }
 
     async function processClassAPI(
         forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null,
-        context = captureApiContext()
+        context = captureApiContext(), { groupSubjects = [], studentRefs = new Map() } = {}
     ) {
         const assertContext = () => assertApiContext(context);
         assertContext();
@@ -394,6 +406,14 @@
         }
 
         const subjectId = groupObj.subject_id;
+        const reportGroupId = MeshSubjectContext.normalizeMa003Id(groupId);
+        const reportSubjectId = MeshSubjectContext.normalizeMa003Id(subjectId);
+        const scheduleSubject = Array.isArray(groupSubjects) && reportGroupId && reportSubjectId
+            ? groupSubjects.find(subject => subject?.groupId === reportGroupId && subject.subjectId === reportSubjectId)
+            : null;
+        const confirmedName = typeof groupObj.subject_name === "string" && groupObj.subject_name.trim()
+            ? groupObj.subject_name : scheduleSubject?.subjectName;
+        const subjectName = typeof confirmedName === "string" ? confirmedName.trim().replace(/\s+/g, " ") : "";
         const classLevelId = firstStudent.class_unit?.class_level_id || firstStudent.class_level;
         const schoolId = firstStudent.school_id;
         const educationLevelId = firstStudent.education_level || 2;
@@ -437,6 +457,19 @@
 
             const student = students[i];
             const studentName = student.short_name || student.user_name || `Ученик #${i + 1}`;
+            const addReportItem = result => {
+                const personId = MeshSubjectContext.normalizeMa003Id(student.person_id);
+                if (personId && !studentRefs.has(personId)) {
+                    studentRefs.set(personId, studentRefs.size + 1);
+                }
+                items.push({
+                    className: currentClassName, student: studentName, ...result,
+                    ...(reportGroupId && { groupId: reportGroupId }),
+                    ...(reportSubjectId && { subjectId: reportSubjectId }),
+                    ...(reportSubjectId && subjectName && { subjectName }),
+                    ...(personId && { studentRef: studentRefs.get(personId) })
+                });
+            };
             sendPanelUpdate({
                 type: "progress",
                 className: currentClassName,
@@ -447,7 +480,7 @@
 
             if (!student.person_id) {
                 skippedCount++;
-                items.push({ className: currentClassName, student: studentName, status: "no_data", disputed: true, avg: null, absencePct: null, note: "Нет person_id в МЭШ" });
+                addReportItem({ status: "no_data", disputed: true, avg: null, absencePct: null, note: "Нет person_id в МЭШ" });
                 continue;
             }
 
@@ -456,13 +489,13 @@
 
             if (!currentPeriod) {
                 skippedCount++;
-                items.push({ className: currentClassName, student: studentName, status: "no_data", disputed: true, avg: null, absencePct: null, note: "Нет активного периода оценивания" });
+                addReportItem({ status: "no_data", disputed: true, avg: null, absencePct: null, note: "Нет активного периода оценивания" });
                 continue;
             }
 
             if (currentPeriod.exist_teacher_answer && !forceRecalc) {
                 alreadySetCount++;
-                items.push({ className: currentClassName, student: studentName, status: "skipped", disputed: false, avg: null, absencePct: null, note: "Оценки уже стояли" });
+                addReportItem({ status: "skipped", disputed: false, avg: null, absencePct: null, note: "Оценки уже стояли" });
                 continue;
             }
 
@@ -500,7 +533,7 @@
 
             if (grades.length === 0 && totalAbsences === 0) {
                 skippedCount++;
-                items.push({ className: currentClassName, student: studentName, status: "no_data", disputed: true, avg: null, absencePct: 0, note: "Нет оценок и пропусков" });
+                addReportItem({ status: "no_data", disputed: true, avg: null, absencePct: 0, note: "Нет оценок и пропусков" });
                 continue;
             }
 
@@ -536,9 +569,7 @@
             }, context);
 
             const check = buildStudentNoteAndDispute(studentStats, settings);
-            items.push({
-                className: currentClassName,
-                student: studentName,
+            addReportItem({
                 status: "success",
                 disputed: check.disputed,
                 avg: grades.length > 0 ? Number(average.toFixed(2)) : null,

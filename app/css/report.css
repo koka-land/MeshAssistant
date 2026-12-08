@@ -74,7 +74,7 @@ body {
     padding: var(--kgc-space-2) var(--kgc-space-3);
     border-radius: var(--kgc-radius-md);
     border: var(--kgc-border-w) solid var(--kgc-border);
-    background: var(--kgc-bg);
+    background: var(--kgc-surface);
     color: var(--kgc-text);
     font: inherit;
     font-size: var(--kgc-fs-sm);
@@ -127,9 +127,8 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: var(--kgc-space-1);
-    padding: var(--kgc-space-4);
+    padding: calc(var(--kgc-space-4) + var(--kgc-space-1)) var(--kgc-space-4);
     text-align: center;
     border-right: 1px solid var(--kgc-divider, var(--kgc-border));
 }
@@ -147,6 +146,7 @@ body {
 }
 
 .stat-label {
+    min-block-size: 2lh;
     font-size: var(--kgc-fs-sm);
     color: var(--kgc-muted);
 }
@@ -157,6 +157,74 @@ body {
 
 .stat-item.disputed .stat-value {
     color: var(--kgc-warning);
+}
+
+.skills-report-class {
+    --skills-report-gap: var(--kgc-space-2);
+    background: var(--kgc-surface);
+    border: var(--kgc-border-w) solid var(--kgc-border);
+    border-radius: var(--kgc-radius-lg);
+}
+
+.skills-report-subject {
+    background: var(--kgc-bg);
+    border: var(--kgc-border-w) solid var(--kgc-border);
+    border-radius: var(--kgc-radius-md);
+}
+
+.skills-report-class > .class-header,
+.skills-report-subject > .class-header {
+    margin: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+}
+
+.skills-report-subject > .class-header {
+    padding: var(--kgc-space-2) var(--kgc-space-3);
+}
+
+.skills-report-subject > .class-header .class-title {
+    font-size: var(--kgc-fs-sm);
+}
+
+.skills-report-class[open] > .class-header,
+.skills-report-subject[open] > .class-header {
+    border-bottom: var(--kgc-border-w) solid var(--kgc-border);
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.skills-report-class[open] > .class-header {
+    background: var(--kgc-primary-soft);
+}
+
+@media screen {
+    .skills-report-class,
+    .skills-report-subject {
+        overflow: clip;
+    }
+
+    .skills-report-class > .class-header:focus-visible,
+    .skills-report-subject > .class-header:focus-visible {
+        outline: var(--kgc-focus-w) solid var(--kgc-primary);
+        outline-offset: calc(-1 * var(--kgc-focus-w));
+    }
+}
+
+.skills-report-sections {
+    padding: var(--skills-report-gap);
+}
+
+.skills-report-sections > * + * {
+    margin-top: var(--skills-report-gap);
+}
+
+.skills-report-group-title {
+    margin-bottom: var(--skills-report-gap);
+    font-size: var(--kgc-fs-sm);
+    font-weight: 600;
+    color: var(--kgc-muted);
 }
 
 .report-content > * + * {
@@ -201,7 +269,7 @@ details[open] > .class-header .class-meta::after {
     letter-spacing: -0.01em;
 }
 
-.class-block[open] .class-header {
+.class-block[open]:not(.skills-report-class) > .class-header {
     margin-bottom: var(--kgc-space-2);
 }
 
@@ -266,6 +334,29 @@ details[open] > .class-header .class-meta::after {
 .report-table td.num {
     text-align: right;
     font-variant-numeric: tabular-nums;
+}
+
+.skills-report-table {
+    table-layout: fixed;
+}
+
+.report-table.skills-report-table th:nth-child(1) { width: 26%; }
+.report-table.skills-report-table th:nth-child(2) { width: 15%; }
+.report-table.skills-report-table th:nth-child(3) { width: 11%; }
+.report-table.skills-report-table th:nth-child(4) { width: 12%; }
+.report-table.skills-report-table th:nth-child(5) { width: 36%; }
+
+.skills-report-table .num {
+    white-space: nowrap;
+    padding-inline: var(--kgc-space-2);
+}
+
+.skills-report-table td.note-cell {
+    font-size: var(--kgc-fs-sm);
+}
+
+@media screen {
+    .report-table.skills-report-table { min-width: 46rem; }
 }
 
 .report-table tr:last-child td {
@@ -455,8 +546,45 @@ details[open] > .class-header .class-meta::after {
         background: #fffbeb !important;
     }
 
-    .class-block {
+    .class-block,
+    .skills-report-subject {
         break-inside: auto;
+    }
+
+    .skills-report-class {
+        --skills-report-gap: 6px;
+    }
+
+    .skills-report-class .report-table :is(th, td) {
+        padding-block: 3.5px;
+    }
+
+    .report-table.skills-report-table td.note-cell {
+        font-size: 9px !important;
+    }
+
+    .skills-report-class,
+    .skills-report-subject {
+        background: transparent;
+        border: 0;
+    }
+
+    .skills-report-class > .class-header,
+    .skills-report-subject > .class-header {
+        margin-bottom: var(--skills-report-gap) !important;
+    }
+
+    .skills-report-sections {
+        padding: 0 var(--skills-report-gap);
+    }
+
+    .skills-report-subject > .class-header .class-title {
+        font-size: 10.5px;
+    }
+
+    .skills-report-group-title {
+        break-after: avoid;
+        font-size: 10px;
     }
 
     .class-header {
@@ -478,8 +606,7 @@ details[open] > .class-header .class-meta::after {
 
     .class-table-card {
         background: #fff !important;
-        border: 1px solid #d1d5db !important;
-        border-radius: 6px;
+        border: 0;
         overflow: visible;
     }
 
@@ -487,7 +614,25 @@ details[open] > .class-header .class-meta::after {
         width: 100%;
         min-width: 0;
         table-layout: fixed;
+        border-collapse: separate;
+        border-spacing: 0;
         font-size: 10px;
+    }
+
+    .report-table :is(th, td):first-child {
+        border-inline-start: var(--kgc-border-w) solid var(--kgc-border);
+    }
+
+    .report-table :is(th, td):last-child {
+        border-inline-end: var(--kgc-border-w) solid var(--kgc-border);
+    }
+
+    .report-table thead th {
+        border-top: var(--kgc-border-w) solid var(--kgc-border);
+    }
+
+    .report-table tbody tr:last-child td {
+        border-bottom-color: var(--kgc-border) !important;
     }
 
     .report-table thead {

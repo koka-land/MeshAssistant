@@ -37,6 +37,7 @@
 
         const globalStats = { processed: 0, alreadySet: 0, skipped: 0, classes: 0 };
         const allReportItems = [];
+        const studentRefs = new Map();
 
         try {
             const context = captureApiContext();
@@ -69,7 +70,8 @@
                             settings,
                             schoolRules,
                             groupId,
-                            context
+                            context,
+                            { studentRefs, groupSubjects: cls.groupSubjects }
                         );
 
                         globalStats.processed += stats.processed;
@@ -102,7 +104,9 @@
                 const dropdownWrapper = document.querySelector('[data-test-component="leftControlHeadSelectGroup-selectSingleWrapper"]');
                 const currentClass = dropdownWrapper ? dropdownWrapper.textContent.trim() : "Текущий класс";
 
-                const stats = await assistant.processAPI(forceRecalc, currentClass, settings, schoolRules, null, context);
+                const stats = await assistant.processAPI(
+                    forceRecalc, currentClass, settings, schoolRules, null, context, { studentRefs }
+                );
 
                 globalStats.processed += stats.processed;
                 globalStats.alreadySet += stats.alreadySet;
@@ -147,7 +151,7 @@
 
             const summaryText =
                 `Классов пройдено: ${globalStats.classes}\n` +
-                `Успешно обработано: ${globalStats.processed}\n` +
+                `Записей выставлено: ${globalStats.processed}\n` +
                 `Пропущено (уже стоят): ${globalStats.alreadySet}\n` +
                 `Нет данных: ${globalStats.skipped}` +
                 (reportStorageError ? "\nНе удалось сохранить отчёт в локальном хранилище." : "");

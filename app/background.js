@@ -2792,6 +2792,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                                     out[key] = item[key];
                                 }
                             }
+                            if (assistantId === "skills") {
+                                const { normalizeMa003Id } = MeshSubjectContext;
+                                const groupId = normalizeMa003Id(item.groupId);
+                                const subjectId = normalizeMa003Id(item.subjectId);
+                                if (groupId) out.groupId = groupId;
+                                if (subjectId) {
+                                    out.subjectId = subjectId;
+                                    if (typeof item.subjectName === "string" && item.subjectName.trim()) {
+                                        out.subjectName = item.subjectName.trim().slice(0, 500);
+                                    }
+                                }
+                                if (Number.isSafeInteger(item.studentRef) &&
+                                    item.studentRef > 0 && item.studentRef <= raw.items.length) {
+                                    out.studentRef = item.studentRef;
+                                }
+                            }
                             return out;
                         });
                     }

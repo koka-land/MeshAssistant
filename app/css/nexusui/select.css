@@ -1,0 +1,57 @@
+/* Native selection with the NexusUI menu palette and geometry. */
+@supports (appearance: base-select) {
+    .kgc-select,
+    .kgc-select::picker(select) {
+        appearance: base-select;
+    }
+
+    .kgc-select:hover,
+    .kgc-select:open {
+        border-color: var(--kgc-primary);
+    }
+
+    .kgc-select::picker-icon {
+        color: var(--kgc-muted);
+    }
+
+    .kgc-select:open::picker-icon {
+        color: var(--kgc-primary);
+        rotate: 180deg;
+    }
+
+    .kgc-select::picker(select) {
+        box-sizing: border-box;
+        inline-size: anchor-size(width);
+        max-inline-size: anchor-size(width);
+        max-block-size: var(--kgc-select-menu-height);
+        margin-block-start: var(--kgc-space-1);
+        padding: var(--kgc-space-1);
+        overflow-y: auto;
+        background: var(--kgc-surface);
+        color: var(--kgc-text);
+        border: var(--kgc-border-w) solid var(--kgc-border);
+        border-radius: var(--kgc-radius-md);
+        box-shadow: var(--kgc-shadow);
+    }
+
+    .kgc-select option {
+        gap: var(--kgc-space-2);
+        padding: var(--kgc-space-2) var(--kgc-space-3);
+        border-radius: var(--kgc-radius-sm);
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .kgc-select option:is(:focus-visible, :hover, :checked) {
+        background: var(--kgc-primary-soft);
+    }
+
+    .kgc-select option:checked {
+        color: var(--kgc-primary);
+    }
+
+    .kgc-select option::checkmark {
+        order: 1;
+        margin-inline-start: auto;
+    }
+}
