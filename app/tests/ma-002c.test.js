@@ -22,7 +22,8 @@ function createMockChrome({
     initialTabs = null,
     createTabError = null,
     removeTabError = null,
-    onCreateTab = null
+    onCreateTab = null,
+    profile = testProfile
 } = {}) {
     const localStore = new Map();
     if (initialLocal && typeof initialLocal === "object") {
@@ -164,7 +165,7 @@ function createMockChrome({
         cookies: {
             getAllCookieStores: async () => [{ id: "0", tabIds: [testSourceTab.id] }],
             get: ({ name }, cb) => {
-                const value = { aupd_token: "synthetic", profile_id: "901", aid: "15" }[name];
+                const value = { aupd_token: "synthetic", profile_id: profile.profileId, aid: profile.academicYearId }[name];
                 cb(value ? { value, storeId: "0" } : null);
             }
         },
@@ -202,7 +203,7 @@ function loadBackground(mockOpts = {}) {
             error: (...args) => console.error(...args),
             warn: (...args) => warnings.push(args)
         },
-        Date,
+        Date: mockOpts.clock || Date,
         Map,
         Set,
         Promise,
@@ -239,8 +240,16 @@ function loadBackground(mockOpts = {}) {
                 }
             };
             const starting = msg.action === "lessons_run:start";
-            const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
-            const payload = starting ? { ...msg, profileContext: testProfile, scheduleDate: day } : { windowId: 7, ...msg };
+            const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new sandbox.Date());
+            const now = sandbox.Date.now();
+            const payload = starting ? {
+                ...msg,
+                queue: msg.queue?.map(lesson => ({
+                    scheduledStartAt: now - 60_000, scheduledEndAt: now + 3_600_000, ...lesson
+                })),
+                profileContext: testProfile,
+                scheduleDate: day
+            } : { windowId: 7, ...msg };
             const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
             const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);
@@ -267,6 +276,114 @@ async function runTest(name, fn) {
 }
 
 async function main() {
+    await runTest("MA-LESSON-001: запуск по московскому расписанию, восстановление и отчёт", async () => {
+        let now = Date.parse("2026-12-07T21:15:00Z");
+        class Clock extends Date {
+            constructor(...args) { super(...(args.length ? args : [now])); }
+            static now() { return now; }
+        }
+        const firstStart = Date.parse("2026-12-08T01:00:00+03:00");
+        const secondStart = Date.parse("2026-12-08T19:00:00+03:00");
+        const lesson = (id, times) => ({
+            id, displayTitle: id, launchUrl: "https://uchebnik.mos.ru/composer3/lesson/99001/management", ...times
+        });
+        let ctx = loadBackground({ clock: Clock, onCreateTab: () => { now += 1; } });
+        const state = () => ctx.dispatchMessage({ action: "lessons_run:state" });
+        const tick = () => vm.runInContext("tickLessonsRun()", ctx.sandbox);
+        const restart = (browserRestart = false, profile = testProfile) => {
+            const initialLocal = Object.fromEntries(ctx.env.localStore);
+            const initialSession = browserRestart ? null : Object.fromEntries(ctx.env.sessionStore);
+            ctx.cleanup();
+            ctx = loadBackground({ clock: Clock, initialLocal, initialSession, profile });
+        };
+        try {
+            const started = await ctx.dispatchMessage({ action: "lessons_run:start", queue: [
+                lesson("unknown", { scheduledStartAt: null, scheduledEndAt: null }),
+                lesson("past", { scheduledStartAt: now - 240_000, scheduledEndAt: now - 60_000 }),
+                lesson("first", { startTime: "01:00", endTime: "01:45", scheduledStartAt: null, scheduledEndAt: null }),
+                lesson("second", { scheduledStartAt: secondStart, scheduledEndAt: secondStart + 2_700_000 })
+            ] });
+            assert.equal(started.state.waitUntil, firstStart);
+            assert.equal(started.state.stageLabel, "Ожидание начала урока");
+            assert.match(started.state.counterText, /01:00 \(МСК\).*45:00/);
+            assert.equal(started.state.lessonEndsAt, null);
+            assert.equal(started.state.canOpenOnScreen, false);
+            assert.equal(ctx.env.createdTabs.length, 0);
+            assert.equal((await ctx.dispatchMessage({ action: "lessons_run:open_screen" })).ok, false);
+            assert.ok(ctx.env.createdAlarms.some(alarm => alarm.info.when === firstStart));
+
+            await ctx.dispatchMessage({ action: "lessons_run:pause" });
+            now = firstStart + 1000;
+            await tick();
+            assert.equal(ctx.env.createdTabs.length, 0);
+            const resumed = await ctx.dispatchMessage({ action: "lessons_run:resume" });
+            assert.equal(resumed.state.remainingSec, 600);
+            assert.equal(resumed.state.lessonEndsAt, now + 600_000);
+            assert.equal(ctx.env.createdTabs.length, 1);
+            now += 600_000;
+            await tick();
+            assert.equal((await state()).state.waitUntil, secondStart);
+            assert.match((await state()).state.counterText, /19:00 \(МСК\).*1069:59/);
+            assert.equal(ctx.env.createdTabs.length, 1);
+
+            now += 3_600_000;
+            restart();
+            assert.equal((await state()).state.waitUntil, secondStart);
+            assert.equal(ctx.env.createdTabs.length, 0);
+            restart(true);
+            assert.equal((await state()).state.status, "awaiting_resume");
+            now = secondStart - 1000;
+            assert.equal((await ctx.dispatchMessage({ action: "lessons_run:resume" })).state.waitUntil, secondStart);
+            assert.equal(ctx.env.createdTabs.length, 0);
+            now = secondStart;
+            await tick();
+            await tick();
+            assert.equal(ctx.env.createdTabs.length, 1);
+            assert.equal((await state()).state.lessonStartedAt, secondStart);
+            now += 600_000;
+            await tick();
+            assert.equal((await state()).active, false);
+            const [report] = ctx.env.localStore.get("reportHistory");
+            assert.deepEqual(Array.from(report.lessons, item => item.technicalResult),
+                ["skipped", "skipped", "timer_completed", "timer_completed"]);
+        } finally {
+            ctx.cleanup();
+        }
+    });
+
+    await runTest("MA-LESSON-001: смена дня или профиля блокирует ожидающий запуск", async () => {
+        let now = Date.parse("2026-12-08T09:00:00+03:00");
+        class Clock extends Date {
+            constructor(...args) { super(...(args.length ? args : [now])); }
+            static now() { return now; }
+        }
+        const initialTime = now;
+        for (const change of ["day", "profile"]) {
+            now = initialTime;
+            const source = loadBackground({ clock: Clock });
+            const start = await source.dispatchMessage({ action: "lessons_run:start", queue: [{
+                id: "waiting", launchUrl: "https://uchebnik.mos.ru/composer3/lesson/99001/management",
+                scheduledStartAt: now + 60_000, scheduledEndAt: now + 3_600_000
+            }] });
+            assert.equal(start.state.waitUntil, now + 60_000);
+            const initialLocal = Object.fromEntries(source.env.localStore);
+            const initialSession = Object.fromEntries(source.env.sessionStore);
+            source.cleanup();
+            now += change === "day" ? 86_400_000 : 60_000;
+            const ctx = loadBackground({ clock: Clock, initialLocal, initialSession,
+                profile: change === "profile" ? { ...testProfile, profileId: "902" } : testProfile });
+            try {
+                await vm.runInContext("tickLessonsRun()", ctx.sandbox).catch(error => {
+                    assert.equal(error.code, "SCHEDULE_DAY_CHANGED");
+                });
+                assert.equal(ctx.env.createdTabs.length, 0);
+                assert.equal(ctx.env.localStore.has("meshLessonsRunState"), false);
+            } finally {
+                ctx.cleanup();
+            }
+        }
+    });
+
     // 1. Штатное завершение элемента очереди
     await runTest("1. Штатное завершение элемента очереди (launchOpened + timerCompleted)", async () => {
         const ctx = loadBackground();
@@ -690,6 +807,8 @@ async function main() {
                         {
                             id: "l2",
                             displayTitle: "11-Б",
+                            scheduledStartAt: now - 60_000,
+                            scheduledEndAt: now + 3_600_000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1002/management",
                             state: "pending",
                             launchOpened: false,
@@ -756,6 +875,7 @@ async function main() {
                         {
                             id: "l3",
                             displayTitle: "8-В (будущий)",
+                            scheduledStartAt: now - 60000,
                             endsAt: now + 3600000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1103/management",
                             state: "pending",
@@ -822,6 +942,7 @@ async function main() {
                         {
                             id: "l2",
                             displayTitle: "10-Б (будущий)",
+                            scheduledStartAt: now - 60000,
                             endsAt: now + 3600000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1202/management",
                             state: "pending",
@@ -868,6 +989,7 @@ async function main() {
                     {
                         id: "a2",
                         displayTitle: "10-Б",
+                        scheduledStartAt: beforeAdvance - 60000,
                         scheduledEndAt: beforeAdvance + 3600000,
                         launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1212/management",
                         state: "pending",
@@ -880,8 +1002,8 @@ async function main() {
 
             assert.ok(advState);
             assert.equal(advState.currentIndex, 1);
-            assert.equal(advState.lessonStartedAt, beforeAdvance);
-            assert.equal(advState.lessonEndsAt, beforeAdvance + 600 * 1000);
+            assert.ok(advState.lessonStartedAt >= beforeAdvance && advState.lessonStartedAt <= Date.now());
+            assert.equal(advState.lessonEndsAt, advState.lessonStartedAt + 600 * 1000);
         } finally {
             ctx.cleanup();
         }
@@ -1038,6 +1160,7 @@ async function main() {
                         {
                             id: "p3",
                             displayTitle: "9-В (актуальный)",
+                            scheduledStartAt: now - 60000,
                             scheduledEndAt: now + 3600000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1503/management",
                             state: "pending",
@@ -1123,6 +1246,7 @@ async function main() {
                         {
                             id: "op1",
                             displayTitle: "8-А (сбой в opening)",
+                            scheduledStartAt: now - 60000,
                             scheduledEndAt: now + 3600000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1701/management",
                             state: "opening",
@@ -1133,6 +1257,7 @@ async function main() {
                         {
                             id: "op2",
                             displayTitle: "8-Б (следующий)",
+                            scheduledStartAt: now - 60000,
                             scheduledEndAt: now + 7200000,
                             launchUrl: "https://uchebnik.mos.ru/composer3/lesson/1702/management",
                             state: "pending",

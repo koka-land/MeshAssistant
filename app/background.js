@@ -2,6 +2,7 @@ importScripts("js/subject-context.js");
 
 const LESSONS_RUN_STORAGE_KEY = "meshLessonsRunState";
 const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";
+const LESSONS_START_ALARM_NAME = "meshLessonsScheduledStart";
 const LESSONS_CLOSE_TABS_STORAGE_KEY = "meshLessonsPendingCloseTabs";
 const LESSONS_CLOSE_TABS_ALARM_NAME = "meshLessonsCloseTabs";
 const BROWSER_SESSION_STORAGE_KEY = "meshBrowserSessionId";
@@ -62,9 +63,9 @@ function resolveScheduleTimestamp(timeStr, referenceMs = Date.now()) {
     if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
         return null;
     }
-    const d = new Date(Number(referenceMs) || Date.now());
-    d.setHours(hh, mm, 0, 0);
-    return d.getTime();
+    const { date } = MeshSubjectContext.getMoscowScheduleTime(referenceMs);
+    const time = String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
+    return Date.parse(date + "T" + time + ":00+03:00");
 }
 
 function isLessonExpiredBySchedule(item, now = Date.now(), referenceMs = null) {
@@ -82,6 +83,20 @@ function isLessonExpiredBySchedule(item, now = Date.now(), referenceMs = null) {
         }
     }
     return null;
+}
+
+function getLessonSlot(item, referenceMs, now, scheduleDate) {
+    const start = Number(item.scheduledStartAt ?? item.startsAt ?? resolveScheduleTimestamp(item.startTime, referenceMs));
+    const maxTimestamp = Date.UTC(9999, 11, 31, 20, 59, 59, 999);
+    const end = Number(item.scheduledEndAt ?? item.endsAt ?? resolveScheduleTimestamp(item.endTime, referenceMs));
+    if (start > maxTimestamp || end > maxTimestamp) return { start, timeState: "unverified" };
+    if (scheduleDate && Number.isFinite(start) && start > 0 &&
+        MeshSubjectContext.getMoscowScheduleTime(start).date !== scheduleDate) {
+        return { start, timeState: "unverified" };
+    }
+    return { start, timeState: MeshSubjectContext.getLessonTimeState({
+        scheduledStartAt: start, scheduledEndAt: end
+    }, now) };
 }
 
 const ALLOWED_SCENARIO_ORIGINS = new Set(["https://uchebnik.mos.ru"]);
@@ -420,12 +435,16 @@ function buildLessonsSnapshot(state, now = Date.now()) {
         ? (remainingSec === 0 ? 100 : Math.min(99, Math.round((elapsed / durationSec) * 100)))
         : 0;
 
-    let stageLabel = "Урок был начат";
+    const waiting = Number(state.waitUntil) > 0;
+    const waitSec = waiting ? Math.max(0, Math.ceil((state.waitUntil - now) / 1000)) : 0;
+    let stageLabel = current?.launchOpened ? "Урок был начат" : "Подготовка к запуску";
     if (state.status === RUN_STATUSES.AWAITING_RESUME) {
         stageLabel = "Ожидает возобновления после перезапуска";
+    } else if (waiting) {
+        stageLabel = state.paused ? "На паузе · Ожидание начала урока" : "Ожидание начала урока";
     } else if (state.paused || state.status === RUN_STATUSES.PAUSED) {
-        stageLabel = "На паузе · урок начат";
-    } else if (remainingSec === 0) {
+        stageLabel = current?.launchOpened ? "На паузе · урок начат" : "На паузе";
+    } else if (remainingSec === 0 && current?.timerCompleted) {
         stageLabel = "Урок был завершён";
     }
 
@@ -434,10 +453,13 @@ function buildLessonsSnapshot(state, now = Date.now()) {
         state: {
             ...state,
             currentIndex: idx,
+            canOpenOnScreen: Boolean(current?.launchOpened),
             total,
             remainingSec,
-            counterText: `Таймер: ${formatLessonsCountdown(remainingSec)}`,
-            percent,
+            counterText: waiting
+                ? `Начало в ${MeshSubjectContext.getMoscowScheduleTime(state.waitUntil).time} (МСК) · ${formatLessonsCountdown(waitSec)}`
+                : `Таймер: ${formatLessonsCountdown(remainingSec)}`,
+            percent: waiting ? 0 : percent,
             classLabel: current ? `${current.displayTitle} (${idx + 1}/${total})` : "",
             stageLabel
         }
@@ -728,7 +750,7 @@ async function assertStartingScheduleDay(scheduleDate, runId) {
     }
 }
 
-async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS, runId = null, lessonId = null, owner, initiating, launchUrlError, scheduleDate } = {}) {
+async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_MS, runId = null, lessonId = null, owner, initiating, launchUrlError, scheduleDate, lessonSlot } = {}) {
     const validation = validateScenarioLaunchUrl(url);
     if (!validation.ok) {
         return { ok: false, error: launchUrlError || validation.error };
@@ -736,6 +758,13 @@ async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_
 
     const beforeOpen = await requireRunOwner(owner, runId, undefined, initiating);
     await assertStartingScheduleDay(scheduleDate, runId);
+    if (lessonSlot) {
+        const { item, referenceMs } = lessonSlot;
+        const { timeState } = getLessonSlot(item, referenceMs, Date.now());
+        if (timeState !== "current") {
+            return { ok: false, skipped: true, error: timeState === "past" ? "SCHEDULE_EXPIRED" : "SCHEDULE_UNVERIFIED" };
+        }
+    }
     const createRes = await new Promise((resolve) => {
         chrome.tabs.create({
             url: validation.normalizedUrl, active: Boolean(active), windowId: owner.windowId
@@ -784,10 +813,13 @@ function stopLessonsLoopIfIdle(keepAlarm = false) {
     }
     if (!keepAlarm) {
         clearLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME);
+        clearLessonsAlarmSafe(LESSONS_START_ALARM_NAME);
     }
 }
 
-async function ensureLessonsLoopRunning() {
+async function ensureLessonsLoopRunning(waitUntil = null) {
+    if (waitUntil > Date.now()) createLessonsAlarmSafe(LESSONS_START_ALARM_NAME, { when: waitUntil });
+    else clearLessonsAlarmSafe(LESSONS_START_ALARM_NAME);
     if (!lessonsRunIntervalId) {
         lessonsRunIntervalId = setInterval(() => {
             tickLessonsRun().catch(() => {});
@@ -1269,6 +1301,24 @@ async function finishEntireRun(state) {
     });
 }
 
+async function persistLessonWait(state, index, waitUntil, now) {
+    const waiting = {
+        ...state,
+        currentIndex: index,
+        status: RUN_STATUSES.RUNNING,
+        paused: false,
+        waitUntil,
+        lessonStartedAt: null,
+        lessonEndsAt: null,
+        remainingSec: 0,
+        updatedAt: now,
+        revision: nextRevision(state)
+    };
+    await writeLessonsRunState(waiting);
+    await ensureLessonsLoopRunning(waitUntil);
+    return waiting;
+}
+
 async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true, now = Date.now() } = {}) {
     let workingState = state;
     const queue = workingState.queue;
@@ -1287,10 +1337,13 @@ async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true
         if (item.launchOpened === true && (item.state === LESSON_ITEM_STATES.RUNNING || item.state === LESSON_ITEM_STATES.PAUSED)) {
             return { index: idx, openedNow: false, state: workingState };
         }
-        // R-022: не запускаем просроченные по расписанию элементы задним числом
-        if (!item.launchOpened && isLessonExpiredBySchedule(item, now, workingState.createdAt) === true) {
+        const slot = getLessonSlot(item, workingState.createdAt ?? now, now, workingState.scheduleDate);
+        if (slot.timeState === "upcoming") {
+            return { index: idx, waitUntil: slot.start, state: workingState };
+        }
+        if (slot.timeState !== "current") {
             item.state = LESSON_ITEM_STATES.SKIPPED;
-            item.skippedReason = "SCHEDULE_EXPIRED";
+            item.skippedReason = slot.timeState === "past" ? "SCHEDULE_EXPIRED" : "SCHEDULE_UNVERIFIED";
             idx += 1;
             continue;
         }
@@ -1306,6 +1359,7 @@ async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true
             workingState = {
                 ...workingState,
                 currentIndex: idx,
+                waitUntil: null,
                 revision: nextRevision(workingState),
                 updatedAt: now
             };
@@ -1320,10 +1374,17 @@ async function findNextOpenableLessonIndex(state, fromIndex, { allowBgTab = true
                 lessonId: item.id ?? null,
                 launchUrlError: item.launchUrlError,
                 scheduleDate: workingState.startingScheduleDate,
+                lessonSlot: { item, referenceMs: workingState.createdAt ?? now },
                 owner: workingState.owner
             })
             : { ok: true, tabId: item.openedTabId ?? null };
 
+        if (openRes.skipped) {
+            item.state = LESSON_ITEM_STATES.SKIPPED;
+            item.skippedReason = openRes.error;
+            idx += 1;
+            continue;
+        }
         if (!openRes.ok) {
             item.launchOpened = false;
             item.timerCompleted = false;
@@ -1359,7 +1420,7 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
         currentItem.state = LESSON_ITEM_STATES.TIMER_COMPLETED;
     }
 
-    const candidateStartIdx = prevIdx + 1;
+    const candidateStartIdx = normalized.waitUntil ? prevIdx : prevIdx + 1;
     if (candidateStartIdx >= queue.length) {
         await finishEntireRun(normalized);
         return null;
@@ -1367,6 +1428,8 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
 
     const picked = await findNextOpenableLessonIndex(normalized, candidateStartIdx, { allowBgTab, now });
     const latestState = picked.state || normalized;
+
+    if (picked.waitUntil) return persistLessonWait(latestState, picked.index, picked.waitUntil, now);
 
     if (picked.waitingForBgTab) {
         const waitingState = {
@@ -1386,13 +1449,14 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
 
     const nextIdx = picked.index;
     // R-022: не создаём таймер с фиктивным временем начала в прошлом
-    const effectiveStart = now;
-    const effectiveEnd = now + durationSec * 1000;
+    const effectiveStart = Date.now();
+    const effectiveEnd = effectiveStart + durationSec * 1000;
     const browserSessionId = await getOrCreateBrowserSessionId();
 
     const nextState = {
         ...latestState,
         startingScheduleDate: undefined,
+        waitUntil: null,
         browserSessionId,
         status: RUN_STATUSES.RUNNING,
         revision: nextRevision(latestState),
@@ -1408,9 +1472,10 @@ async function advanceLessonsQueue(state, now = Date.now(), { allowBgTab = true 
     await requireRunOwner(nextState.owner, nextState.runId);
     await assertStartingScheduleDay(latestState.startingScheduleDate, nextState.runId);
 
-    const snap = buildLessonsSnapshot(nextState, now);
+    const snap = buildLessonsSnapshot(nextState, effectiveStart);
     broadcastLessonsPanelUpdate(nextState.owner, {
         type: "progress",
+        canOpenOnScreen: snap.state.canOpenOnScreen,
         className: snap.state.classLabel,
         studentName: "Урок был начат",
         counterText: snap.state.counterText,
@@ -1443,7 +1508,7 @@ async function reconcileStateAfterRestart(state, now = Date.now()) {
     }
 
     // R-022: различаем кратковременный перезапуск SW, смену сессии браузера и длительное прерывание
-    if (normalized.status === RUN_STATUSES.RUNNING && (sessionChanged || longAbsence)) {
+    if (normalized.status === RUN_STATUSES.RUNNING && (sessionChanged || (longAbsence && !normalized.waitUntil))) {
         if (currentItem && currentItem.launchOpened === true && !currentItem.openFailed && !currentItem.timerCompleted) {
             currentItem.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
             currentItem.interruptedReason = sessionChanged ? "SESSION_CHANGED_DURING_RUN" : "LONG_ABSENCE_DURING_RUN";
@@ -1518,6 +1583,7 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
         const snap = buildLessonsSnapshot(state, now);
         broadcastLessonsPanelUpdate(state.owner, {
             type: "paused",
+            canOpenOnScreen: snap.state.canOpenOnScreen,
             isPaused: true,
             awaitingResume: true,
             className: snap.state.classLabel,
@@ -1538,6 +1604,7 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
     if (state.paused) {
         broadcastLessonsPanelUpdate(state.owner, {
             type: "paused",
+            canOpenOnScreen: snap.state.canOpenOnScreen,
             isPaused: true,
             className: snap.state.classLabel,
             studentName: snap.state.stageLabel,
@@ -1547,7 +1614,8 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
         return;
     }
 
-    while (state && state.status === RUN_STATUSES.RUNNING && computeRemainingSeconds(state, now) <= 0) {
+    while (state && state.status === RUN_STATUSES.RUNNING &&
+        (state.waitUntil ? now >= state.waitUntil : computeRemainingSeconds(state, now) <= 0)) {
         state = await advanceLessonsQueue(state, now, { allowBgTab });
         if (!state) return;
     }
@@ -1555,6 +1623,7 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
     snap = buildLessonsSnapshot(state, now);
     broadcastLessonsPanelUpdate(state.owner, {
         type: "progress",
+        canOpenOnScreen: snap.state.canOpenOnScreen,
         className: snap.state.classLabel,
         studentName: snap.state.stageLabel,
         counterText: snap.state.counterText,
@@ -2298,11 +2367,15 @@ withRunStateLock(async () => {
     if (state && state.status === RUN_STATUSES.RUNNING) {
         const reconciled = await reconcileStateAfterRestart(state, Date.now());
         if (reconciled && reconciled.status === RUN_STATUSES.RUNNING) {
-            await ensureLessonsLoopRunning();
+            await ensureLessonsLoopRunning(reconciled.waitUntil);
             await tickLessonsRunUnlocked({ allowBgTab: false });
         }
     }
 }).catch(() => {});
+
+chrome.runtime?.onStartup?.addListener(() => {
+    tickLessonsRun({ allowBgTab: false }).catch(() => {});
+});
 
 if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm && typeof chrome.alarms.onAlarm.addListener === "function") {
     chrome.alarms.onAlarm.addListener((alarm) => {
@@ -2310,7 +2383,7 @@ if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm && t
             cleanupDueBackgroundTabs().catch(() => {});
             return;
         }
-        if (alarm?.name === LESSONS_RUN_ALARM_NAME) {
+        if (alarm?.name === LESSONS_RUN_ALARM_NAME || alarm?.name === LESSONS_START_ALARM_NAME) {
             tickLessonsRun({ allowBgTab: true }).catch(() => {});
         }
     });
@@ -2689,10 +2762,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     let currentRevision = 0;
 
                     for (let i = 0; i < queue.length; i++) {
-                        if (isLessonExpiredBySchedule(queue[i], now, now) === true) {
+                        const slot = getLessonSlot(queue[i], now, Date.now(), msg.scheduleDate);
+                        if (slot.timeState === "upcoming") {
+                            const waiting = await persistLessonWait({
+                                runId, browserSessionId, createdAt: now, scheduleDate: msg.scheduleDate,
+                                startingScheduleDate: msg.scheduleDate,
+                                revision: currentRevision, durationSec: LESSON_TIMER_SECONDS,
+                                allRemaining: Boolean(msg.allRemaining), autoAttach: Boolean(msg.autoAttach), owner, queue
+                            }, i, slot.start, now);
+                            await requireRunOwner(owner, runId, windowId, initiating);
+                            await assertStartingScheduleDay(msg.scheduleDate, runId);
+                            const snap = buildLessonsSnapshot(waiting, now);
+                            broadcastLessonsPanelUpdate(owner, {
+                                type: "progress", canOpenOnScreen: false, className: snap.state.classLabel,
+                                studentName: snap.state.stageLabel, counterText: snap.state.counterText, percent: 0
+                            });
+                            sendResponse?.({ ok: true, ...snap });
+                            return;
+                        }
+                        if (slot.timeState !== "current") {
                             queue[i].state = LESSON_ITEM_STATES.SKIPPED;
-                            queue[i].skippedReason = "SCHEDULE_EXPIRED";
-                            lastOpenError = "SCHEDULE_EXPIRED";
+                            lastOpenError = slot.timeState === "past" ? "SCHEDULE_EXPIRED" : "SCHEDULE_UNVERIFIED";
+                            queue[i].skippedReason = lastOpenError;
                             continue;
                         }
                         queue[i].state = LESSON_ITEM_STATES.OPENING;
@@ -2701,6 +2792,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         await writeLessonsRunState({
                             runId,
                             startingScheduleDate: msg.scheduleDate,
+                            scheduleDate: msg.scheduleDate,
                             browserSessionId,
                             revision: currentRevision,
                             createdAt: now,
@@ -2723,9 +2815,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             lessonId: queue[i]?.id ?? null,
                             launchUrlError: queue[i].launchUrlError,
                             scheduleDate: msg.scheduleDate,
+                            lessonSlot: { item: queue[i], referenceMs: now },
                             owner,
                             initiating
                         });
+                        if (openRes.skipped) {
+                            queue[i].state = LESSON_ITEM_STATES.SKIPPED;
+                            queue[i].skippedReason = openRes.error;
+                            lastOpenError = openRes.error;
+                            continue;
+                        }
                         if (openRes.ok) {
                             startIdx = i;
                             openedTabId = openRes.tabId ?? null;
@@ -2778,8 +2877,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
+                    const startedAt = Date.now();
                     const state = {
                         runId,
+                        scheduleDate: msg.scheduleDate,
                         browserSessionId,
                         revision: currentRevision + 1,
                         createdAt: now,
@@ -2789,8 +2890,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         currentIndex: startIdx,
                         durationSec: LESSON_TIMER_SECONDS,
                         remainingSec: LESSON_TIMER_SECONDS,
-                        lessonStartedAt: now,
-                        lessonEndsAt: now + LESSON_TIMER_SECONDS * 1000,
+                        lessonStartedAt: startedAt,
+                        lessonEndsAt: startedAt + LESSON_TIMER_SECONDS * 1000,
                         bgTabOpenedForIndex: startIdx,
                         allRemaining: Boolean(msg.allRemaining),
                         autoAttach: Boolean(msg.autoAttach),
@@ -2802,9 +2903,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     await assertStartingScheduleDay(msg.scheduleDate, runId);
                     await ensureLessonsLoopRunning();
 
-                    const snap = buildLessonsSnapshot(state, now);
+                    const snap = buildLessonsSnapshot(state, startedAt);
                     broadcastLessonsPanelUpdate(owner, {
                         type: "progress",
+                        canOpenOnScreen: snap.state.canOpenOnScreen,
                         className: snap.state.classLabel,
                         studentName: "Урок был начат",
                         counterText: snap.state.counterText,
@@ -2837,7 +2939,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    if (state.status === RUN_STATUSES.RUNNING && !state.paused && computeRemainingSeconds(state, now) <= 0) {
+                    if (state.status === RUN_STATUSES.RUNNING && !state.paused && !state.waitUntil && computeRemainingSeconds(state, now) <= 0) {
                         const idx = Math.max(0, Math.min(state.queue.length - 1, Number(state.currentIndex) || 0));
                         const cur = state.queue[idx];
                         if (cur && cur.launchOpened === true && !cur.openFailed && !cur.timerCompleted) {
@@ -2858,7 +2960,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
 
                     if (state.status === RUN_STATUSES.RUNNING) {
-                        await ensureLessonsLoopRunning();
+                        await ensureLessonsLoopRunning(state.waitUntil);
                     }
                     await requireRunOwner(state.owner, state.runId, windowId, initiating);
                     sendResponse?.({ ok: true, ...buildLessonsSnapshot(state, now) });
@@ -2890,13 +2992,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         lessonEndsAt: null
                     };
                     await writeLessonsRunState(next);
+                    clearLessonsAlarmSafe(LESSONS_START_ALARM_NAME);
                     await requireRunOwner(next.owner, next.runId, windowId, initiating);
                     const snap = buildLessonsSnapshot(next, now);
                     broadcastLessonsPanelUpdate(next.owner, {
                         type: "paused",
+                        canOpenOnScreen: snap.state.canOpenOnScreen,
                         isPaused: true,
                         className: snap.state.classLabel,
-                        studentName: "На паузе · урок начат",
+                        studentName: snap.state.stageLabel,
                         counterText: snap.state.counterText,
                         percent: snap.state.percent
                     });
@@ -2930,7 +3034,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
                     const pauseDurationMs = state.updatedAt ? Math.max(0, now - Number(state.updatedAt)) : 0;
                     const currentExpired = item ? isLessonExpiredBySchedule(item, now, state.createdAt) === true : false;
-                    if (item && !TERMINAL_ITEM_STATES.has(item.state) && (currentExpired || (state.status === RUN_STATUSES.PAUSED && pauseDurationMs >= LONG_ABSENCE_THRESHOLD_MS))) {
+                    if (item && !TERMINAL_ITEM_STATES.has(item.state) && (currentExpired || (item.launchOpened && state.status === RUN_STATUSES.PAUSED && pauseDurationMs >= LONG_ABSENCE_THRESHOLD_MS))) {
                         if (item.launchOpened && !item.timerCompleted) {
                             item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
                             item.interruptedReason = currentExpired ? "SCHEDULE_EXPIRED_DURING_PAUSE" : "LONG_PAUSE_EXPIRED";
@@ -2952,6 +3056,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         const startSearchIdx = (item && TERMINAL_ITEM_STATES.has(item.state)) ? idx + 1 : idx;
                         const picked = await findNextOpenableLessonIndex(state, startSearchIdx, { allowBgTab: true, now });
                         state = picked.state || state;
+                        if (picked.waitUntil) {
+                            const waiting = await persistLessonWait(state, picked.index, picked.waitUntil, now);
+                            await requireRunOwner(waiting.owner, waiting.runId, windowId, initiating);
+                            const snap = buildLessonsSnapshot(waiting, now);
+                            broadcastLessonsPanelUpdate(waiting.owner, {
+                                type: "paused", isPaused: false, canOpenOnScreen: false, className: snap.state.classLabel,
+                                studentName: snap.state.stageLabel, counterText: snap.state.counterText, percent: 0
+                            });
+                            sendResponse?.({ ok: true, ...snap });
+                            return;
+                        }
                         if (picked.index < 0) {
                             await finishEntireRun(state);
                             sendResponse?.({ ok: true, active: false, state: null });
@@ -2974,9 +3089,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         : Math.max(1, Math.min(durationSec, Number(state.remainingSec) || durationSec));
                     const browserSessionId = await getOrCreateBrowserSessionId();
 
+                    const resumedAt = Date.now();
                     const next = {
                         ...state,
                         startingScheduleDate: undefined,
+                        waitUntil: null,
                         browserSessionId,
                         status: RUN_STATUSES.RUNNING,
                         currentIndex: idx,
@@ -2984,16 +3101,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         updatedAt: now,
                         paused: false,
                         remainingSec: rem,
-                        lessonStartedAt: now - (durationSec - rem) * 1000,
-                        lessonEndsAt: now + rem * 1000
+                        lessonStartedAt: resumedAt - (durationSec - rem) * 1000,
+                        lessonEndsAt: resumedAt + rem * 1000
                     };
                     await writeLessonsRunState(next);
                     await requireRunOwner(next.owner, next.runId, windowId, initiating);
                     await assertStartingScheduleDay(state.startingScheduleDate, next.runId);
                     await ensureLessonsLoopRunning();
-                    const snap = buildLessonsSnapshot(next, now);
+                    const snap = buildLessonsSnapshot(next, resumedAt);
                     broadcastLessonsPanelUpdate(next.owner, {
                         type: "paused",
+                        canOpenOnScreen: snap.state.canOpenOnScreen,
                         isPaused: false,
                         className: snap.state.classLabel,
                         studentName: "Урок был начат",
@@ -3080,6 +3198,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     await requireRunOwner(state.owner, state.runId, windowId);
                     const queue = state.queue;
                     const idx = Math.max(0, Math.min(queue.length - 1, Number(state.currentIndex) || 0));
+                    if (!queue[idx]?.launchOpened) {
+                        sendResponse?.({ ok: false, error: "Урок ещё не начат" });
+                        return;
+                    }
                     const openRes = await openLessonTab(queue[idx]?.launchUrl, {
                         active: true, holdMs: 0, owner: state.owner, runId: state.runId
                     });

@@ -236,7 +236,15 @@ function loadBackground(mockOpts = {}) {
             };
             const starting = msg.action === "lessons_run:start";
             const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
-            const payload = starting ? { ...msg, profileContext: testProfile, scheduleDate: day } : { windowId: 7, ...msg };
+            const now = sandbox.Date.now();
+            const payload = starting ? {
+                ...msg,
+                queue: msg.queue?.map(lesson => ({
+                    scheduledStartAt: now - 60_000, scheduledEndAt: now + 3_600_000, ...lesson
+                })),
+                profileContext: testProfile,
+                scheduleDate: day
+            } : { windowId: 7, ...msg };
             const sender = starting ? { tab: testSourceTab, frameId: 0 } : {};
             const isAsync = handler(payload, sender, done);
             if (!isAsync) done(undefined);
@@ -468,7 +476,7 @@ async function main() {
             meshLessonsRunState: {
                 runId: "screen-test", status: "paused",
                 owner: { ...testProfile, tabId: testSourceTab.id, windowId: testSourceTab.windowId, storeId: "0" },
-                queue: [{ launchUrl: "https://uchebnik.mos.ru/composer3/lesson/8888/management" }]
+                queue: [{ state: "paused", launchOpened: true, launchUrl: "https://uchebnik.mos.ru/composer3/lesson/8888/management" }]
             }
         } });
         try {

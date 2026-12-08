@@ -29,9 +29,6 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
     };
 
     const windowObj = {
-        MeshCore: {
-            sendPanelUpdate: () => {}
-        },
         location: { href: "https://school.mos.ru/journal" }
     };
 
@@ -51,6 +48,9 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
 
     vm.createContext(sandbox);
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js/subject-context.js"), "utf8"), sandbox, { filename: "subject-context.js" });
+    for (const file of ["settings.js", "content-core.js"]) {
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js", file), "utf8"), sandbox, { filename: file });
+    }
     vm.runInContext(LESSONS_SOURCE, sandbox, { filename: "lessons.js" });
 
     return {
@@ -135,7 +135,7 @@ async function main() {
                     return {
                         ok: true,
                         json: async () => ({
-                            profiles: [{ id: 777, type: "teacher" }]
+                            profiles: [{ id: 901, type: "teacher" }]
                         })
                     };
                 }
@@ -177,7 +177,7 @@ async function main() {
                     return {
                         ok: true,
                         json: async () => ([
-                            { uuid: "mat-uuid-1", original_uuid: "999001", type: "LessonTemplate" }
+                            { id: 999001, uuid: "mat-uuid-1", original_uuid: "999001", type: "LessonTemplate" }
                         ])
                     };
                 }

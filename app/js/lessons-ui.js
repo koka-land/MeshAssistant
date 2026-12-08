@@ -136,8 +136,9 @@
             isPaused ? "На паузе" : "В фоновом режиме"
         );
         if (card.refs.className) card.refs.className.textContent = st.classLabel || "";
-        if (card.refs.studentName) card.refs.studentName.textContent = st.stageLabel || "Урок был начат";
-        if (card.refs.counter) card.refs.counter.textContent = st.counterText || "Таймер: 10:00";
+        if (card.refs.studentName) card.refs.studentName.textContent = st.stageLabel || "";
+        if (card.refs.counter) card.refs.counter.textContent = st.counterText || "";
+        if (openScreenBtnEl) openScreenBtnEl.disabled = !st.canOpenOnScreen;
         if (card.refs.barFill) {
             const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
             card.refs.barFill.style.width = `${pct}%`;
@@ -539,6 +540,9 @@
             return true;
         }
         if (!card) return true;
+        if (openScreenBtnEl && typeof msg.canOpenOnScreen === "boolean") {
+            openScreenBtnEl.disabled = !msg.canOpenOnScreen;
+        }
 
         if (msg.type === "paused") {
             isPaused = Boolean(msg.isPaused);

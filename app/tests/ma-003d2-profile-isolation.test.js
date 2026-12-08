@@ -161,10 +161,7 @@ function createHarness() {
 
     function attachContent(tab, respond) {
         const env = vm.createContext({
-            window: { MeshCore: {
-                reportJournalContext() {},
-                sendPanelUpdate(message) { diagnostics.push(structuredClone(message)); }
-            } },
+            window: {},
             document: {
                 get cookie() {
                     const values = cookieValues();
@@ -182,12 +179,17 @@ function createHarness() {
                 assert.equal(endpoint.hostname, "school.mos.ru");
                 if (endpoint.pathname.endsWith("/sessions")) {
                     // A distinct teacher ID exercises the separation of the two contracts.
-                    return ok({ profiles: [{ id: 701, type: "teacher" }] });
+                    return ok({ profiles: [{ id: io.contentTeacherId ?? 701, type: "teacher" }] });
                 }
                 return respond(endpoint, options);
             }
         });
-        for (const file of ["js/subject-context.js", "js/assistants/lessons.js", "content.js"]) load(env, file);
+        for (const file of ["js/subject-context.js", "js/settings.js", "js/content-core.js", "js/assistants/lessons.js"]) {
+            load(env, file);
+        }
+        env.window.MeshCore.reportJournalContext = () => {};
+        env.window.MeshCore.sendPanelUpdate = message => diagnostics.push(structuredClone(message));
+        load(env, "content.js");
         return env.window.MeshLessons;
     }
 
@@ -268,7 +270,7 @@ function start(harness) {
         action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
         queue: [888, 889].map(id => ({
             id, launchUrl: scenarioUrl(id), displayTitle: "Synthetic " + id,
-            scheduledEndAt: now + 2700000, headers: { Authorization: token }
+            scheduledStartAt: now - 60000, scheduledEndAt: now + 2700000, headers: { Authorization: token }
         }))
     }, harness.tabs[0]);
 }
@@ -325,6 +327,7 @@ const tests = [
     }],
     ["Content aborts preparation on profile change during attached material lookup", async () => {
         const h = createHarness();
+        h.io.contentTeacherId = Number(profileContext.profileId);
         const lessons = h.attachContent(h.tabs[0], async url => {
             if (url.pathname.endsWith("schedule_items")) return ok([row("First profile")]);
             h.changeProfile("902");
@@ -590,6 +593,7 @@ const tests = [
             [{ ok: false }, "MATERIALS_READ_FAILED"]
         ]) {
             const h = createHarness();
+            h.io.contentTeacherId = Number(profileContext.profileId);
             const lessons = h.attachContent(h.tabs[0], (url, options) => {
                 if (url.pathname.endsWith("schedule_items")) return ok([{
                     ...row("Synthetic"), scripts_new: [{ uuid: "synthetic-10", original_uuid: "888" }]
@@ -634,7 +638,7 @@ const tests = [
             return ok([{ ...row("Unconfirmed programs"), scripts_new: [], subject_program_ids: [301] }]);
         });
         const response = await lessons.prepareAndStartLessons({ allRemaining: true, autoAttach: true });
-        assert.equal(response.code, "SUBJECT_PROGRAMS_UNAVAILABLE");
+        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
         const forgedStatus = await h.send({ ...smartPick, payload: {
             ...smartPick.payload, programStatus: "known", subjectProgramIds: [301]
         } }, h.tabs[0]);
@@ -659,6 +663,7 @@ const tests = [
     ["Attached selection follows request order and autoAttach can independently use verified KTP", async () => {
         for (const refuse of [false, true]) {
             const h = createHarness();
+            h.io.contentTeacherId = Number(profileContext.profileId);
             useKtp(h);
             const second = { ...material, uuid: "synthetic-11", original_uuid: "889" };
             const lessons = h.attachContent(h.tabs[0], url => url.pathname.endsWith("schedule_items")
@@ -797,7 +802,7 @@ const tests = [
         };
         const response = await h.send({
             action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
-            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: h.io.clock + 2700000 }]
+            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledStartAt: h.io.clock - 60000, scheduledEndAt: h.io.clock + 2700000 }]
         }, h.tabs[0]);
         assert.equal(response.code, "SCHEDULE_DAY_CHANGED");
         assert.equal(h.created.length, 0);
@@ -812,7 +817,7 @@ const tests = [
         };
         const response = await h.send({
             action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
-            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: h.io.clock + 2700000 }]
+            queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledStartAt: h.io.clock - 60000, scheduledEndAt: h.io.clock + 2700000 }]
         }, h.tabs[0]);
         assert.equal(response.ok, true);
         assert.equal(intermediate.startingScheduleDate, "2026-12-05");
@@ -834,7 +839,7 @@ const tests = [
         const response = await h.send({
             action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
             queue: [888, 889].map(id => ({
-                id, launchUrl: scenarioUrl(id), scheduledEndAt: h.io.clock + 2700000
+                id, launchUrl: scenarioUrl(id), scheduledStartAt: h.io.clock - 60000, scheduledEndAt: h.io.clock + 2700000
             }))
         }, h.tabs[0]);
         assert.equal(response.ok, true);
@@ -908,7 +913,7 @@ const tests = [
             } else {
                 const started = await h.send({
                     action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
-                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: now + 2700000 }]
+                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledStartAt: now - 60000, scheduledEndAt: now + 2700000 }]
                 }, h.tabs[0]);
                 assert.equal(started.ok, true);
                 if (action === "stop") {
@@ -946,7 +951,7 @@ const tests = [
             } else {
                 const started = await h.send({
                     action: "lessons_run:start", profileContext, scheduleDate: "2026-12-05",
-                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledEndAt: now + 2700000 }]
+                    queue: [{ id: 888, launchUrl: scenarioUrl(888), scheduledStartAt: now - 60000, scheduledEndAt: now + 2700000 }]
                 }, h.tabs[0]);
                 assert.equal(started.ok, true);
                 if (action === "stop") result = await h.send({ action: "lessons_run:stop", windowId: 7 });
@@ -969,6 +974,7 @@ const tests = [
     }],
     ["Authorization stays in API headers, outside stored state, normal messages and diagnostics", async () => {
         const h = createHarness();
+        h.io.contentTeacherId = Number(profileContext.profileId);
         const lessons = h.attachContent(h.tabs[0], url => ok(url.pathname.endsWith("schedule_items")
             ? [row("Synthetic launch")] : [material]));
         const response = await lessons.prepareAndStartLessons({ allRemaining: true });
