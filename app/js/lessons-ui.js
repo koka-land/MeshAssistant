@@ -575,6 +575,13 @@
             return true;
         }
 
+        if (msg.type === "route_changed" || msg.type === "context_paused") {
+            setRunningState(false);
+            if (openScreenBtnEl) openScreenBtnEl.disabled = true;
+            card.hideRunPanel();
+            return true;
+        }
+
         if (msg.type === "finish" || msg.type === "error") {
             setRunningState(false);
             card.setCollapsed(false);
@@ -588,7 +595,13 @@
             card.refs.status.textContent = msg.title || (
                 isStopped ? "Остановлено" : (isErr ? "Ошибка" : "Урок был завершён")
             );
-            if (!isErr && !isStopped) {
+            if (openScreenBtnEl) openScreenBtnEl.disabled = true;
+            if (isErr || isStopped) {
+                card.refs.barFill.style.width = "0%";
+                if (card.refs.counter) card.refs.counter.textContent = "";
+                if (card.refs.studentName) card.refs.studentName.textContent = "";
+                if (msg.protectedStop && card.refs.className) card.refs.className.textContent = "";
+            } else {
                 card.refs.barFill.style.width = "100%";
                 if (card.refs.counter) card.refs.counter.textContent = "Таймер: 00:00";
                 if (card.refs.studentName) card.refs.studentName.textContent = "Урок был завершён";

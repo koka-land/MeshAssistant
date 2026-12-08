@@ -388,14 +388,19 @@ async function readActiveLessonsRunState() {
     return state;
 }
 
+let lessonRunRoute = null;
+const detachedLessonTabs = new Map();
+
 function broadcastLessonsPanelUpdate(owner, payload) {
-    if (!Number.isInteger(owner?.windowId)) return;
+    const windowId = lessonRunRoute?.source === owner?.tabId &&
+        sameSessionOwner(lessonRunRoute?.current, owner) ? lessonRunRoute.current.windowId : owner?.windowId;
+    if (!Number.isInteger(windowId)) return;
     try {
         chrome.runtime.sendMessage({
             target: "sidepanel",
             assistantId: "lessons",
             ...payload,
-            windowId: owner.windowId
+            windowId
         }).catch(() => {});
     } catch {}
 }
@@ -438,7 +443,9 @@ function buildLessonsSnapshot(state, now = Date.now()) {
     const waiting = Number(state.waitUntil) > 0;
     const waitSec = waiting ? Math.max(0, Math.ceil((state.waitUntil - now) / 1000)) : 0;
     let stageLabel = current?.launchOpened ? "Урок был начат" : "Подготовка к запуску";
-    if (state.status === RUN_STATUSES.AWAITING_RESUME) {
+    if (state.contextUnavailable) {
+        stageLabel = "Приостановлено · вкладка МЭШ была недоступна";
+    } else if (state.status === RUN_STATUSES.AWAITING_RESUME) {
         stageLabel = "Ожидает возобновления после перезапуска";
     } else if (waiting) {
         stageLabel = state.paused ? "На паузе · Ожидание начала урока" : "Ожидание начала урока";
@@ -453,7 +460,7 @@ function buildLessonsSnapshot(state, now = Date.now()) {
         state: {
             ...state,
             currentIndex: idx,
-            canOpenOnScreen: Boolean(current?.launchOpened),
+            canOpenOnScreen: Boolean(current?.launchOpened && !state.contextUnavailable),
             total,
             remainingSec,
             counterText: waiting
@@ -767,7 +774,7 @@ async function openLessonTab(url, { active = false, holdMs = LESSON_BG_TAB_HOLD_
     }
     const createRes = await new Promise((resolve) => {
         chrome.tabs.create({
-            url: validation.normalizedUrl, active: Boolean(active), windowId: owner.windowId
+            url: validation.normalizedUrl, active: Boolean(active), windowId: beforeOpen.owner.windowId
         }, (tab) => {
             if (chrome.runtime.lastError) {
                 resolve({ ok: false, error: "TAB_CREATE_FAILED" });
@@ -1304,6 +1311,7 @@ async function finishEntireRun(state) {
 async function persistLessonWait(state, index, waitUntil, now) {
     const waiting = {
         ...state,
+        contextUnavailable: false,
         currentIndex: index,
         status: RUN_STATUSES.RUNNING,
         paused: false,
@@ -1638,7 +1646,7 @@ async function tickLessonsRun({ allowBgTab = true } = {}) {
         await withRunStateLock(() => tickLessonsRunUnlocked({ allowBgTab }));
     } catch (error) {
         if (!["PROFILE_CONTEXT_CHANGED", "PROFILE_CONTEXT_MISSING", "ACADEMIC_YEAR_SOURCE_MISMATCH",
-            "ACADEMIC_YEAR_MISSING"].includes(error?.code)) throw error;
+            "ACADEMIC_YEAR_MISSING", "RUN_CONTEXT_UNAVAILABLE", "RUN_ROUTE_IN_TRANSIT"].includes(error?.code)) throw error;
     } finally {
         lessonsRunTickBusy = false;
     }
@@ -1728,27 +1736,116 @@ async function readOwnedLessonContext(owner) {
 }
 
 
-async function requireRunOwner(owner, runId, windowId, initiating) {
-    if (Number.isInteger(windowId) && owner && windowId !== owner.windowId) {
-        throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+function sameSessionOwner(first, second) {
+    return Boolean(first && second && first.storeId === second.storeId &&
+        MeshSubjectContext.sameProfileContext(first, second));
+}
+
+async function resolveRunOwner(owner) {
+    if (!MeshSubjectContext.normalizeProfileContext(owner) ||
+        typeof owner.storeId !== "string" || !owner.storeId || !Number.isInteger(owner.tabId)) {
+        throw smartPickReadError("PROFILE_CONTEXT_MISSING");
     }
+    const source = await new Promise(resolve => {
+        chrome.tabs.get(owner.tabId, tab => resolve(chrome.runtime.lastError ? null : tab));
+    });
+    if (source?.windowId < 0 || (!source && Date.now() - detachedLessonTabs.get(owner.tabId) < 2000)) {
+        throw smartPickReadError("RUN_ROUTE_IN_TRANSIT");
+    }
+    let tab = source;
+    if (!source?.url?.startsWith(MOS_SCHOOL_ORIGIN + "/") && source?.url !== MOS_SCHOOL_ORIGIN) {
+        const headers = await getSmartPickSchoolHeaders(false, owner.storeId);
+        requireInitiatingProfile(owner, { profileId: headers["profile-id"], academicYearId: headers.aid });
+        const stores = await chrome.cookies.getAllCookieStores();
+        const store = stores.find(item => item.id === owner.storeId);
+        const tabs = await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] });
+        tab = tabs.find(candidate => store?.tabIds.includes(candidate.id));
+        if (!tab) throw smartPickReadError("RUN_CONTEXT_UNAVAILABLE");
+    }
+    const current = await readLessonTabContext(tab);
+    requireInitiatingProfile(owner, current.owner);
+    if (!sameSessionOwner(owner, current.owner)) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+    return current;
+}
+
+async function pauseRunWithoutTab(state) {
+    if (state.contextUnavailable) return;
+    const now = Date.now();
+    const remainingSec = computeRemainingSeconds(state, now);
+    const item = state.queue[state.currentIndex];
+    if (item?.state === LESSON_ITEM_STATES.OPENING ||
+        (item?.launchOpened && !item.timerCompleted && remainingSec === 0)) {
+        item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+        item.interruptedReason = "RUN_CONTEXT_UNAVAILABLE";
+    } else if (item?.state === LESSON_ITEM_STATES.RUNNING) {
+        item.state = LESSON_ITEM_STATES.PAUSED;
+    }
+    await writeLessonsRunState({
+        ...state, status: RUN_STATUSES.PAUSED, contextUnavailable: true, paused: true,
+        remainingSec, lessonEndsAt: null, updatedAt: now, revision: nextRevision(state)
+    });
+    stopLessonsLoopIfIdle(false);
+    broadcastLessonsPanelUpdate(state.owner, { type: "context_paused" });
+}
+
+async function stopRunForContextLoss(state, owner, runId, code) {
+    if (state) {
+        for (const item of state.queue) {
+            if (TERMINAL_ITEM_STATES.has(item.state)) continue;
+            if (item.launchOpened || item.state === LESSON_ITEM_STATES.OPENING) {
+                item.state = LESSON_ITEM_STATES.INTERRUPTED_UNKNOWN;
+                item.interruptedReason = code;
+            } else {
+                item.state = LESSON_ITEM_STATES.SKIPPED;
+                item.skippedReason = code;
+            }
+        }
+        await trySaveFinalLessonsReport({
+            ...state, status: RUN_STATUSES.STOPPED, revision: nextRevision(state), updatedAt: Date.now()
+        }, { stopped: true, finalized: true });
+        await writeLessonsRunState(null);
+    }
+    stopLessonsLoopIfIdle(false);
+    if (runId) await cleanupDueBackgroundTabs({ forceRunId: runId }).catch(() => {});
+    broadcastLessonsPanelUpdate(owner, {
+        type: "error", title: "Защитная остановка",
+        summary: "Авторизация изменилась. Подготовьте очередь заново.",
+        isError: true, protectedStop: true, code
+    });
+}
+
+async function requireRunOwner(owner, runId, windowId, initiating) {
+    let current;
     try {
-        const current = await readOwnedLessonContext(owner);
+        current = await resolveRunOwner(owner);
         if (initiating && (current.revision !== initiating.revision ||
             current.headers.Authorization !== initiating.headers.Authorization)) {
             throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
         }
-        return current;
     } catch (error) {
-        await writeLessonsRunState(null);
-        stopLessonsLoopIfIdle(false);
-        if (runId) await cleanupDueBackgroundTabs({ forceRunId: runId }).catch(() => {});
-        broadcastLessonsPanelUpdate(owner, {
-            type: "error", title: "Контекст запуска не подтверждён",
-            summary: "Подготовьте очередь заново.", isError: true
-        });
-        throw smartPickReadError(error?.code || "PROFILE_CONTEXT_MISSING");
+        if (error.code === "RUN_ROUTE_IN_TRANSIT") throw error;
+        const state = await readLessonsRunState();
+        if (state?.runId && state.runId !== runId) throw error;
+        if (error.code === "RUN_CONTEXT_UNAVAILABLE") {
+            if (state) await pauseRunWithoutTab(state);
+        } else {
+            await stopRunForContextLoss(state, owner, runId, error.code || "PROFILE_CONTEXT_MISSING");
+        }
+        throw error;
     }
+    const previousWindow = lessonRunRoute?.source === owner.tabId ? lessonRunRoute.current.windowId : owner.windowId;
+    if (previousWindow !== current.owner.windowId) {
+        try {
+            chrome.runtime.sendMessage({
+                target: "sidepanel", assistantId: "lessons", type: "route_changed", windowId: previousWindow
+            }).catch(() => {});
+        } catch {}
+    }
+    lessonRunRoute = { source: owner.tabId, current: current.owner };
+    if (Number.isInteger(windowId) && windowId !== current.owner.windowId) {
+        throw smartPickReadError("RUN_IN_OTHER_WINDOW");
+    }
+    return current;
 }
 
 async function getSmartPickSchoolHeaders(includeJson = false, storeId, url = MOS_SCHOOL_ORIGIN) {
@@ -2430,6 +2527,17 @@ async function findSchoolMosTab(preferredWindowId = null, { requireWindow = fals
     return tabs.find(t => t.active) || tabs[0];
 }
 
+async function findSchoolRulesTab(windowId) {
+    const tabs = (await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] }))
+        .filter(tab => /^\/(?:teacher|journal|journal-app|grade)(?:\/|$)/.test(new URL(tab.url).pathname));
+    const token = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token");
+    const stores = await chrome.cookies?.getAllCookieStores?.();
+    const store = stores?.find(store => store.id === token?.storeId);
+    const candidates = tabs.filter(tab => store?.tabIds.includes(tab.id));
+    return candidates.find(tab => tab.windowId === windowId && tab.active) ||
+        candidates.find(tab => tab.windowId === windowId) || candidates[0];
+}
+
 async function broadcastSchoolMosAvailability(preferredWindowId = null) {
     const meshTab = await findSchoolMosTab(preferredWindowId);
     const url = meshTab?.url || "";
@@ -2458,7 +2566,8 @@ function invalidateLessonsSchedule(windowId, reason) {
 chrome.cookies?.onChanged?.addListener(({ cookie }) => {
     if (!affectsLessonContext(cookie)) return;
     lessonContextRevision += 1;
-    invalidateLessonsSchedule();
+    invalidateLessonsSchedule(undefined, "authorization_changed");
+    tickLessonsRun({ allowBgTab: false }).catch(() => {});
 });
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
@@ -2487,8 +2596,20 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     }
 });
 
+chrome.tabs.onDetached?.addListener(tabId => {
+    detachedLessonTabs.set(tabId, Date.now());
+});
+
+chrome.tabs.onAttached?.addListener((tabId, info) => {
+    detachedLessonTabs.delete(tabId);
+    invalidateLessonsSchedule(info?.newWindowId, "tab_attached");
+    tickLessonsRun({ allowBgTab: false }).catch(() => {});
+});
+
 chrome.tabs.onRemoved.addListener((tabId, info) => {
+    detachedLessonTabs.delete(tabId);
     invalidateLessonsSchedule(info?.windowId);
+    tickLessonsRun({ allowBgTab: false }).catch(() => {});
     untrackPendingCloseTab(tabId).catch(() => {});
     lastTabUrlMap.delete(tabId);
     broadcastSchoolMosAvailability().catch(() => {});
@@ -2715,7 +2836,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
                     const existing = await readActiveLessonsRunState();
                     if (isRunStateActive(existing)) {
-                        await requireRunOwner(existing.owner, existing.runId, owner.windowId);
+                        const current = await requireRunOwner(existing.owner, existing.runId);
+                        if (!sameSessionOwner(owner, current.owner)) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                         sendResponse?.({
                             ok: false,
                             code: "RUN_ALREADY_ACTIVE",
@@ -2933,11 +3055,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         return;
                     }
 
-                    if (Number.isInteger(windowId) && state.owner && state.owner.windowId !== windowId) {
+                    const initiating = await requireRunOwner(state.owner, state.runId, windowId).catch(error => {
+                        if (error.code === "RUN_IN_OTHER_WINDOW") return null;
+                        throw error;
+                    });
+                    if (!initiating) {
                         sendResponse?.({ ok: true, ...buildLessonsSnapshot(null, now) });
                         return;
                     }
-                    const initiating = await requireRunOwner(state.owner, state.runId, windowId);
                     state = await reconcileStateAfterRestart(state, now);
 
                     if (state.status === RUN_STATUSES.AWAITING_RESUME) {
@@ -3099,6 +3224,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     const resumedAt = Date.now();
                     const next = {
                         ...state,
+                        contextUnavailable: false,
                         startingScheduleDate: undefined,
                         waitUntil: null,
                         browserSessionId,
@@ -3205,7 +3331,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     await requireRunOwner(state.owner, state.runId, windowId);
                     const queue = state.queue;
                     const idx = Math.max(0, Math.min(queue.length - 1, Number(state.currentIndex) || 0));
-                    if (!queue[idx]?.launchOpened) {
+                    if (!queue[idx]?.launchOpened || state.contextUnavailable) {
                         sendResponse?.({ ok: false, error: "Урок ещё не начат" });
                         return;
                     }
@@ -3216,7 +3342,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 });
             }
         })().catch(error => {
-            const code = error?.code || "PROFILE_CONTEXT_MISSING";
+            const code = error?.code === "RUN_IN_OTHER_WINDOW" ? "PROFILE_CONTEXT_CHANGED" : error?.code || "PROFILE_CONTEXT_MISSING";
             sendResponse?.({ ok: false, code, error: code });
         });
         return true;
@@ -3276,7 +3402,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const schedule = payload.action === "fetch_today_schedule";
             const skillsClasses = payload.action === "fetch_skills_classes";
             const schoolRules = payload.action === "sync_school_mark_rules";
-            const schoolRulesRevision = lessonContextRevision;
             const startSkills = payload.action === "start";
             const homeworkApply = payload.action === "apply_no_homework";
             const homeworkStop = payload.action === "stop_no_homework";
@@ -3288,10 +3413,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             const profileBound = schedule || skillsClasses || startSkills || homeworkRead;
             const scheduleRevision = schedule ? scheduleWindowRevisions.get(msg.windowId) : undefined;
-            const tab = await findSchoolMosTab(msg.windowId, {
-                requireWindow: profileBound || schoolRules || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
+            const tab = schoolRules ? await findSchoolRulesTab(msg.windowId) : await findSchoolMosTab(msg.windowId, {
+                requireWindow: profileBound || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)
             });
-            if (!tab?.id || (schoolRules && !tab.active)) {
+            if (!tab?.id) {
                 sendResponse?.({
                     ok: false,
                     isSchoolMos: false,
@@ -3303,7 +3428,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             const tabUrl = tab.url || "";
 
-            const initiating = profileBound ? await readLessonTabContext(tab) : null;
+            const initiating = profileBound || schoolRules ? await readLessonTabContext(tab) : null;
             if (startSkills) requireInitiatingProfile(payload.profileContext, initiating.owner);
             const routedPayload = profileBound ? {
                 ...payload,
@@ -3331,11 +3456,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
 
             if (schoolRules) {
-                const selected = await findSchoolMosTab(msg.windowId, { requireWindow: true });
-                if (selected?.id !== tab.id || selected?.url !== tab.url || !selected.active ||
-                    lessonContextRevision !== schoolRulesRevision) {
-                    throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
-                }
+                await assertLessonTabContext(initiating);
+                if (attempt.res?.rules?.updatedAt) requireInitiatingProfile(attempt.res.rules, initiating.owner);
             }
 
             if (schedule || skillsClasses || homeworkRead) {

@@ -57,7 +57,7 @@ function createHarness() {
     const diagnostics = [];
     const content = new Map();
     const io = { clock: now, profile: "901", workerFetch: async () => ok([]), onStorageWrite: null };
-    let workerMessage, cookieChange, activateTab;
+    let workerMessage, cookieChange, activateTab, attachTab, removeTab;
     let deliverToPanel;
 
     class Clock extends Date {
@@ -78,7 +78,7 @@ function createHarness() {
     }
 
     function cookieValues() {
-        return { aupd_token: token, profile_id: io.profile, aid: "15" };
+        return { aupd_token: io.signedOut ? "" : token, profile_id: io.profile, aid: "15" };
     }
 
     const workerChrome = {
@@ -108,7 +108,7 @@ function createHarness() {
             async query() { return tabs.map(tab => ({ ...tab })); },
             get(id, callback) { callback(tabs.find(tab => tab.id === id)); },
             create(options, callback) {
-                assert.equal(options.windowId, 7);
+                assert.equal(options.windowId, io.expectedOpenWindow ?? 7);
                 if (io.failOpening) {
                     workerChrome.runtime.lastError = { message: "Synthetic create failure " + token };
                     callback();
@@ -135,7 +135,8 @@ function createHarness() {
             },
             onActivated: { addListener(fn) { activateTab = fn; } },
             onUpdated: nopEvent,
-            onRemoved: nopEvent
+            onAttached: { addListener(fn) { attachTab = fn; } },
+            onRemoved: { addListener(fn) { removeTab = fn; } }
         }
     };
 
@@ -235,6 +236,25 @@ function createHarness() {
         changeProfile(profile) {
             io.profile = profile;
             cookieChange({ cookie: { domain: ".school.mos.ru", name: "profile_id", storeId: "0" } });
+        },
+        replyFrom(id, reply) {
+            content.set(id, (message, sender, respond) => {
+                respond(reply(message));
+                return true;
+            });
+        },
+        move(id, windowId) {
+            tabs.find(tab => tab.id === id).windowId = windowId;
+            attachTab(id, { newWindowId: windowId });
+        },
+        close(id) {
+            const index = tabs.findIndex(tab => tab.id === id);
+            const [tab] = tabs.splice(index, 1);
+            removeTab(id, { windowId: tab.windowId });
+        },
+        signOut() {
+            io.signedOut = true;
+            cookieChange({ cookie: { domain: ".school.mos.ru", name: "aupd_token", storeId: "0" } });
         },
         activate(id) {
             for (const tab of tabs.filter(tab => tab.windowId === 7)) tab.active = tab.id === id;
@@ -354,9 +374,78 @@ const tests = [
         assert.equal((await start(h)).ok, true);
         assert.equal((await h.send({ action: "lessons_run:pause", windowId: 7 })).ok, true);
         h.changeProfile("902");
-        assert.equal((await h.send({ action: "lessons_run:resume", windowId: 7 })).code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal((await h.send({ action: "lessons_run:resume", windowId: 7 })).ok, false);
         assert.equal(h.created.length, 1);
         assert.equal(h.local.has(runKey), false);
+    }],
+    ["MA-REL-002.1: confirmed settings are routed across windows and reject another profile", async () => {
+        const h = createHarness();
+        const tab = h.tabs[2];
+        tab.url = "https://school.mos.ru/teacher/account/schedule";
+        tab.active = false;
+        h.replyFrom(tab.id, ({ action }) => {
+            assert.equal(action, "sync_school_mark_rules");
+            return { ok: true, rules: { ...profileContext, updatedAt: "2026-12-05", mark5: 4.65 } };
+        });
+        const request = { target: "content", windowId: 99, payload: { action: "sync_school_mark_rules" } };
+        assert.equal((await h.send(request)).rules.mark5, 4.65);
+        h.changeProfile("902");
+        assert.equal((await h.send(request)).code, "PROFILE_CONTEXT_CHANGED");
+        h.tabStores.set(tab.id, "1");
+        assert.equal((await h.send(request)).ok, false);
+    }],
+    ["MA-LESSON-001.1: tab activation, transfer and closing the panel preserve one timer", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        const initial = h.local.get(runKey);
+        h.activate(12);
+        h.move(11, 9);
+        h.io.expectedOpenWindow = 9;
+        // The worker has no attached side panel during this tick.
+        h.io.clock = now + 60_000;
+        await h.worker.tickLessonsRun();
+        const recovered = await h.send({ action: "lessons_run:state", windowId: 9 });
+        assert.equal(recovered.state.runId, initial.runId);
+        assert.equal(recovered.state.lessonEndsAt, initial.lessonEndsAt);
+        assert.equal(recovered.state.remainingSec, 540);
+        assert.equal(h.created.length, 1);
+        assert.equal((await h.send({ action: "lessons_run:state", windowId: 7 })).active, false);
+        h.io.clock = now + 601_000;
+        await h.worker.tickLessonsRun();
+        assert.equal((await h.send({ action: "lessons_run:state", windowId: 9 })).state.currentIndex, 1);
+        assert.equal(h.created.length, 2);
+    }],
+    ["MA-LESSON-001.1: closure rebinds only to the same store and suspends without a matching tab", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        h.close(11);
+        assert.equal((await h.send({ action: "lessons_run:state", windowId: 7 })).active, true);
+        h.tabStores.set(21, "1");
+        h.io.clock = now + 100_000;
+        h.close(12);
+        await h.send({ action: "lessons_run:state", windowId: 8 });
+        const suspended = h.local.get(runKey);
+        assert.equal(suspended.contextUnavailable, true);
+        assert.equal(suspended.remainingSec, 500);
+        assert.equal(h.created.length, 1);
+        h.tabStores.set(21, "0");
+        h.io.expectedOpenWindow = 8;
+        h.io.clock = now + 120_000;
+        const resumed = await h.send({ action: "lessons_run:resume", windowId: 8 });
+        assert.equal(resumed.state.remainingSec, 500);
+        assert.equal(h.created.length, 1);
+    }],
+    ["MA-LESSON-001.2: authorization loss protects the stopped run and records interruption", async () => {
+        const h = createHarness();
+        assert.equal((await start(h)).ok, true);
+        h.signOut();
+        assert.equal((await h.send({ action: "lessons_run:state", windowId: 7 })).active, false);
+        assert.equal(h.local.has(runKey), false);
+        assert.equal(h.local.get("reportHistory")[0].lessons[0].technicalResult, "interrupted_unknown");
+        const stop = h.traffic.find(message => message.protectedStop);
+        assert.equal(stop.type, "error");
+        assert.equal(stop.counterText, undefined);
+        assert.equal(stop.reportId, undefined);
     }],
     ["Queue rechecks the owner after persisting opening for the next lesson", async () => {
         const h = createHarness();

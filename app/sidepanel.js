@@ -38,14 +38,6 @@ const schoolRulesElements = {
 const schoolRulesRefreshBtn = document.getElementById("schoolRulesRefreshBtn");
 
 schoolRulesRefreshBtn?.addEventListener("click", async () => {
-    const { url } = await getActiveTabInfo();
-    if (!isSchoolMosUrl(url)) {
-        if (schoolRulesElements.updatedLabelEl) {
-            schoolRulesElements.updatedLabelEl.textContent = "Откройте страницу school.mos.ru";
-        }
-        return;
-    }
-
     schoolRulesRefreshBtn.disabled = true;
     if (schoolRulesElements.updatedLabelEl) {
         schoolRulesElements.updatedLabelEl.textContent = "Обновление…";
@@ -1082,7 +1074,10 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
-        window.MeshJournalStatic?.renderSchoolMarkRulesToDom(null, schoolRulesElements);
+        if (msg.reason === "authorization_changed") {
+            ++schoolRulesRequest;
+            window.MeshJournalStatic?.renderSchoolMarkRulesToDom(null, schoolRulesElements);
+        }
         refreshSchoolRulesUI();
         if (msg.reason !== "tab_activated") globalThis.MeshNoHomeworkUI?.reset();
         invalidateSkillsClasses();
@@ -1145,6 +1140,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
                     detail,
                     state: msg.isPaused ? "paused" : "running"
                 });
+            } else if (msg.type === "context_paused" || msg.type === "route_changed") {
+                statusEntriesByAssistant.delete("lessons");
+                renderAssistantsStatusBlock();
             } else if (msg.type === "finish" || msg.type === "error") {
                 if (msg.isStopped) {
                     scheduleStoppedStatusRemoval("lessons", 2000);
