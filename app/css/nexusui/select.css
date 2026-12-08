@@ -34,6 +34,24 @@
         box-shadow: var(--kgc-shadow);
     }
 
+    .kgc-select::picker(select)::-webkit-scrollbar {
+        width: var(--kgc-space-1);
+    }
+
+    .kgc-select::picker(select)::-webkit-scrollbar-track {
+        background: transparent;
+        margin-block: var(--kgc-space-1);
+    }
+
+    .kgc-select::picker(select)::-webkit-scrollbar-thumb {
+        background: var(--kgc-muted);
+        border-radius: var(--kgc-radius-pill);
+    }
+
+    .kgc-select::picker(select)::-webkit-scrollbar-button {
+        display: none;
+    }
+
     .kgc-select option {
         gap: var(--kgc-space-2);
         padding: var(--kgc-space-2) var(--kgc-space-3);
