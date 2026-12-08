@@ -51,6 +51,10 @@
                 : null;
 
             if (classesQueue) {
+                const groupIds = classesQueue.flatMap(cls => Array.isArray(cls.groupIds) ? cls.groupIds : []);
+                const recalculation = forceRecalc && groupIds.length > 1
+                    ? await assistant.prepareForcedRecalc(groupIds, context)
+                    : null;
                 for (const cls of classesQueue) {
                     if (window.meshRobotStopRequested) break;
 
@@ -71,7 +75,7 @@
                             schoolRules,
                             groupId,
                             context,
-                            { studentRefs, groupSubjects: cls.groupSubjects }
+                            { studentRefs, groupSubjects: cls.groupSubjects, recalculation }
                         );
 
                         globalStats.processed += stats.processed;

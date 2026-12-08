@@ -377,9 +377,49 @@
         })).sort((a, b) => a.className.localeCompare(b.className, "ru", { numeric: true, sensitivity: "base" }));
     }
 
+    const STUDENT_PAGE_SIZE = 150;
+
+    function readGroupStudents(groupId, context) {
+        const aid = context.profileContext.academicYearId;
+        const url = "https://school.mos.ru/api/ej/core/teacher/v1/student_profiles" +
+            "?academic_year_id=" + aid + "&group_ids=" + groupId +
+            "&with_groups=true&with_deleted=false&with_transferred=false&per_page=" + STUDENT_PAGE_SIZE + "&page=1";
+        return apiFetch(url, {}, context);
+    }
+
+    async function prepareForcedRecalc(groupIds, context) {
+        const rosters = new Map();
+        const seen = new Set();
+        const ambiguousStudents = new Set();
+        const normalize = MeshSubjectContext.normalizeMa003Id;
+        const assertContext = () => assertApiContext(context);
+        for (const id of groupIds) {
+            await waitIfPaused(assertContext);
+            if (window.meshRobotStopRequested) break;
+            const groupId = normalize(id);
+            if (!groupId) throw new Error("Не удалось подтвердить группу для пересчёта.");
+            if (!rosters.has(groupId)) {
+                const students = await readGroupStudents(groupId, context);
+                // A full first page cannot prove that the selected rosters do not overlap.
+                if (!Array.isArray(students) || students.length >= STUDENT_PAGE_SIZE ||
+                    students.some(student => !normalize(student?.person_id))) {
+                    throw new Error("Не удалось подтвердить полный состав всех групп для пересчёта.");
+                }
+                rosters.set(groupId, students);
+            }
+            for (const student of rosters.get(groupId)) {
+                const personId = normalize(student.person_id);
+                if (seen.has(personId)) ambiguousStudents.add(personId);
+                seen.add(personId);
+            }
+        }
+        assertContext();
+        return { rosters, ambiguousStudents };
+    }
+
     async function processClassAPI(
         forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null,
-        context = captureApiContext(), { groupSubjects = [], studentRefs = new Map() } = {}
+        context = captureApiContext(), { groupSubjects = [], studentRefs = new Map(), recalculation = null } = {}
     ) {
         const assertContext = () => assertApiContext(context);
         assertContext();
@@ -392,8 +432,9 @@
         const aid = context.profileContext.academicYearId;
         sendPanelUpdate({ type: "progress", className: currentClassName, studentName: "Загрузка списка класса...", current: 0, total: 0 });
 
-        const studentsUrl = `https://school.mos.ru/api/ej/core/teacher/v1/student_profiles?academic_year_id=${aid}&group_ids=${groupId}&with_groups=true&with_deleted=false&with_transferred=false&per_page=150&page=1`;
-        const students = await apiFetch(studentsUrl, {}, context);
+        const students = recalculation
+            ? recalculation.rosters.get(MeshSubjectContext.normalizeMa003Id(groupId))
+            : await readGroupStudents(groupId, context);
 
         if (!Array.isArray(students) || students.length === 0) {
             return { processed: 0, alreadySet: 0, skipped: 0, aborted: false, items };
@@ -481,6 +522,15 @@
             if (!student.person_id) {
                 skippedCount++;
                 addReportItem({ status: "no_data", disputed: true, avg: null, absencePct: null, note: "Нет person_id в МЭШ" });
+                continue;
+            }
+
+            if (recalculation?.ambiguousStudents.has(MeshSubjectContext.normalizeMa003Id(student.person_id))) {
+                skippedCount++;
+                addReportItem({
+                    status: "skipped", disputed: true, avg: null, absencePct: null,
+                    note: "Пересчёт пропущен: несколько выбранных групп для одного ученика."
+                });
                 continue;
             }
 
@@ -591,6 +641,7 @@
     window.MeshAssistants.skills = {
         title: "Учебные умения",
         processAPI: processClassAPI,
-        fetchTeacherClasses
+        fetchTeacherClasses,
+        prepareForcedRecalc
     };
 })();
