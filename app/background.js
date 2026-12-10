@@ -2212,17 +2212,8 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
     const level = normalize(catalogClassLevel);
     if (level === null || level < 1 || level > 11) throw smartPickReadError("CLASS_LEVEL_ID_UNVERIFIED");
     if (!Array.isArray(catalogThemes) || !catalogThemes.length) throw smartPickReadError("DIDACTIC_UNITS_MISSING");
-    const themes = new Map();
-    for (const unit of catalogThemes) {
-        const id = normalize(unit?.id);
-        const programs = Array.isArray(unit?.programIds) ? unit.programIds.map(normalize) : [];
-        if (id === null || !programs.length || programs.some(p => p === null)) {
-            throw smartPickReadError("SUBJECT_PROGRAMS_UNAVAILABLE");
-        }
-        const set = themes.get(id) || new Set();
-        for (const p of programs) set.add(p);
-        themes.set(id, set);
-    }
+    const themes = globalThis.MeshSubjectContext.indexDidacticPrograms(catalogThemes);
+    if (!themes) throw smartPickReadError("SUBJECT_PROGRAMS_UNAVAILABLE");
     const ids = [...themes.keys()];
     // Native catalogue can return a common scenario from another programme associated
     // with this lesson, even when the matched DE has a narrower programme list.
@@ -2281,7 +2272,7 @@ async function searchNativeLessonCatalogue({ catalogClassLevel, catalogThemes, c
                 if (!subjects?.includes(context.subjectId) || !levels ||
                     (tier.levels.length && !tier.levels.some(lvl => levels.includes(lvl))) || !frames || !programs) continue;
                 if (!programs.some(program => lessonPrograms.has(program))) continue;
-                const overlap = new Set(frames.filter(frame => themes.has(frame)));
+                const overlap = globalThis.MeshSubjectContext.matchingDidacticFrames(frames, themes);
                 if (!overlap.size) continue;
                 if (mat.launch_url !== `${MOS_LIB_ORIGIN}/cms/materials/${mat.uuid}/launch`) continue;
                 candidates.push({ mat, overlap: overlap.size });

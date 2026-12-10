@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Ассистент ЦДЗ — предварительный запуск</title>
+    <link rel="stylesheet" href="css/cdz-preview.css">
+    <script defer src="js/subject-context.js"></script>
+    <script defer src="js/assistants/cdz-diagnostics.js"></script>
+    <script defer src="js/cdz-preview.js"></script>
+</head>
+<body>
+    <main>
+        <h1>Ассистент ЦДЗ</h1>
+        <p>Предварительный запуск на синтетических данных</p>
+        <nav aria-label="Режимы ассистента">
+            <button type="button" aria-pressed="true" data-mode="issue">Выдать ЦДЗ</button>
+            <button type="button" aria-pressed="false" data-mode="review">Проверить ЦДЗ</button>
+            <button type="button" aria-pressed="false" data-mode="stats">Статистика выполнения</button>
+        </nav>
+        <section id="diagnostics">
+            <h2>Поиск по дидактическим единицам</h2>
+            <label for="scenario">Синтетический случай</label>
+            <select id="scenario">
+                <option value="match">Совпадение по контексту и программе</option>
+                <option value="none">Чужой предмет, класс, КТП и сессия</option>
+                <option value="session">Каталог из другой сессии</option>
+                <option value="units">Нет дидактических единиц</option>
+            </select>
+            <button type="button" id="search">Найти ЦДЗ</button>
+            <p id="result" role="status"></p>
+            <ul id="matches"></ul>
+        </section>
+        <p id="pending" hidden>Режим запланирован на следующий этап.</p>
+    </main>
+</body>
+</html>

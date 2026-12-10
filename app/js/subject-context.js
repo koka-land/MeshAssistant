@@ -144,7 +144,26 @@
         return result.academicYearId;
     }
 
+    function indexDidacticPrograms(units) {
+        const themes = new Map();
+        for (const unit of units) {
+            const id = normalizeMa003Id(unit?.id);
+            const programs = Array.isArray(unit?.programIds) ? unit.programIds.map(normalizeMa003Id) : [];
+            if (id === null || !programs.length || programs.includes(null)) return null;
+            const set = themes.get(id) || new Set();
+            for (const program of programs) set.add(program);
+            themes.set(id, set);
+        }
+        return themes;
+    }
+
+    function matchingDidacticFrames(frames, themes) {
+        return new Set(frames.filter(frame => themes.has(frame)));
+    }
+
     globalThis.MeshSubjectContext = Object.freeze({
+        indexDidacticPrograms,
+        matchingDidacticFrames,
         normalizeMa003Id,
         normalizeAcademicYearId,
         normalizeProfileContext,
