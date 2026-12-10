@@ -60,13 +60,8 @@
                 body: JSON.stringify(token ? { auth_token: token } : {})
             });
             if (res.ok) {
-                const session = await res.json();
-                const teacherProfiles = Array.isArray(session?.profiles)
-                    ? session.profiles.filter(p => p?.type === "teacher" || p?.role === "teacher")
-                    : [];
-                if (teacherProfiles.length === 1) {
-                    teacherId = globalThis.MeshSubjectContext.normalizeMa003Id(teacherProfiles[0].id);
-                }
+                const selection = globalThis.MeshSubjectContext.selectActiveTeacherProfile(await res.json(), snapshot.profileId);
+                if (selection.ok) teacherId = selection.profileId;
             }
         } catch {
             // Do not log raw exceptions or session contents.

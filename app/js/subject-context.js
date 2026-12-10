@@ -31,6 +31,18 @@
         return Boolean(a && b && a.profileId === b.profileId && a.academicYearId === b.academicYearId);
     }
 
+    // Confirms the active profile itself; never selects by array position.
+    function selectActiveTeacherProfile(session, activeProfileId) {
+        const activeId = normalizeMa003Id(activeProfileId);
+        const profiles = session?.profiles;
+        if (activeId === null || !Array.isArray(profiles)) return { ok: false, code: "PROFILE_CONTEXT_MISSING" };
+        const matches = profiles.filter(profile => profile && typeof profile === "object" && normalizeMa003Id(profile.id) === activeId);
+        if (matches.length !== 1) return { ok: false, code: "PROFILE_CONTEXT_MISSING" };
+        const [profile] = matches;
+        if (profile.type !== "teacher" && profile.role !== "teacher") return { ok: false, code: "PROFILE_CONTEXT_MISSING" };
+        return { ok: true, profileId: String(activeId) };
+    }
+
     function resolveAcademicYearId({ explicit, profile, cookieAid } = {}) {
         const explicitId = normalizeAcademicYearId(explicit);
         const profileId = normalizeAcademicYearId(profile);
@@ -167,6 +179,7 @@
         normalizeMa003Id,
         normalizeAcademicYearId,
         normalizeProfileContext,
+        selectActiveTeacherProfile,
         sameProfileContext,
         resolveAcademicYearId,
         requireAcademicYearId,

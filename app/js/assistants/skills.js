@@ -292,13 +292,11 @@
                 body: JSON.stringify(token ? { auth_token: token } : {})
             });
             if (sessionRes.ok) {
-                const session = await sessionRes.json();
-                const profiles = Array.isArray(session?.profiles)
-                    ? session.profiles.filter(profile => profile?.type === "teacher" || profile?.role === "teacher")
-                    : [];
-                if (profiles.length === 1) {
-                    teacherId = globalThis.MeshSubjectContext.normalizeMa003Id(profiles[0].id);
-                }
+                const selection = globalThis.MeshSubjectContext.selectActiveTeacherProfile(
+                    await sessionRes.json(),
+                    context.profileContext.profileId
+                );
+                if (selection.ok) teacherId = selection.profileId;
             }
         } catch {
             console.warn("[МЭШ Ассистент] Не удалось получить сессию для списка классов.");

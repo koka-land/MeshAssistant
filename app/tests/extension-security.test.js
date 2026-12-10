@@ -25,7 +25,7 @@ function createHarness() {
         afterPanel: null, wait: null, read: null, reportReply: { ok: true, id: "synthetic-report" },
         async fetch(url) {
             switch (url.pathname.split("/").at(-1)) {
-            case "sessions": return response({ profiles: [{ id: 700, type: "teacher" }] });
+            case "sessions": return response({ profiles: [{ id: 700, type: "teacher" }, { id: 901, type: "teacher" }] });
             case "schedule_items": return response([{ group_id: 21, class_unit_name: "7-A" }]);
             case "student_profiles": return response([student]);
             case "marks": return response([{ student_profile_id: 33, values: [{ grade: { five: 4 } }] }]);
