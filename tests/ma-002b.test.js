@@ -1,6 +1,6 @@
 /**
  * Синтетические тесты этапа MA-002B (без обращения к боевому API МЭШ).
- * Запуск: node app/tests/ma-002b.test.js
+ * Запуск: node tests/ma-002b.test.js
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -8,7 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
+const BACKGROUND_PATH = path.resolve(__dirname, "..", "app", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
 const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/" };
@@ -220,7 +220,7 @@ function loadBackground(mockOpts = {}) {
     vm.createContext(sandbox);
     sandbox.importScripts = name => {
         assert.equal(name, "js/subject-context.js");
-        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", name), "utf8"), sandbox, { filename: name });
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "app", name), "utf8"), sandbox, { filename: name });
     };
     vm.runInContext(BACKGROUND_SOURCE, sandbox, { filename: "background.js" });
 

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-require("../js/subject-context.js");
-require("../js/assistants/cdz-diagnostics.js");
+require("../app/js/subject-context.js");
+require("../app/js/assistants/cdz-diagnostics.js");
 
 const { pick } = globalThis.MeshCdzDiagnostics;
 const scope = {

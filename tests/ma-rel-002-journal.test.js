@@ -5,7 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 function load(env, file) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), env, { filename: file });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app", file), "utf8"), env, { filename: file });
 }
 
 function harness({ cookie = "aupd_token=mock-token; profile_id=901; aid=81" } = {}) {

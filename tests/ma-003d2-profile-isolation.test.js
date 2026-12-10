@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const app = path.resolve(__dirname, "..");
+const app = path.resolve(__dirname, "..", "app");
 const load = (env, name) => vm.runInContext(
     fs.readFileSync(path.join(app, name), "utf8"), env, { filename: name }
 );

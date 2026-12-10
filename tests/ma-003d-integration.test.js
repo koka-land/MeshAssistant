@@ -10,7 +10,7 @@ class TestDate extends Date {
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
-const root=path.resolve(__dirname,"..");
+const root=path.resolve(__dirname,"..", "app");
 const read=name=>fs.readFileSync(path.join(root,name),"utf8");
 const manifest=JSON.parse(read("manifest.json"));
 const scripts=manifest.content_scripts.flatMap(entry=>entry.js||[]);

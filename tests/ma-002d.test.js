@@ -1,6 +1,6 @@
 /**
  * Синтетические тесты этапа MA-002D (достоверная отчётность v2, единый владелец истории R-013, R-028 — R-037).
- * Запуск: node app/tests/ma-002d.test.js
+ * Запуск: node tests/ma-002d.test.js
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -8,7 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-const BACKGROUND_PATH = path.resolve(__dirname, "..", "background.js");
+const BACKGROUND_PATH = path.resolve(__dirname, "..", "app", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
 const sourceTab = { id: 901, windowId: 7, active: true, url: "https://school.mos.ru/journal" };
@@ -151,7 +151,7 @@ function loadBackground(mockOpts = {}) {
     vm.createContext(sandbox);
     sandbox.importScripts = name => {
         assert.equal(name, "js/subject-context.js");
-        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", name), "utf8"), sandbox, { filename: name });
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "app", name), "utf8"), sandbox, { filename: name });
     };
     vm.runInContext(BACKGROUND_SOURCE, sandbox, { filename: "background.js" });
 
@@ -820,7 +820,7 @@ async function main() {
     });
 
     await runTest("14. Side panel requires a new confirmation after the report profile changes", async () => {
-        const source = fs.readFileSync(path.resolve(__dirname, "..", "sidepanel.js"), "utf8");
+        const source = fs.readFileSync(path.resolve(__dirname, "..", "app", "sidepanel.js"), "utf8");
         const actions = [];
         const grids = [];
         let account = { profileId: "901", academicYearId: "15" };
@@ -836,7 +836,7 @@ async function main() {
             sendMessageToBackground(message) { return transport(message); },
             setTimeout() { return 1; }, clearTimeout() {}
         });
-        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js/subject-context.js"), "utf8"), env);
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "app", "js/subject-context.js"), "utf8"), env);
         vm.runInContext("let clearReportsArmed = null; let clearReportsTimer = null;\n" +
             source.slice(source.indexOf("let reportsRequest"), source.indexOf("async function refreshSchoolRulesUI")) +
             source.slice(source.indexOf("function resetClearReportsArm"), source.indexOf("function replayMetricsGaugeAnimation")), env);

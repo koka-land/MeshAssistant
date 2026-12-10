@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const app = path.resolve(__dirname, "..");
+const app = path.resolve(__dirname, "..", "app");
 const cookie = (profileId, aid = "15", token = "synthetic-token") =>
     `aupd_token=${token}; profile_id=${profileId}; aid=${aid}`;
 

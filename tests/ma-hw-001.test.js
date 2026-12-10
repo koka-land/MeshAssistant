@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-require("../js/subject-context.js");
-require("../js/assistants/no-homework.js");
+require("../app/js/subject-context.js");
+require("../app/js/assistants/no-homework.js");
 
 const { plan, createSimulation, example } = globalThis.MeshNoHomework;
 const morning = Date.parse("2026-12-06T09:00:00+03:00");

@@ -3,7 +3,7 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
-const root=path.resolve(__dirname,"..");
+const root=path.resolve(__dirname,"..", "app");
 const read=name=>fs.readFileSync(path.join(root,name),"utf8");
 const env=vm.createContext({window:{}});
 const source=read("js/assistants/lessons.js");

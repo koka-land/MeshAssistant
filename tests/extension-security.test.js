@@ -73,7 +73,7 @@ function createHarness() {
         }
     });
     for (const script of scripts) {
-        vm.runInContext(fs.readFileSync(path.join(__dirname, "..", script), "utf8"), env, { filename: script });
+        vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app", script), "utf8"), env, { filename: script });
     }
     const processSkills = () => window.MeshAssistants.skills.processAPI(
         true, "7-A", window.MeshCore.DEFAULT_SETTINGS, null, 21

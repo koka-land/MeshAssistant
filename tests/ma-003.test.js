@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const APP = path.resolve(__dirname, "..");
+const APP = path.resolve(__dirname, "..", "app");
 const load = name => fs.readFileSync(path.join(APP, name), "utf8");
 const sandbox = vm.createContext({});
 vm.runInContext(load("js/subject-context.js"), sandbox, {filename: "subject-context.js"});

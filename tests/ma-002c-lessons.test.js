@@ -1,6 +1,6 @@
 /**
  * Синтетические тесты нормализации расписания и подготовки очереди в lessons.js (R-022, R-026, R-027).
- * Запуск: node app/tests/ma-002c-lessons.test.js
+ * Запуск: node tests/ma-002c-lessons.test.js
  */
 const assert = require("node:assert/strict");
 const testTime = Date.parse("2026-12-05T07:00:00Z");
@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const LESSONS_PATH = path.resolve(__dirname, "..", "js", "assistants", "lessons.js");
+const LESSONS_PATH = path.resolve(__dirname, "..", "app", "js", "assistants", "lessons.js");
 const LESSONS_SOURCE = fs.readFileSync(LESSONS_PATH, "utf8");
 
 function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } = {}) {
@@ -47,9 +47,9 @@ function loadLessons({ fetchImpl = null, sendMessageImpl = null, cookies = "" } 
     sandbox.globalThis = sandbox;
 
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js/subject-context.js"), "utf8"), sandbox, { filename: "subject-context.js" });
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "app", "js/subject-context.js"), "utf8"), sandbox, { filename: "subject-context.js" });
     for (const file of ["settings.js", "content-core.js"]) {
-        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "js", file), "utf8"), sandbox, { filename: file });
+        vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "app", "js", file), "utf8"), sandbox, { filename: file });
     }
     vm.runInContext(LESSONS_SOURCE, sandbox, { filename: "lessons.js" });
 

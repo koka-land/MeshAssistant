@@ -3,7 +3,7 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
-const root=path.resolve(__dirname,"..");
+const root=path.resolve(__dirname,"..", "app");
 const events=[],calls=[];
 const initial="aupd_token=synthetic; profile_id=901; aid=15";
 let profiles=[{id:901,type:"teacher"}],mutateAt=null,changed=initial;

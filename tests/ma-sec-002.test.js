@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 
-const app = path.join(__dirname, "..");
+const app = path.join(__dirname, "..", "app");
 const sidepanel = fs.readFileSync(path.join(app, "sidepanel.js"), "utf8");
 const metrics = fs.readFileSync(path.join(app, "js", "metrics-ui.js"), "utf8");
 const literal = "<b>Синтетический текст</b> & данные";

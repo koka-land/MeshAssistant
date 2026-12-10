@@ -4,7 +4,7 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-const source = readFileSync(join(__dirname, "../js/settings.js"), "utf8");
+const source = readFileSync(join(__dirname, "../app/js/settings.js"), "utf8");
 
 function harness(initial) {
     let data = initial;

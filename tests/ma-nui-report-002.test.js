@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../js/report.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../app/js/report.js"), "utf8");
 
 async function createReportHarness() {
     const elements = new Map();
