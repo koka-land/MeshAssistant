@@ -2503,19 +2503,49 @@ function getActiveTabQuery(windowId) {
         : { active: true, currentWindow: true };
 }
 
+// NSC-NAV-001: navigation is bound to the sender's window and to one browser
+// session (cookie store). Ordinary and incognito windows are different sessions;
+// another window is reachable only inside the session of the sender.
+async function readNavigationScope(windowId) {
+    const stores = await chrome.cookies?.getAllCookieStores?.() || [];
+    let windowTabs = [];
+    try {
+        if (Number.isInteger(windowId)) {
+            windowTabs = (await chrome.tabs.query({ windowId })).filter(tab => tab?.windowId === windowId);
+        }
+    } catch {}
+    const sessionOf = tabs => {
+        const ids = new Set(tabs
+            .map(tab => stores.find(store => Array.isArray(store?.tabIds) && store.tabIds.includes(tab.id))?.id)
+            .filter(Boolean));
+        // A window belongs to one session. Several cookie stores in it are not a choice to make here.
+        return { storeId: ids.size === 1 ? ids.values().next().value : null, ambiguous: ids.size > 1 };
+    };
+    if (windowTabs.length) return { windowId, stores, ...sessionOf(windowTabs) };
+    // No tabs of the sender's own: fail-closed, only its own window stays reachable.
+    return { windowId, stores, storeId: null, ambiguous: false };
+}
+
+// Tabs a sender may navigate: its own window first, then other windows of the same session.
+function splitSessionTabs(scope, tabs) {
+    const inWindow = tabs.filter(tab => tab.windowId === scope.windowId);
+    if (scope.ambiguous) return { inWindow, others: [] };
+    const sessionTabIds = new Set(scope.stores.find(store => store.id === scope.storeId)?.tabIds || []);
+    return { inWindow, others: tabs.filter(tab => tab.windowId !== scope.windowId && sessionTabIds.has(tab.id)) };
+}
+
 async function findSchoolMosTab(preferredWindowId = null, { requireWindow = false } = {}) {
     const tabs = await chrome.tabs.query({ url: ["https://school.mos.ru/*"] });
     if (!Array.isArray(tabs) || tabs.length === 0) return null;
 
-    if (preferredWindowId !== undefined && preferredWindowId !== null) {
-        const activeInWin = tabs.find(t => t.windowId === preferredWindowId && t.active);
-        if (activeInWin) return activeInWin;
-        const anyInWin = tabs.find(t => t.windowId === preferredWindowId);
-        if (anyInWin) return anyInWin;
-    }
+    const scope = await readNavigationScope(preferredWindowId);
+    const { inWindow, others } = splitSessionTabs(scope, tabs);
+    const activeInWin = inWindow.find(t => t.active);
+    if (activeInWin) return activeInWin;
+    if (inWindow.length) return inWindow[0];
     if (requireWindow) return null;
 
-    return tabs.find(t => t.active) || tabs[0];
+    return others.find(t => t.active) || others[0] || null;
 }
 
 const pendingTeacherChecks = new Map();
@@ -2558,14 +2588,12 @@ async function readPanelTeacherSession(windowId) {
     const tabs = (await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] }))
         .filter(tab => tab.url?.startsWith(MOS_SCHOOL_ORIGIN + "/"));
     if (!tabs.some(tab => tab.windowId === windowId)) return { state: "missing" };
-    const stores = await chrome.cookies.getAllCookieStores();
-    const usedStores = stores.filter(store => tabs.some(tab => store.tabIds.includes(tab.id)));
-    const credentialedStores = (await Promise.all(usedStores.map(async store => {
-        const token = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", store.id);
-        return token?.value ? store : null;
-    }))).filter(Boolean);
-    if (credentialedStores.length > 1) return { state: "ambiguous" };
-    if (!credentialedStores.length) return { state: "signed_out" };
+    // Tabs of other windows and sessions do not make this window ambiguous (NSC-NAV-001).
+    const scope = await readNavigationScope(windowId);
+    if (scope.ambiguous) return { state: "ambiguous" };
+    const token = scope.storeId === null ? null
+        : await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", scope.storeId);
+    if (!token?.value) return { state: "signed_out" };
 
     const tab = await findSchoolMosTab(windowId, { requireWindow: true });
     try {
@@ -2583,14 +2611,13 @@ async function readPanelTeacherSession(windowId) {
 }
 
 async function findSchoolRulesTab(windowId) {
-    const tabs = (await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] }))
+    const tabs = await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] });
+    const scope = await readNavigationScope(windowId);
+    const { inWindow, others } = splitSessionTabs(scope, Array.isArray(tabs) ? tabs : []);
+    const candidates = [...inWindow, ...others]
         .filter(tab => /^\/(?:teacher|journal|journal-app|grade)(?:\/|$)/.test(new URL(tab.url).pathname));
-    const token = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token");
-    const stores = await chrome.cookies?.getAllCookieStores?.();
-    const store = stores?.find(store => store.id === token?.storeId);
-    const candidates = tabs.filter(tab => store?.tabIds.includes(tab.id));
     return candidates.find(tab => tab.windowId === windowId && tab.active) ||
-        candidates.find(tab => tab.windowId === windowId) || candidates[0];
+        candidates.find(tab => tab.windowId === windowId) || candidates[0] || null;
 }
 
 async function broadcastSchoolMosAvailability(preferredWindowId = null) {
@@ -2667,7 +2694,7 @@ chrome.tabs.onRemoved.addListener((tabId, info) => {
     tickLessonsRun({ allowBgTab: false }).catch(() => {});
     untrackPendingCloseTab(tabId).catch(() => {});
     lastTabUrlMap.delete(tabId);
-    broadcastSchoolMosAvailability().catch(() => {});
+    broadcastSchoolMosAvailability(info?.windowId).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -3427,26 +3454,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (action === "open_url" && msg.url) {
         (async () => {
+            // A link opens in the sender's window or in the same session, never in another one (NSC-NAV-001).
+            if (!Number.isInteger(msg.windowId)) return;
             const isSchoolMos = /^https:\/\/school\.mos\.ru(\/|$)/.test(msg.url);
             const queryPatterns = isSchoolMos ? ["https://school.mos.ru/*"] : [msg.url];
+            const scope = await readNavigationScope(msg.windowId);
+            const { inWindow, others } = splitSessionTabs(scope, await chrome.tabs.query({ url: queryPatterns }));
 
-            const tabs = await chrome.tabs.query({ url: queryPatterns });
-            if (tabs && tabs.length > 0) {
-                const targetTab = tabs.find(t => t.active) || tabs[0];
+            const targetTab = inWindow.find(t => t.active) || inWindow[0] || others.find(t => t.active) || others[0];
+            if (targetTab) {
                 await chrome.tabs.update(targetTab.id, { active: true });
-                if (targetTab.windowId !== undefined) {
+                if (targetTab.windowId !== msg.windowId) {
                     await chrome.windows.update(targetTab.windowId, { focused: true });
                 }
                 return;
             }
 
-            await chrome.tabs.create({ url: msg.url, active: true });
+            await chrome.tabs.create({ url: msg.url, active: true, windowId: msg.windowId });
         })();
         return;
     }
 
     if (action === "reload_active_tab") {
         (async () => {
+            if (!Number.isInteger(msg.windowId)) return;
             const meshTab = await findSchoolMosTab(msg.windowId, { requireWindow: msg.meshOnly === true });
             if (meshTab?.id) {
                 chrome.tabs.reload(meshTab.id);
@@ -3460,6 +3491,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (action === "navigate_active_tab" && msg.url) {
+        if (!Number.isInteger(msg.windowId)) {
+            sendResponse?.({ ok: false });
+            return;
+        }
         chrome.tabs.query(getActiveTabQuery(msg.windowId), (tabs) => {
             const tab = tabs?.[0];
             if (tab?.id) {
