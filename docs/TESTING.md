@@ -5,11 +5,19 @@
 Контрольную версию брать из [PROJECT_STATUS.md](PROJECT_STATUS.md). Синтетические проверки используют Node.js и заглушки Chrome API и fetch. Из корня проверяемого checkout в PowerShell:
 
 ```powershell
-foreach ($test in Get-ChildItem app/tests -Filter '*.test.js') {
+node --test tests
+```
+
+Тот же прогон по одному файлу с остановкой на первой ошибке:
+
+```powershell
+foreach ($test in Get-ChildItem tests -Filter '*.test.js') {
     node $test.FullName
     if ($LASTEXITCODE -ne 0) { throw "Failed: $($test.Name)" }
 }
 ```
+
+Актуальное расположение тестов — корневая папка `tests` (MA-STRUCT-001, коммит `d97a357a950261c573921a2db8615dbb5b75ea5e` в `feature/NSC-001`). В версиях до этого коммита, включая `main` и `v2.6.x`, тесты лежат в `app/tests`: в обеих командах заменить `tests` на `app/tests`.
 
 Для нового изменения проверить положительный и отрицательный путь, границы контекста и восстановление после ошибки. Перед контрольным коммитом прогнать доступную регрессию и проверить diff. Учитывать отдельные строки `PASS:` и коды завершения файлов. Результаты фиксировать в [WORKLOG.md](WORKLOG.md).
 
