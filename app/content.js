@@ -230,6 +230,10 @@
 
         if (action === "preview_no_homework" || action === "apply_no_homework") {
             const applying = action === "apply_no_homework";
+            if (applying && chrome.extension?.inIncognitoContext === true) {
+                sendResponse?.({ ok: false, code: "PRIVATE_WRITE_UNAVAILABLE" });
+                return false;
+            }
             if (applying && (data.confirmed !== true || data.scope !== "all")) {
                 sendResponse?.({ ok: false, code: "CONFIRMATION_REQUIRED" });
                 return false;
