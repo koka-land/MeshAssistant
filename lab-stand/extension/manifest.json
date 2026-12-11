@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "NSC-LAB-001 probe (synthetic)",
+  "version": "0.1.0",
+  "description": "Synthetic stand for Chrome incognito split checks. Not the production extension.",
+  "incognito": "split",
+  "permissions": ["storage", "alarms", "cookies"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
