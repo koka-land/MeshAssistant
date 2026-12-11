@@ -14,7 +14,8 @@
         INVALID_GROUPS: "Выбранная группа недоступна.",
         UNKNOWN_RESULT: "Результат записи неизвестен. Проверьте журнал; автоматический повтор запрещён.",
         UNRESOLVED_WRITE: "Есть неподтверждённая попытка записи. Повтор заблокирован.",
-        LOCK_UNAVAILABLE: "Не удалось получить безопасную блокировку записи."
+        LOCK_UNAVAILABLE: "Не удалось получить безопасную блокировку записи.",
+        PRIVATE_WRITE_UNAVAILABLE: "Запись в режиме инкогнито пока недоступна. Проверка без записи доступна."
     };
     let running = false, generation = 0, activeReadId = null, applying = false;
     let reportId = null, stopping = false;
