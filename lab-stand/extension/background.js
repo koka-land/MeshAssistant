@@ -2,7 +2,15 @@
 const INSTANCE = crypto.randomUUID();
 const STARTED_AT = Date.now();
 const ORIGIN = "http://127.0.0.1:8765";
-const memory = { alarmFires: {}, mode: null };
+const memory = { alarmFires: {} };
+
+function isIncognitoWorker() {
+    return chrome.extension.inIncognitoContext === true;
+}
+
+function currentMode() {
+    return isIncognitoWorker() ? "private" : "normal";
+}
 
 chrome.alarms.onAlarm.addListener(alarm => {
     memory.alarmFires[alarm.name] = (memory.alarmFires[alarm.name] || 0) + 1;
@@ -17,19 +25,40 @@ async function hasIncognitoWindow() {
     return wins.some(win => win.incognito);
 }
 
-chrome.windows.onRemoved.addListener(async () => {
-    // Lab-only probe of a mitigation: when this process has no incognito window left,
-    // remove its own private session keys. The stand records whether Chrome already did it.
-    if (memory.mode === "private" && !(await hasIncognitoWindow())) {
+chrome.windows.onRemoved.addListener(() => {
+    // Do not rely on globals: this event can start a fresh service-worker instance.
+    // onSuspend is intentionally not used; it also fires on ordinary worker unload.
+    if (!isIncognitoWorker()) return;
+    (async () => {
+        if (await hasIncognitoWindow()) return;
         const session = await chrome.storage.session.get(null);
         const own = Object.keys(session).filter(key => key.endsWith(".private"));
         if (own.length) await chrome.storage.session.remove(own);
-    }
+        await chrome.alarms.clear("lab.alarm.private");
+    })().catch(error => console.error("Private-session cleanup failed:", error));
 });
 
-async function handle({ action, mode }) {
-    if (mode !== "normal" && mode !== "private") return { error: "bad mode" };
-    memory.mode = mode;
+function readCookie(details) {
+    return new Promise((resolve, reject) => {
+        chrome.cookies.get(details, cookie => {
+            const error = chrome.runtime.lastError;
+            if (error) {
+                reject(new Error(error.message));
+                return;
+            }
+            resolve(cookie || null);
+        });
+    });
+}
+
+function cookieSummary(cookie, error = null) {
+    if (error) return { error: String(error) };
+    if (!cookie) return null;
+    return { value: cookie.value, storeId: cookie.storeId };
+}
+
+async function handle({ action }, sender) {
+    const mode = currentMode();
     const instanceKey = "lab.instance." + mode;
 
     if (action === "write") {
@@ -67,8 +96,41 @@ async function handle({ action, mode }) {
             workerCookie = { error: String(error) };
         }
 
+        const probeTabId = sender?.tab?.id;
+        const probeModeMatchesWorker = sender?.tab?.incognito === isIncognitoWorker();
+        const selectedStore = probeModeMatchesWorker && Number.isInteger(probeTabId)
+            ? stores.find(store => store.tabIds.includes(probeTabId)) || null
+            : null;
+        const cookieDetails = { url: ORIGIN + "/echo", name: "lab_sess" };
+        let cookieDefault = null;
+        let cookieDefaultError = null;
+        let cookieExplicit = null;
+        let cookieExplicitError = null;
+
+        try {
+            cookieDefault = await readCookie(cookieDetails);
+        } catch (error) {
+            cookieDefaultError = error;
+        }
+        if (selectedStore) {
+            try {
+                cookieExplicit = await readCookie({ ...cookieDetails, storeId: selectedStore.id });
+            } catch (error) {
+                cookieExplicitError = error;
+            }
+        } else {
+            cookieExplicitError = new Error("No cookie store contains the probe tab");
+        }
+
+        const defaultValue = cookieDefault?.value ?? null;
+        const explicitValue = cookieExplicit?.value ?? null;
+        const workerFetchCookie = workerCookie.cookie ?? null;
+        const cookieValuesMatch = !workerCookie.error && !cookieDefaultError && !cookieExplicitError &&
+            defaultValue === workerFetchCookie && explicitValue === workerFetchCookie;
+
         return {
             mode,
+            workerIncognito: isIncognitoWorker(),
             instance: INSTANCE,
             uptimeMs: Date.now() - STARTED_AT,
             restartedSinceLastRead: before !== undefined && before !== INSTANCE,
@@ -77,7 +139,13 @@ async function handle({ action, mode }) {
             queue: session["lab.queue." + mode] || null,
             otherModeQueueSeen: session["lab.queue." + (mode === "normal" ? "private" : "normal")] || null,
             cookieStores: stores.map(store => ({ id: store.id, tabCount: store.tabIds.length })),
-            workerFetchCookie: workerCookie.cookie ?? null,
+            cookieStoreMatches: Boolean(
+                probeModeMatchesWorker && selectedStore?.tabIds.includes(probeTabId)
+            ),
+            cookieDefault: cookieSummary(cookieDefault, cookieDefaultError),
+            cookieExplicit: cookieSummary(cookieExplicit, cookieExplicitError),
+            cookieValuesMatch,
+            workerFetchCookie,
             workerFetchError: workerCookie.error ?? null,
             alarmNames: alarms.map(alarm => alarm.name),
             alarmFires: { ...memory.alarmFires }
@@ -89,6 +157,6 @@ async function handle({ action, mode }) {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg?.target !== "lab") return;
-    handle(msg).then(reply, error => reply({ error: String(error) }));
+    handle(msg, sender).then(reply, error => reply({ error: String(error) }));
     return true;
 });
