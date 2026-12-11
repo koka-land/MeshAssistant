@@ -12,7 +12,7 @@ const LIBRARY = 'https://uchebnik.mos.ru/';
 const tab = (id, windowId, incognito, url, active = true) =>
     ({ id, windowId, incognito, url, active });
 
-function load(tabs, stores) {
+function load(tabs, stores, { split = false, incognito = false } = {}) {
     const calls = [];
     const handlers = [];
     const event = () => ({ addListener() {} });
@@ -26,7 +26,9 @@ function load(tabs, stores) {
         return true;
     });
     const chrome = {
+        extension: { inIncognitoContext: incognito },
         runtime: {
+            getManifest: () => ({ incognito: split ? "split" : "spanning" }),
             onMessage: { addListener: fn => handlers.push(fn) },
             onInstalled: event(), onStartup: event(),
             getURL: file => `chrome-extension://synthetic/${file}`,
@@ -63,6 +65,9 @@ function load(tabs, stores) {
         { filename: 'background.js' });
     return {
         calls, sandbox,
+        send(message, sender) {
+            return new Promise(resolve => handlers[0](message, sender, resolve));
+        },
         async open(windowId, url = JOURNAL) {
             assert.equal(handlers.length, 1);
             handlers[0]({ action: 'open_url', windowId, url },
@@ -118,5 +123,71 @@ test('missing source window never falls back to any active journal', async () =>
 test('strict window lookup does not widen to another same-session window', async () => {
     const h = load([tab(11, 1, false, other), tab(21, 2, false, JOURNAL)], stores([11, 21]));
     assert.equal(await h.sandbox.findSchoolMosTab(1, { requireWindow: true }), null);
+    assert.deepEqual(h.calls, []);
+});
+
+for (const incognito of [false, true]) {
+    test(`split worker rejects another mode even when its tab shares the reported store (private=${incognito})`, async () => {
+        const h = load([tab(11, 1, incognito, other), tab(21, 2, !incognito, JOURNAL)],
+            stores([11, 21]), { split: true, incognito });
+        await h.open(1);
+        assert.deepEqual(h.calls, [['create', { url: JOURNAL, active: true, windowId: 1 }]]);
+    });
+
+    test(`split worker cannot open or resolve a foreign-mode window (private=${incognito})`, async () => {
+        const h = load([tab(21, 2, !incognito, JOURNAL)], stores([21]), { split: true, incognito });
+        await h.open(2);
+        assert.equal(await h.sandbox.findSchoolMosTab(2), null);
+        assert.deepEqual(h.calls, []);
+    });
+}
+
+test('split worker can focus another verified same-mode window in the same store', async () => {
+    const h = load([tab(11, 1, true, other), tab(21, 2, true, JOURNAL)],
+        stores([11, 21]), { split: true, incognito: true });
+    await h.open(1);
+    assert.deepEqual(h.calls, [['update', 21, { active: true }], ['focus', 2, { focused: true }]]);
+});
+
+test('split worker refuses unknown or mixed source window mode', async () => {
+    for (const tabs of [
+        [tab(11, 1, undefined, JOURNAL)],
+        [tab(11, 1, false, JOURNAL), tab(12, 1, true, other)],
+        []
+    ]) {
+        const h = load(tabs, stores([11, 12]), { split: true });
+        await h.open(1);
+        assert.equal(await h.sandbox.findSchoolMosTab(1), null);
+        assert.deepEqual(h.calls, []);
+    }
+});
+
+test('split worker refuses an ambiguous source store even for own-window navigation', async () => {
+    const h = load([tab(11, 1, false, JOURNAL), tab(12, 1, false, other)],
+        stores([11], [12]), { split: true });
+    await h.open(1);
+    assert.equal(await h.sandbox.findSchoolMosTab(1), null);
+    assert.deepEqual(h.calls, []);
+});
+
+test('split worker refuses foreign sender mode or a contradictory sender window', async () => {
+    const h = load([], [], { split: true });
+    for (const sender of [
+        { tab: tab(11, 1, true, JOURNAL), frameId: 0 },
+        { tab: tab(11, 2, false, JOURNAL), frameId: 0 },
+        { tab: tab(11, 1, undefined, JOURNAL), frameId: 0 }
+    ]) {
+        const reply = await h.send({ action: 'teacher_session:state', windowId: 1 }, sender);
+        assert.equal(reply.state, 'missing');
+        const blocked = await h.send({ action: 'smart_pick:lesson', windowId: 1 }, sender);
+        assert.equal(blocked.code, 'PROFILE_CONTEXT_CHANGED');
+    }
+    assert.deepEqual(h.calls, []);
+});
+
+test('direct lesson-context read refuses foreign mode before cookie access', async () => {
+    const h = load([], [], { split: true });
+    await assert.rejects(h.sandbox.readLessonTabContext(tab(11, 1, true, JOURNAL)),
+        error => error?.code === 'PROFILE_CONTEXT_MISSING');
     assert.deepEqual(h.calls, []);
 });
