@@ -59,6 +59,26 @@ function privateStorageUnavailableError(cause) {
     return error;
 }
 
+let privateWorkingStorageInitialization = null;
+
+function ensurePrivateWorkingStorageContext() {
+    if (!isIncognitoStorageContext()) return Promise.resolve();
+    if (!privateWorkingStorageInitialization) {
+        privateWorkingStorageInitialization = (async () => {
+            const area = chrome.storage?.session;
+            if (!area?.get || !area?.remove) throw privateStorageUnavailableError();
+            const data = await area.get(null);
+            const staleKeys = Object.keys(data || {})
+                .filter(key => key.startsWith(INCOGNITO_WORK_STORAGE_PREFIX));
+            if (staleKeys.length) await area.remove(staleKeys);
+        })().catch(error => {
+            privateWorkingStorageInitialization = null;
+            throw privateStorageUnavailableError(error);
+        });
+    }
+    return privateWorkingStorageInitialization;
+}
+
 function resolveWorkingStorageTarget(key, operation) {
     const incognito = isIncognitoStorageContext();
     const area = incognito
@@ -77,6 +97,7 @@ function resolveWorkingStorageTarget(key, operation) {
 }
 
 async function readWorkingStorageValues(keys) {
+    await ensurePrivateWorkingStorageContext();
     const result = {};
     const groups = new Map();
     for (const logicalKey of Array.isArray(keys) ? keys : [keys]) {
@@ -104,6 +125,7 @@ async function readWorkingStorageValues(keys) {
 }
 
 async function writeWorkingStorageValues(values) {
+    await ensurePrivateWorkingStorageContext();
     const groups = new Map();
     for (const [logicalKey, value] of Object.entries(values || {})) {
         const target = resolveWorkingStorageTarget(logicalKey, "set");
@@ -121,6 +143,7 @@ async function writeWorkingStorageValues(values) {
 }
 
 async function removeWorkingStorageValues(keys) {
+    await ensurePrivateWorkingStorageContext();
     const groups = new Map();
     for (const logicalKey of Array.isArray(keys) ? keys : [keys]) {
         const target = resolveWorkingStorageTarget(logicalKey, "remove");

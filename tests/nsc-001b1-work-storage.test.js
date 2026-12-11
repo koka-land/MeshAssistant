@@ -32,6 +32,10 @@ function createArea(backing, { failGet = false, failSet = false, failRemove = fa
     return {
         async get(requested) {
             if (failGet) throw new Error("synthetic get failure");
+            if (requested === null) {
+                return Object.fromEntries(Object.entries(backing)
+                    .map(([name, value]) => [name, structuredClone(value)]));
+            }
             const names = Array.isArray(requested) ? requested : [requested];
             return Object.fromEntries(names.filter(name => Object.hasOwn(backing, name))
                 .map(name => [name, structuredClone(backing[name])]));
@@ -126,16 +130,18 @@ test("removing private keys never removes normal keys", async () => {
         [keys.report]: [{ id: "normal-report" }],
         [keys.finalized]: ["normal-finalized"]
     };
-    const session = {
-        [keys.browserSession]: "normal-session",
-        [privatePrefix + keys.run]: { runId: "private-run" },
-        [privatePrefix + keys.closeTabs]: [{ tabId: 81 }],
-        [privatePrefix + keys.report]: [{ id: "private-report" }],
-        [privatePrefix + keys.finalized]: ["private-finalized"],
-        [privatePrefix + keys.browserSession]: "private-session"
-    };
+    const session = { [keys.browserSession]: "normal-session" };
     const privateContext = createContext({ incognito: true, local, session });
 
+    // Initialize this worker, then seed its active private state for the remove check.
+    await privateContext.api.readWorkingStorageValues(keys.run);
+    await privateContext.api.writeWorkingStorageValues({
+        [keys.run]: { runId: "private-run" },
+        [keys.closeTabs]: [{ tabId: 81 }],
+        [keys.report]: [{ id: "private-report" }],
+        [keys.finalized]: ["private-finalized"],
+        [keys.browserSession]: "private-session"
+    });
     await privateContext.api.removeWorkingStorageValues(Object.values(keys));
 
     assert.equal(local[keys.run].runId, "normal-run");
@@ -148,6 +154,34 @@ test("removing private keys never removes normal keys", async () => {
     assert.equal(session[privatePrefix + keys.report], undefined);
     assert.equal(session[privatePrefix + keys.finalized], undefined);
     assert.equal(session[privatePrefix + keys.browserSession], undefined);
+});
+
+test("a new private worker refuses to reuse persisted queue, pending-close, and reports", async () => {
+    const local = {
+        [keys.run]: { runId: "normal-run" },
+        [keys.report]: [{ id: "normal-report" }]
+    };
+    const session = { [keys.browserSession]: "normal-session" };
+    const previousWorker = createContext({ incognito: true, local, session });
+    await previousWorker.api.writeWorkingStorageValues({
+        [keys.run]: { runId: "stale-private-run" },
+        [keys.closeTabs]: [{ tabId: 991 }],
+        [keys.report]: [{ id: "stale-private-report" }],
+        [keys.finalized]: ["stale-private-finalized"],
+        [keys.browserSession]: "stale-private-session"
+    });
+
+    // A fresh worker has no proof that storage.session belongs to the same private session.
+    const reopenedWorker = createContext({ incognito: true, local, session });
+    const stale = await reopenedWorker.api.readWorkingStorageValues(Object.values(keys));
+
+    for (const key of Object.values(keys)) assert.equal(stale[key], undefined);
+    for (const key of Object.values(keys)) {
+        assert.equal(session[privatePrefix + key], undefined);
+    }
+    assert.equal(local[keys.run].runId, "normal-run");
+    assert.equal(local[keys.report][0].id, "normal-report");
+    assert.equal(session[keys.browserSession], "normal-session");
 });
 
 test("report history, finalized IDs, and lesson queues remain separate by mode", async () => {

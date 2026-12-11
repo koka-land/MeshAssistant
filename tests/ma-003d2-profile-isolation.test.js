@@ -105,7 +105,26 @@ function createHarness() {
             onChanged: { addListener(fn) { cookieChange = fn; } }
         },
         tabs: {
-            async query() { return tabs.map(tab => ({ ...tab })); },
+            async query(queryInfo = {}) {
+                const urlPatterns = Array.isArray(queryInfo.url)
+                    ? queryInfo.url
+                    : queryInfo.url ? [queryInfo.url] : null;
+                const matchesUrl = url => !urlPatterns || urlPatterns.some(pattern => {
+                    if (typeof pattern !== "string") return false;
+                    const wildcard = pattern.indexOf("*");
+                    return wildcard < 0
+                        ? url === pattern
+                        : url.startsWith(pattern.slice(0, wildcard));
+                });
+                const targetWindowId = Number.isInteger(queryInfo.windowId)
+                    ? queryInfo.windowId
+                    : queryInfo.currentWindow === true ? 7 : null;
+                return tabs.filter(tab =>
+                    (targetWindowId === null || tab.windowId === targetWindowId) &&
+                    (queryInfo.active === undefined || tab.active === queryInfo.active) &&
+                    matchesUrl(tab.url)
+                ).map(tab => ({ ...tab }));
+            },
             get(id, callback) { callback(tabs.find(tab => tab.id === id)); },
             create(options, callback) {
                 assert.equal(options.windowId, io.expectedOpenWindow ?? 7);
@@ -378,7 +397,7 @@ const tests = [
         assert.equal(h.created.length, 1);
         assert.equal(h.local.has(runKey), false);
     }],
-    ["NSC-003: one confirmed teacher opens the workspace and ambiguous contexts are refused", async () => {
+    ["NSC-003: one window remains usable when another window has an independent session", async () => {
         const h = createHarness();
         const ask = windowId => h.send({ action: "teacher_session:state", windowId });
         assert.equal((await ask(99)).state, "missing");
@@ -386,10 +405,8 @@ const tests = [
         assert.equal((await ask(7)).state, "signed_out");
         assert.equal(h.reads.length, 0);
         h.io.signedOut = false;
+        // A second cookie store in a different window must not make window 7 ambiguous.
         h.tabStores.set(21, "1");
-        assert.equal((await ask(7)).state, "ambiguous");
-        assert.equal(h.reads.length, 0);
-        h.tabStores.set(21, "0");
         h.io.workerFetch = async url => {
             assert.match(url.pathname, /teacher_profiles\/901$/);
             return ok({ school_integration_id: 711 });
@@ -401,6 +418,13 @@ const tests = [
         h.signOut();
         assert.equal((await ask(7)).state, "signed_out");
         assert.equal(h.reads.length, 1);
+    }],
+    ["NSC-003: a genuinely ambiguous window with multiple cookie stores fails closed", async () => {
+        const h = createHarness();
+        h.tabStores.set(12, "1");
+        const result = await h.send({ action: "teacher_session:state", windowId: 7 });
+        assert.equal(result.state, "ambiguous");
+        assert.equal(h.reads.length, 0);
     }],
     ["NSC-003: stale and failed verification cannot unlock the workspace or start a write", async () => {
         const h = createHarness();
@@ -430,7 +454,7 @@ const tests = [
             assert.equal(action, "sync_school_mark_rules");
             return { ok: true, rules: { ...profileContext, updatedAt: "2026-12-05", mark5: 4.65 } };
         });
-        const request = { target: "content", windowId: 99, payload: { action: "sync_school_mark_rules" } };
+        const request = { target: "content", windowId: 7, payload: { action: "sync_school_mark_rules" } };
         assert.equal((await h.send(request)).rules.mark5, 4.65);
         h.changeProfile("902");
         assert.equal((await h.send(request)).code, "PROFILE_CONTEXT_CHANGED");
