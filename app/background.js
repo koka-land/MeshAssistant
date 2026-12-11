@@ -52,6 +52,17 @@ function isIncognitoStorageContext() {
     return chrome.extension?.inIncognitoContext === true;
 }
 
+// The spanning build keeps its previous routing until the split activation gate.
+function isSplitSessionMode() {
+    return chrome.runtime?.getManifest?.()?.incognito === "split";
+}
+
+function tabMatchesWorkerMode(tab) {
+    if (!isSplitSessionMode()) return true;
+    const mode = chrome.extension?.inIncognitoContext;
+    return typeof mode === "boolean" && tab?.incognito === mode;
+}
+
 function privateStorageUnavailableError(cause) {
     const error = new Error("Private working storage is unavailable");
     error.code = "PRIVATE_STORAGE_UNAVAILABLE";
@@ -1791,6 +1802,7 @@ function affectsLessonContext(cookie) {
 
 async function readLessonTabContext(tab) {
     if (!Number.isInteger(tab?.id) || !Number.isInteger(tab.windowId) ||
+        !tabMatchesWorkerMode(tab) ||
         !/^https:\/\/school\.mos\.ru(?:\/|$)/.test(tab.url || "")) {
         throw smartPickReadError("PROFILE_CONTEXT_MISSING");
     }
@@ -2631,6 +2643,13 @@ async function readNavigationScope(windowId) {
             windowTabs = (await chrome.tabs.query({ windowId })).filter(tab => tab?.windowId === windowId);
         }
     } catch {}
+    const split = isSplitSessionMode();
+    const mode = chrome.extension?.inIncognitoContext;
+    const windowVerified = !split || (windowTabs.length > 0 &&
+        typeof mode === "boolean" && windowTabs.every(tabMatchesWorkerMode));
+    if (!windowVerified) {
+        return { windowId, stores, storeId: null, ambiguous: false, split, mode, windowVerified };
+    }
     const sessionOf = tabs => {
         const ids = new Set(tabs
             .map(tab => stores.find(store => Array.isArray(store?.tabIds) && store.tabIds.includes(tab.id))?.id)
@@ -2638,17 +2657,19 @@ async function readNavigationScope(windowId) {
         // A window belongs to one session. Several cookie stores in it are not a choice to make here.
         return { storeId: ids.size === 1 ? ids.values().next().value : null, ambiguous: ids.size > 1 };
     };
-    if (windowTabs.length) return { windowId, stores, ...sessionOf(windowTabs) };
+    if (windowTabs.length) return { windowId, stores, ...sessionOf(windowTabs), split, mode, windowVerified };
     // No tabs of the sender's own: fail-closed, only its own window stays reachable.
-    return { windowId, stores, storeId: null, ambiguous: false };
+    return { windowId, stores, storeId: null, ambiguous: false, split, mode, windowVerified };
 }
 
 // Tabs a sender may navigate: its own window first, then other windows of the same session.
 function splitSessionTabs(scope, tabs) {
-    const inWindow = tabs.filter(tab => tab.windowId === scope.windowId);
+    if (scope.split && (!scope.windowVerified || scope.ambiguous)) return { inWindow: [], others: [] };
+    const candidates = scope.split ? tabs.filter(tab => tab.incognito === scope.mode) : tabs;
+    const inWindow = candidates.filter(tab => tab.windowId === scope.windowId);
     if (scope.ambiguous) return { inWindow, others: [] };
     const sessionTabIds = new Set(scope.stores.find(store => store.id === scope.storeId)?.tabIds || []);
-    return { inWindow, others: tabs.filter(tab => tab.windowId !== scope.windowId && sessionTabIds.has(tab.id)) };
+    return { inWindow, others: candidates.filter(tab => tab.windowId !== scope.windowId && sessionTabIds.has(tab.id)) };
 }
 
 async function findSchoolMosTab(preferredWindowId = null, { requireWindow = false } = {}) {
@@ -2707,6 +2728,7 @@ async function readPanelTeacherSession(windowId) {
     if (!tabs.some(tab => tab.windowId === windowId)) return { state: "missing" };
     // Tabs of other windows and sessions do not make this window ambiguous (NSC-NAV-001).
     const scope = await readNavigationScope(windowId);
+    if (!scope.windowVerified) return { state: "missing" };
     if (scope.ambiguous) return { state: "ambiguous" };
     const token = scope.storeId === null ? null
         : await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", scope.storeId);
@@ -2816,6 +2838,14 @@ chrome.tabs.onRemoved.addListener((tabId, info) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const action = msg?.action;
+    if (isSplitSessionMode() && sender?.tab &&
+        (!tabMatchesWorkerMode(sender.tab) ||
+            (Number.isInteger(msg?.windowId) && msg.windowId !== sender.tab.windowId))) {
+        sendResponse?.(action === "teacher_session:state"
+            ? { state: "missing" }
+            : { ok: false, code: "PROFILE_CONTEXT_CHANGED" });
+        return false;
+    }
 
     if (action === "teacher_session:state") {
         readPanelTeacherSession(msg.windowId).then(result => sendResponse?.(result))
@@ -3576,6 +3606,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const isSchoolMos = /^https:\/\/school\.mos\.ru(\/|$)/.test(msg.url);
             const queryPatterns = isSchoolMos ? ["https://school.mos.ru/*"] : [msg.url];
             const scope = await readNavigationScope(msg.windowId);
+            if (scope.split && (!scope.windowVerified || scope.ambiguous)) return;
             const { inWindow, others } = splitSessionTabs(scope, await chrome.tabs.query({ url: queryPatterns }));
 
             const targetTab = inWindow.find(t => t.active) || inWindow[0] || others.find(t => t.active) || others[0];
@@ -3602,7 +3633,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             if (msg.meshOnly === true) return;
             const tabs = await chrome.tabs.query(getActiveTabQuery(msg.windowId));
-            if (tabs?.[0]?.id) chrome.tabs.reload(tabs[0].id);
+            const tab = tabs?.[0];
+            if (tab?.id && (!isSplitSessionMode() ||
+                (tab.windowId === msg.windowId && tabMatchesWorkerMode(tab)))) chrome.tabs.reload(tab.id);
         })();
         return;
     }
@@ -3614,7 +3647,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         chrome.tabs.query(getActiveTabQuery(msg.windowId), (tabs) => {
             const tab = tabs?.[0];
-            if (tab?.id) {
+            if (tab?.id && (!isSplitSessionMode() ||
+                (tab.windowId === msg.windowId && tabMatchesWorkerMode(tab)))) {
                 chrome.tabs.update(tab.id, { url: msg.url }, () => {
                     sendResponse?.({ ok: !chrome.runtime.lastError });
                 });
