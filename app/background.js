@@ -46,6 +46,98 @@ const FINALIZED_RUN_IDS_STORAGE_KEY = "meshFinalizedRunIds";
 const REPORT_HISTORY_LIMIT = 50;
 const FINALIZED_RUN_IDS_LIMIT = 100;
 const REPORT_SCHEMA_VERSION = 2;
+const INCOGNITO_WORK_STORAGE_PREFIX = "meshAssistant:incognito:";
+
+function isIncognitoStorageContext() {
+    return chrome.extension?.inIncognitoContext === true;
+}
+
+function privateStorageUnavailableError(cause) {
+    const error = new Error("Private working storage is unavailable");
+    error.code = "PRIVATE_STORAGE_UNAVAILABLE";
+    if (cause !== undefined) error.cause = cause;
+    return error;
+}
+
+function resolveWorkingStorageTarget(key, operation) {
+    const incognito = isIncognitoStorageContext();
+    const area = incognito
+        ? chrome.storage?.session
+        : key === BROWSER_SESSION_STORAGE_KEY
+            ? chrome.storage?.session
+            : chrome.storage?.local;
+    if (!area || typeof area[operation] !== "function") {
+        if (incognito) throw privateStorageUnavailableError();
+        throw new Error("Working storage is unavailable");
+    }
+    return {
+        area,
+        key: incognito ? INCOGNITO_WORK_STORAGE_PREFIX + key : key
+    };
+}
+
+async function readWorkingStorageValues(keys) {
+    const result = {};
+    const groups = new Map();
+    for (const logicalKey of Array.isArray(keys) ? keys : [keys]) {
+        const target = resolveWorkingStorageTarget(logicalKey, "get");
+        const group = groups.get(target.area) || [];
+        group.push({ logicalKey, storageKey: target.key });
+        groups.set(target.area, group);
+    }
+
+    try {
+        for (const [area, entries] of groups) {
+            const storageKeys = entries.map(entry => entry.storageKey);
+            const values = await area.get(storageKeys.length === 1 ? storageKeys[0] : storageKeys);
+            for (const entry of entries) {
+                if (Object.prototype.hasOwnProperty.call(values || {}, entry.storageKey)) {
+                    result[entry.logicalKey] = values[entry.storageKey];
+                }
+            }
+        }
+    } catch (error) {
+        if (isIncognitoStorageContext()) throw privateStorageUnavailableError(error);
+        throw error;
+    }
+    return result;
+}
+
+async function writeWorkingStorageValues(values) {
+    const groups = new Map();
+    for (const [logicalKey, value] of Object.entries(values || {})) {
+        const target = resolveWorkingStorageTarget(logicalKey, "set");
+        const group = groups.get(target.area) || {};
+        group[target.key] = value;
+        groups.set(target.area, group);
+    }
+
+    try {
+        for (const [area, entries] of groups) await area.set(entries);
+    } catch (error) {
+        if (isIncognitoStorageContext()) throw privateStorageUnavailableError(error);
+        throw error;
+    }
+}
+
+async function removeWorkingStorageValues(keys) {
+    const groups = new Map();
+    for (const logicalKey of Array.isArray(keys) ? keys : [keys]) {
+        const target = resolveWorkingStorageTarget(logicalKey, "remove");
+        const group = groups.get(target.area) || [];
+        group.push(target.key);
+        groups.set(target.area, group);
+    }
+
+    try {
+        for (const [area, storageKeys] of groups) {
+            await area.remove(storageKeys.length === 1 ? storageKeys[0] : storageKeys);
+        }
+    } catch (error) {
+        if (isIncognitoStorageContext()) throw privateStorageUnavailableError(error);
+        throw error;
+    }
+}
 
 const REPORT_RESULTS = Object.freeze({
     TIMER_COMPLETED: "timer_completed",
@@ -332,23 +424,23 @@ function migrateLessonsRunState(rawState) {
 }
 
 async function readLessonsRunState() {
-    const data = await chrome.storage.local.get(LESSONS_RUN_STORAGE_KEY);
+    const data = await readWorkingStorageValues(LESSONS_RUN_STORAGE_KEY);
     const raw = data?.[LESSONS_RUN_STORAGE_KEY] || null;
     return migrateLessonsRunState(raw);
 }
 
 async function writeLessonsRunState(state) {
     if (!state) {
-        await chrome.storage.local.remove(LESSONS_RUN_STORAGE_KEY);
+        await removeWorkingStorageValues(LESSONS_RUN_STORAGE_KEY);
         return null;
     }
     const normalized = migrateLessonsRunState(state);
-    await chrome.storage.local.set({ [LESSONS_RUN_STORAGE_KEY]: normalized });
+    await writeWorkingStorageValues({ [LESSONS_RUN_STORAGE_KEY]: normalized });
     return normalized;
 }
 
 async function readFinalizedRunIdsUnlocked() {
-    const data = await chrome.storage.local.get(FINALIZED_RUN_IDS_STORAGE_KEY);
+    const data = await readWorkingStorageValues(FINALIZED_RUN_IDS_STORAGE_KEY);
     return Array.isArray(data?.[FINALIZED_RUN_IDS_STORAGE_KEY])
         ? data[FINALIZED_RUN_IDS_STORAGE_KEY]
         : [];
@@ -371,7 +463,7 @@ async function hasFinalizedReportForRun(runId) {
     return withReportHistoryLock(async () => {
         const finalizedIds = await readFinalizedRunIdsUnlocked();
         if (finalizedIds.includes(runId)) return true;
-        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+        const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
         return history.some((r) => r && r.runId === runId && r.finalized === true);
     });
@@ -492,16 +584,16 @@ function generateSessionId(now = Date.now()) {
 
 async function initBrowserSessionIdOnce() {
     try {
-        if (typeof chrome !== "undefined" && chrome.storage?.session?.get && chrome.storage?.session?.set) {
-            const data = await chrome.storage.session.get(BROWSER_SESSION_STORAGE_KEY);
-            if (data?.[BROWSER_SESSION_STORAGE_KEY]) {
-                return data[BROWSER_SESSION_STORAGE_KEY];
-            }
+        if (typeof chrome !== "undefined") {
+            const data = await readWorkingStorageValues(BROWSER_SESSION_STORAGE_KEY);
+            if (data?.[BROWSER_SESSION_STORAGE_KEY]) return data[BROWSER_SESSION_STORAGE_KEY];
             const created = generateSessionId();
-            await chrome.storage.session.set({ [BROWSER_SESSION_STORAGE_KEY]: created });
+            await writeWorkingStorageValues({ [BROWSER_SESSION_STORAGE_KEY]: created });
             return created;
         }
-    } catch {}
+    } catch (error) {
+        if (isIncognitoStorageContext()) throw error;
+    }
     if (!fallbackBrowserSessionId) {
         fallbackBrowserSessionId = generateSessionId();
     }
@@ -567,7 +659,7 @@ function validateScenarioLaunchUrl(rawUrl) {
 }
 
 async function readPendingCloseTabs() {
-    const data = await chrome.storage.local.get(LESSONS_CLOSE_TABS_STORAGE_KEY);
+    const data = await readWorkingStorageValues(LESSONS_CLOSE_TABS_STORAGE_KEY);
     return Array.isArray(data?.[LESSONS_CLOSE_TABS_STORAGE_KEY])
         ? data[LESSONS_CLOSE_TABS_STORAGE_KEY]
         : [];
@@ -576,11 +668,11 @@ async function readPendingCloseTabs() {
 async function writePendingCloseTabs(entries) {
     const list = Array.isArray(entries) ? entries : [];
     if (!list.length) {
-        await chrome.storage.local.remove(LESSONS_CLOSE_TABS_STORAGE_KEY);
+        await removeWorkingStorageValues(LESSONS_CLOSE_TABS_STORAGE_KEY);
         clearLessonsAlarmSafe(LESSONS_CLOSE_TABS_ALARM_NAME);
         return [];
     }
-    await chrome.storage.local.set({ [LESSONS_CLOSE_TABS_STORAGE_KEY]: list });
+    await writeWorkingStorageValues({ [LESSONS_CLOSE_TABS_STORAGE_KEY]: list });
     return list;
 }
 
@@ -1214,7 +1306,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
     };
 
     return withReportHistoryLock(async () => {
-        const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+        const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
 
         if (runId) {
@@ -1227,7 +1319,9 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
                 }
                 const updated = { ...report, id: existing.id };
                 history[existingIdx] = updated;
-                await chrome.storage.local.set(await prepareReportHistoryWrite(history, updated.finalized ? [runId] : []));
+                await writeWorkingStorageValues(await prepareReportHistoryWrite(
+                    history, updated.finalized ? [runId] : []
+                ));
                 broadcastReportsUpdated();
                 return updated.id;
             }
@@ -1240,7 +1334,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
         }
 
         history.unshift(report);
-        await chrome.storage.local.set(await prepareReportHistoryWrite(
+        await writeWorkingStorageValues(await prepareReportHistoryWrite(
             history, report.finalized && runId ? [runId] : []
         ));
         broadcastReportsUpdated();
@@ -2716,7 +2810,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const context = await readReportsContext(action, msg, sender);
                 const owner = { ...reportOwner(context.owner), academicYearId: context.owner.academicYearId };
                 const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext(context.owner);
-                const data = await chrome.storage.local.get(REPORT_HISTORY_STORAGE_KEY);
+                const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
                 const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
                 if (action === "reports:list") {
                     const reports = history.filter(r => ownsReport(r, owner)).slice(0, REPORT_HISTORY_LIMIT).map(publicReport);
@@ -2767,7 +2861,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         const entry = { id: generateReportId(), owner, assistantId, assistant: "Без ДЗ", createdAt: new Date().toISOString(), homework };
                         history.unshift(entry);
                         await assertReportsContext(context);
-                        await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                        await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history });
                         broadcastReportsUpdated();
                         await assertReportsContext(context);
                         sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
@@ -2844,7 +2938,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     };
                     history.unshift(entry);
                     await assertReportsContext(context);
-                    await chrome.storage.local.set({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                    await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history });
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
@@ -2868,7 +2962,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         history.filter(r => r !== target), target.runId && target.finalized === true ? [target.runId] : []
                     );
                     await assertReportsContext(context);
-                    await chrome.storage.local.set(update);
+                    await writeWorkingStorageValues(update);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true, deletedId: targetId });
@@ -2885,7 +2979,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
                     const update = await prepareReportHistoryWrite(retained, finalizedRunIds);
                     await assertReportsContext(context);
-                    await chrome.storage.local.set(update);
+                    await writeWorkingStorageValues(update);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true });
