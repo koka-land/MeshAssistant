@@ -510,8 +510,13 @@ document.querySelectorAll(".link-btn[data-url]").forEach(btn => {
 document.getElementById("openLastReportBtn")?.addEventListener("click", openReportPage);
 
 chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
-    if (changes.reportHistory) {
+    const normalReportChanged = area === "local" &&
+        chrome.extension?.inIncognitoContext === false &&
+        Boolean(changes.reportHistory);
+    const privateReportChanged = area === "session" &&
+        chrome.extension?.inIncognitoContext === true &&
+        Boolean(changes["meshAssistant:incognito:reportHistory"]);
+    if (normalReportChanged || privateReportChanged) {
         refreshLastReportLink();
     }
 });
@@ -664,12 +669,19 @@ function completedSkillsKey(profile) {
     return SKILLS_COMPLETED_STORAGE_KEY + ":" + profile.profileId + ":" + profile.academicYearId;
 }
 
+function isIncognitoPanelContext() {
+    // Unknown mode is treated as temporary so it never writes private data to local storage.
+    return chrome.extension?.inIncognitoContext !== false;
+}
+
 async function markSkillsClassCompleted(className, profile) {
     if (!className || !sameProfileContext(profile, skillsProfileContext)) return;
     completedSkillsClassNames.add(className);
-    await chrome.storage.local.set({
-        [completedSkillsKey(profile)]: Array.from(completedSkillsClassNames)
-    });
+    if (!isIncognitoPanelContext()) {
+        await chrome.storage.local.set({
+            [completedSkillsKey(profile)]: Array.from(completedSkillsClassNames)
+        });
+    }
     if (sameProfileContext(profile, skillsProfileContext)) renderSkillsClassesGrid();
 }
 
@@ -773,14 +785,19 @@ async function loadSkillsClasses(force = false) {
         if (request !== skillsClassesRequest) return;
         const profile = globalThis.MeshSubjectContext.normalizeProfileContext(res?.profileContext);
         if (res?.ok && profile && Array.isArray(res.classes)) {
-            const key = completedSkillsKey(profile);
-            const data = await chrome.storage.local.get({ [key]: [] });
-            if (request !== skillsClassesRequest) return;
-            if (!sameProfileContext(profile, skillsProfileContext)) {
+            const sameContext = sameProfileContext(profile, skillsProfileContext);
+            if (!sameContext) {
                 selectedSkillsClassNames.clear();
+                completedSkillsClassNames.clear();
                 if (processAllCheckbox) processAllCheckbox.checked = false;
             }
-            completedSkillsClassNames = new Set(Array.isArray(data[key]) ? data[key] : []);
+            if (!isIncognitoPanelContext()) {
+                const key = completedSkillsKey(profile);
+                const data = await chrome.storage.local.get({ [key]: [] });
+                if (request !== skillsClassesRequest) return;
+                completedSkillsClassNames = new Set(Array.isArray(data[key]) ? data[key] : []);
+            }
+            if (request !== skillsClassesRequest) return;
             skillsProfileContext = profile;
             skillsClassesList = res.classes;
             skillsClassesLoaded = true;

@@ -3,6 +3,26 @@
 
     const STORAGE_KEY = "schoolMarkRules";
     const CACHE_TTL_MS = 15 * 60 * 1000;
+    const ephemeralSchoolRulesCache = new Map();
+
+    function shouldUseEphemeralSchoolRulesCache() {
+        // Only a positively identified regular context may persist school data.
+        return chrome.extension?.inIncognitoContext !== false;
+    }
+
+    async function readSchoolRulesCache(key) {
+        if (shouldUseEphemeralSchoolRulesCache()) return ephemeralSchoolRulesCache.get(key);
+        const data = await chrome.storage.local.get(key);
+        return data?.[key];
+    }
+
+    async function writeSchoolRulesCache(key, rules) {
+        if (shouldUseEphemeralSchoolRulesCache()) {
+            ephemeralSchoolRulesCache.set(key, rules);
+            return;
+        }
+        await chrome.storage.local.set({ [key]: rules });
+    }
 
     // Технический резерв исключительно для расчётов в роботах (не показывается в UI как реальные данные)
     const DEFAULT_SCHOOL_MARK_RULES = {
@@ -149,9 +169,8 @@
             const params = await resolveJournalContextParams(core, context);
             checkContext();
             const key = [STORAGE_KEY, params.profileId, params.organizationId, params.academicYearId].join(":");
-            const data = await chrome.storage.local.get(key);
+            existing = await readSchoolRulesCache(key);
             checkContext();
-            existing = data?.[key];
             if (!force && existing?.updatedAt && Date.now() - Date.parse(existing.updatedAt) < CACHE_TTL_MS) {
                 return existing;
             }
@@ -167,7 +186,7 @@
                 .every(value => value === null)) {
                 throw schoolRulesError("API_RESPONSE_INVALID");
             }
-            await chrome.storage.local.set({ [key]: rules });
+            await writeSchoolRulesCache(key, rules);
             checkContext();
             return rules;
         } catch (error) {

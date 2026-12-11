@@ -8,8 +8,9 @@ function load(env, file) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app", file), "utf8"), env, { filename: file });
 }
 
-function harness({ cookie = "aupd_token=mock-token; profile_id=901; aid=81" } = {}) {
+function harness({ cookie = "aupd_token=mock-token; profile_id=901; aid=81", incognito = false } = {}) {
     const local = new Map([["schoolMarkRules", { mark5: 99, updatedAt: new Date().toISOString() }]]);
+    const storageCalls = [];
     const calls = [];
     const timers = [];
     const listeners = {};
@@ -22,9 +23,14 @@ function harness({ cookie = "aupd_token=mock-token; profile_id=901; aid=81" } = 
         location: new URL(tab.url)
     };
     const chrome = {
+        extension: { inIncognitoContext: incognito },
         storage: { local: {
-            async get(key) { return { [key]: structuredClone(local.get(key)) }; },
+            async get(key) {
+                storageCalls.push({ type: "get", key });
+                return { [key]: structuredClone(local.get(key)) };
+            },
             async set(values) {
+                storageCalls.push({ type: "set", keys: Object.keys(values) });
                 for (const [key, value] of Object.entries(values)) local.set(key, structuredClone(value));
             }
         } },
@@ -58,7 +64,7 @@ function harness({ cookie = "aupd_token=mock-token; profile_id=901; aid=81" } = 
         state.location = new URL(pathname, tab.url);
         listeners.content({ action: "school_rules_context_changed" }, {}, () => {});
     };
-    return { env, local, calls, state, timers, listeners, tab, inject, sync, flush, dispatchNavigation };
+    return { env, local, calls, storageCalls, state, timers, listeners, tab, inject, sync, flush, dispatchNavigation };
 }
 
 test("MA-REL-002 uses the verified profile, integration ID and aid, including manual refresh", async () => {
@@ -79,6 +85,26 @@ test("MA-REL-002 uses the verified profile, integration ID and aid, including ma
     h.state.settings = () => ({ rounding_limits_for_estimates_for_5: 4.75 });
     assert.equal((await h.sync(true)).mark5, 4.75);
     assert.doesNotMatch(JSON.stringify([...h.local]), /mock-token|never stored/);
+});
+
+test("incognito school-rule cache is ephemeral and never reads or writes local cache keys", async () => {
+    const h = harness({ incognito: true });
+    h.inject();
+    await h.flush();
+
+    assert.equal((await h.sync()).mark5, 4.65);
+    assert.equal((await h.sync()).mark5, 4.65);
+    assert.equal(h.calls.filter(call => call.endpoint.pathname.endsWith("/get_setting")).length, 1);
+    assert.equal(h.local.get("schoolMarkRules").mark5, 99);
+    assert.equal(h.storageCalls.some(call =>
+        call.key === "schoolMarkRules" || call.key?.startsWith("schoolMarkRules:") ||
+        call.keys?.some(key => key === "schoolMarkRules" || key.startsWith("schoolMarkRules:"))
+    ), false);
+
+    h.state.integrationId = 712;
+    h.state.settings = () => ({ rounding_limits_for_estimates_for_5: 4.75 });
+    assert.equal((await h.sync()).mark5, 4.75);
+    assert.equal(h.calls.filter(call => call.endpoint.pathname.endsWith("/get_setting")).length, 2);
 });
 
 test("MA-REL-002 waits through missing and invalid aid, then retries after it appears", async () => {
