@@ -3635,6 +3635,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const homeworkApply = payload.action === "apply_no_homework";
             const homeworkStop = payload.action === "stop_no_homework";
             const homeworkRead = payload.action === "preview_no_homework" || homeworkApply || homeworkStop;
+            // NSC-001B3: duplicate-write protection is not yet verified in private sessions.
+            if (homeworkApply && (isIncognitoStorageContext() || sender?.tab?.incognito === true)) {
+                throw smartPickReadError("PRIVATE_WRITE_UNAVAILABLE");
+            }
             if (homeworkStop && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") ||
                 typeof payload.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.readId))) throw smartPickReadError("UNAUTHORIZED_SENDER");
             if (homeworkApply && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") || (payload.confirmed !== true || payload.scope !== "all"))) {
@@ -3654,6 +3658,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     error: "Откройте страницу school.mos.ru"
                 });
                 return;
+            }
+            // Also cover a spanning worker routing a request toward a private tab.
+            if (homeworkApply && tab.incognito === true) {
+                throw smartPickReadError("PRIVATE_WRITE_UNAVAILABLE");
             }
             const tabUrl = tab.url || "";
 
