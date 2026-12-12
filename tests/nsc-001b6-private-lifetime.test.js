@@ -1,0 +1,97 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(path.join(__dirname, "../app/js/private-storage.js"), "utf8");
+
+function harness(initialWindows) {
+    // Keep the database backing even after the last window closes, as observed
+    // when Chrome briefly reuses an off-the-record partition.
+    const data = new Map();
+    let windows = initialWindows;
+    let lock = Promise.resolve();
+    function openContext(incognito = true) {
+        const listeners = [];
+        const storage = vm.runInNewContext(source + "\nMeshPrivateStorage", {
+            chrome: {
+                extension: { inIncognitoContext: incognito },
+                runtime: { getManifest: () => ({ incognito: "split" }) },
+                windows: {
+                    getAll: async () => windows,
+                    onCreated: { addListener: fn => listeners.push(fn) },
+                    onRemoved: { addListener: fn => listeners.push(fn) }
+                }
+            },
+            navigator: {
+                locks: {
+                    request(_name, fn) {
+                        const next = lock.then(fn);
+                        lock = next.catch(() => {});
+                        return next;
+                    }
+                }
+            },
+            indexedDB: {
+                open() {
+                    const request = {};
+                    const db = {
+                        transaction() {
+                            const tx = {
+                                objectStore: () => ({
+                                    get(key) {
+                                        const result = {};
+                                        queueMicrotask(() => {
+                                            result.result = structuredClone(data.get(key));
+                                            result.onsuccess();
+                                        });
+                                        return result;
+                                    },
+                                    put: (value, key) => data.set(key, structuredClone(value)),
+                                    delete: key => data.delete(key),
+                                    clear: () => data.clear()
+                                })
+                            };
+                            setImmediate(() => tx.oncomplete());
+                            return tx;
+                        }
+                    };
+                    queueMicrotask(() => { request.result = db; request.onsuccess(); });
+                    return request;
+                }
+            }
+        });
+        return { storage, sync: () => Promise.all(listeners.map(fn => fn())) };
+    }
+    return { openContext, setWindows: value => { windows = value; } };
+}
+
+const privateWindow = id => ({ id, incognito: true });
+
+test("overlapping windows and concurrent init retain history, but a reused partition starts empty", async () => {
+    const browser = harness([privateWindow(1)]);
+    const first = browser.openContext();
+    await first.storage.set({ reportHistory: ["synthetic report"] });
+    browser.setWindows([privateWindow(1), privateWindow(2)]);
+    await first.sync();
+    browser.setWindows([privateWindow(2)]);
+    const resumed = browser.openContext();
+    const [report] = await Promise.all([
+        resumed.storage.get("reportHistory"),
+        resumed.storage.set({ settings: { themeMode: "light" } })
+    ]);
+    assert.deepEqual(report.reportHistory, ["synthetic report"]);
+    assert.deepEqual((await resumed.storage.get("settings")).settings, { themeMode: "light" });
+
+    // Simulate the worst ordering: no removal event before the next request.
+    browser.setWindows([{ id: 2, incognito: false }, privateWindow(3)]);
+    const reopened = browser.openContext();
+    const [history] = await Promise.all([
+        reopened.storage.get(["reportHistory", "settings"]),
+        reopened.storage.set({ reportHistory: ["new session"] })
+    ]);
+    assert.deepEqual(Object.keys(history), []);
+    assert.deepEqual((await reopened.storage.get("reportHistory")).reportHistory, ["new session"]);
+    await assert.rejects(browser.openContext(false).storage.get("reportHistory"), /split incognito/);
+});

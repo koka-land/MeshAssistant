@@ -125,7 +125,7 @@ test("sidepanel loads compatible normal marks but keeps private marks ephemeral"
     assert.equal(switchedPrivatePanel.context.completedSkillsClassNames.size, 0);
 });
 
-test("report history refreshes from normal local and private session changes only in its mode", () => {
+test("the private report view ignores ordinary and obsolete shared-storage notifications", () => {
     const listenerSource = sourceBetween(
         sidepanelSource,
         "chrome.storage.onChanged.addListener((changes, area) => {",
@@ -146,7 +146,7 @@ test("report history refreshes from normal local and private session changes onl
         listener({ reportHistory: { newValue: [] } }, "local");
         assert.equal(refreshes, incognito ? 0 : 1);
         listener({ "meshAssistant:incognito:reportHistory": { newValue: [] } }, "session");
-        assert.equal(refreshes, incognito ? 1 : 1);
+        assert.equal(refreshes, incognito ? 0 : 1);
     }
 });
 

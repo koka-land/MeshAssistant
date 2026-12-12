@@ -58,10 +58,13 @@ let isTaskPaused = false;
 let currentIsClassJournal = false;
 let pendingSkillsStart = null;
 
-function openReportPage(reportId = null) {
+async function openReportPage(reportId = null) {
     const baseUrl = chrome.runtime.getURL("report.html");
     const url = reportId ? `${baseUrl}?id=${encodeURIComponent(String(reportId))}` : baseUrl;
-    chrome.tabs.create({ url });
+    const currentWindow = await chrome.windows.getCurrent();
+    if (currentWindow.incognito === isIncognitoPanelContext()) {
+        await chrome.tabs.create({ url, windowId: currentWindow.id });
+    }
 }
 
 let reportsRequest = 0;
@@ -529,10 +532,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const normalReportChanged = area === "local" &&
         chrome.extension?.inIncognitoContext === false &&
         Boolean(changes.reportHistory);
-    const privateReportChanged = area === "session" &&
-        chrome.extension?.inIncognitoContext === true &&
-        Boolean(changes["meshAssistant:incognito:reportHistory"]);
-    if (normalReportChanged || privateReportChanged) {
+    if (normalReportChanged) {
         refreshLastReportLink();
     }
 });
@@ -1330,6 +1330,8 @@ const roleScreenTitle = document.getElementById("roleScreenTitle");
 const roleShortcutsGrid = document.getElementById("roleShortcutsGrid");
 const roleEmptyState = document.getElementById("roleEmptyState");
 const reportsGrid = document.getElementById("reportsGrid");
+const privateReportsHint = document.getElementById("privateReportsHint");
+if (privateReportsHint) privateReportsHint.hidden = !isIncognitoPanelContext();
 const reportsEmptyState = document.getElementById("reportsEmptyState");
 const reportsFooter = document.getElementById("reportsFooter");
 const clearReportsBtn = document.getElementById("clearReportsBtn");
@@ -1389,7 +1391,8 @@ function syncModalFavoriteButton(assistantId = activeModalAssistantId) {
 
 async function loadFavoriteAssistants() {
     try {
-        const data = await chrome.storage.local.get({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: [] });
+        const area = isIncognitoPanelContext() ? globalThis.MeshPrivateStorage : chrome.storage.local;
+        const data = await area.get(FAVORITE_ASSISTANTS_STORAGE_KEY);
         const list = Array.isArray(data[FAVORITE_ASSISTANTS_STORAGE_KEY])
             ? data[FAVORITE_ASSISTANTS_STORAGE_KEY]
             : [];
@@ -1415,7 +1418,8 @@ async function toggleFavoriteAssistant(assistantId) {
         renderRoleShortcuts(currentRoleId);
     }
     try {
-        await chrome.storage.local.set({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: favoriteAssistantIds });
+        const area = isIncognitoPanelContext() ? globalThis.MeshPrivateStorage : chrome.storage.local;
+        await area.set({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: favoriteAssistantIds });
     } catch {}
 }
 

@@ -1,4 +1,5 @@
 importScripts("js/subject-context.js");
+importScripts("js/private-storage.js");
 
 const LESSONS_RUN_STORAGE_KEY = "meshLessonsRunState";
 const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";
@@ -46,7 +47,6 @@ const FINALIZED_RUN_IDS_STORAGE_KEY = "meshFinalizedRunIds";
 const REPORT_HISTORY_LIMIT = 50;
 const FINALIZED_RUN_IDS_LIMIT = 100;
 const REPORT_SCHEMA_VERSION = 2;
-const INCOGNITO_WORK_STORAGE_PREFIX = "meshAssistant:incognito:";
 
 function isIncognitoStorageContext() {
     return chrome.extension?.inIncognitoContext === true;
@@ -80,14 +80,10 @@ function ensurePrivateWorkingStorageContext() {
     if (!isIncognitoStorageContext()) return Promise.resolve();
     if (!privateWorkingStorageInitialization) {
         privateWorkingStorageInitialization = (async () => {
-            const area = chrome.storage?.session;
-            if (!area?.get || !area?.remove) throw privateStorageUnavailableError();
-            const data = await area.get(null);
-            const staleKeys = Object.keys(data || {})
-                .filter(key => key.startsWith(INCOGNITO_WORK_STORAGE_PREFIX) &&
-                    key !== INCOGNITO_WORK_STORAGE_PREFIX + REPORT_HISTORY_STORAGE_KEY &&
-                    key !== INCOGNITO_WORK_STORAGE_PREFIX + FINALIZED_RUN_IDS_STORAGE_KEY);
-            if (staleKeys.length) await area.remove(staleKeys);
+            // A worker wake is not a new incognito session, but cannot resume a run.
+            await globalThis.MeshPrivateStorage.remove([
+                LESSONS_RUN_STORAGE_KEY, LESSONS_CLOSE_TABS_STORAGE_KEY, BROWSER_SESSION_STORAGE_KEY
+            ]);
         })().catch(error => {
             privateWorkingStorageInitialization = null;
             throw privateStorageUnavailableError(error);
@@ -99,7 +95,7 @@ function ensurePrivateWorkingStorageContext() {
 function resolveWorkingStorageTarget(key, operation) {
     const incognito = isIncognitoStorageContext();
     const area = incognito
-        ? chrome.storage?.session
+        ? globalThis.MeshPrivateStorage
         : key === BROWSER_SESSION_STORAGE_KEY
             ? chrome.storage?.session
             : chrome.storage?.local;
@@ -107,10 +103,7 @@ function resolveWorkingStorageTarget(key, operation) {
         if (incognito) throw privateStorageUnavailableError();
         throw new Error("Working storage is unavailable");
     }
-    return {
-        area,
-        key: incognito ? INCOGNITO_WORK_STORAGE_PREFIX + key : key
-    };
+    return { area, key };
 }
 
 async function readWorkingStorageValues(keys) {
@@ -2957,6 +2950,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ? { state: "missing" }
             : { ok: false, code: "PROFILE_CONTEXT_CHANGED" });
         return false;
+    }
+
+    if (action === "private_settings:read" && isSplitPrivateContext() &&
+        sender?.tab?.incognito === true && sender.frameId === 0 &&
+        sender.tab.url?.startsWith(MOS_SCHOOL_ORIGIN + "/")) {
+        globalThis.MeshPrivateStorage.get("settings")
+            .then(({ settings }) => sendResponse({ ok: true, settings }))
+            .catch(() => sendResponse({ ok: false }));
+        return true;
     }
 
     if (action === "teacher_session:state") {

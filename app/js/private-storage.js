@@ -1,0 +1,88 @@
+(() => {
+    "use strict";
+
+    // The extension origin in split incognito uses Chrome's in-memory
+    // off-the-record partition. Never open this database in the regular profile.
+    let opening;
+    const windowIdsKey = "privateWindowIds";
+    const isPrivate = () => chrome.extension?.inIncognitoContext === true &&
+        chrome.runtime?.getManifest?.()?.incognito === "split";
+
+    function open() {
+        opening ??= new Promise((resolve, reject) => {
+            const request = indexedDB.open("meshAssistantPrivate", 1);
+            request.onupgradeneeded = () => request.result.createObjectStore("work");
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onclose = () => { opening = undefined; };
+                resolve(db);
+            };
+            request.onerror = () => reject(request.error);
+        }).catch(error => {
+            opening = undefined;
+            throw error;
+        });
+        return opening;
+    }
+
+    async function transaction(apply) {
+        if (!isPrivate()) throw new Error("Private storage requires split incognito");
+        return navigator.locks.request("meshassistant-private-storage", async () => {
+            const windows = await chrome.windows.getAll({ windowTypes: ["normal", "popup"] });
+            const live = windows.filter(window => window.incognito === true && Number.isInteger(window.id))
+                .map(window => window.id);
+            const db = await open();
+            return new Promise((resolve, reject) => {
+                let result;
+                const tx = db.transaction("work", "readwrite");
+                tx.onabort = () => reject(tx.error || new Error("Private storage transaction aborted"));
+                tx.oncomplete = () => {
+                    if (live.length || !apply) resolve(result);
+                    else reject(new Error("No live private window"));
+                };
+                const store = tx.objectStore("work");
+                const previous = store.get(windowIdsKey);
+                previous.onsuccess = () => {
+                    try {
+                        // Chrome may reuse the OTR partition during an immediate reopen.
+                        // Carry data forward only if a verified window is still present.
+                        if (!previous.result?.some(id => live.includes(id))) store.clear();
+                        if (live.length) {
+                            store.put(live, windowIdsKey);
+                            result = apply?.(store);
+                        }
+                    } catch (error) {
+                        tx.abort();
+                        reject(error);
+                    }
+                };
+            });
+        });
+    }
+
+    if (isPrivate() && typeof document === "undefined") {
+        const syncWindows = () => transaction().catch(() => {});
+        chrome.windows?.onCreated?.addListener(syncWindows);
+        chrome.windows?.onRemoved?.addListener(syncWindows);
+    }
+
+    const list = keys => Array.isArray(keys) ? keys : [keys];
+    globalThis.MeshPrivateStorage = Object.freeze({
+        get: keys => transaction(store => {
+            const values = {};
+            for (const key of list(keys)) {
+                const request = store.get(key);
+                request.onsuccess = () => {
+                    if (request.result !== undefined) values[key] = request.result;
+                };
+            }
+            return values;
+        }),
+        set: values => transaction(store => {
+            for (const [key, value] of Object.entries(values)) store.put(value, key);
+        }),
+        remove: keys => transaction(store => {
+            for (const key of list(keys)) store.delete(key);
+        })
+    });
+})();

@@ -48,6 +48,7 @@ function createHarness({ split = false, incognito = false, local = new Map(), se
         { id: 21, windowId: 8, active: true, url: sourceUrl }
     ];
     const defaultStore = incognito ? "1" : "0";
+    const privateData = new Map();
     const tabStores = new Map(tabs.map(tab => [tab.id, defaultStore]));
     for (const tab of tabs) tab.incognito = incognito;
     const created = [];
@@ -177,6 +178,7 @@ function createHarness({ split = false, incognito = false, local = new Map(), se
         });
         env.importScripts = name => load(env, name);
         load(env, "background.js");
+        if (incognito) env.MeshPrivateStorage = storage(privateData);
         return env;
     }
 

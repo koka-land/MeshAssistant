@@ -65,7 +65,7 @@ function load(tabs, stores, { split = false, incognito = false } = {}) {
         fetch: async () => { calls.push(['fetch']); throw new Error('Network disabled in test'); }
     });
     sandbox.importScripts = file => {
-        assert.equal(file, 'js/subject-context.js');
+        assert.ok(['js/subject-context.js', 'js/private-storage.js'].includes(file));
         vm.runInContext(fs.readFileSync(path.join(app, file), 'utf8'), sandbox, { filename: file });
     };
     vm.runInContext(fs.readFileSync(path.join(app, 'background.js'), 'utf8'), sandbox,

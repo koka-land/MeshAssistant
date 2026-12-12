@@ -8,7 +8,7 @@ const source = fs.readFileSync(
     path.join(__dirname, "..", "app", "background.js"),
     "utf8"
 );
-const helperStart = source.indexOf("const INCOGNITO_WORK_STORAGE_PREFIX");
+const helperStart = source.indexOf("function isIncognitoStorageContext");
 const helperEnd = source.indexOf("const REPORT_RESULTS", helperStart);
 assert.ok(helperStart >= 0 && helperEnd > helperStart, "working storage helpers must be present");
 const helperSource = source.slice(helperStart, helperEnd) + `
@@ -26,7 +26,6 @@ const keys = {
     finalized: "meshFinalizedRunIds",
     browserSession: "meshBrowserSessionId"
 };
-const privatePrefix = "meshAssistant:incognito:";
 
 function createArea(backing, { failGet = false, failSet = false, failRemove = false } = {}) {
     return {
@@ -53,23 +52,23 @@ function createArea(backing, { failGet = false, failSet = false, failRemove = fa
     };
 }
 
-function createContext({ incognito, local, session, sessionOptions } = {}) {
+function createContext({ incognito, local, session, privateData = {}, privateOptions } = {}) {
     const localBacking = local || {};
     const sessionBacking = session || {};
     const chrome = {
         extension: { inIncognitoContext: Boolean(incognito) },
         storage: {
             local: createArea(localBacking),
-            session: session === null ? null : createArea(sessionBacking, sessionOptions)
+            session: createArea(sessionBacking)
         }
     };
-    const context = vm.createContext({ chrome });
+    const context = vm.createContext({ chrome, MeshPrivateStorage: privateData === null ? null : createArea(privateData, privateOptions) });
     vm.runInContext(
-        `const BROWSER_SESSION_STORAGE_KEY = "${keys.browserSession}"; const REPORT_HISTORY_STORAGE_KEY = "${keys.report}"; const FINALIZED_RUN_IDS_STORAGE_KEY = "${keys.finalized}";\n${helperSource}`,
+        `const LESSONS_RUN_STORAGE_KEY = "${keys.run}"; const LESSONS_CLOSE_TABS_STORAGE_KEY = "${keys.closeTabs}"; const BROWSER_SESSION_STORAGE_KEY = "${keys.browserSession}"; const REPORT_HISTORY_STORAGE_KEY = "${keys.report}"; const FINALIZED_RUN_IDS_STORAGE_KEY = "${keys.finalized}";\n${helperSource}`,
         context,
         { filename: "working-storage-helpers.js" }
     );
-    return { api: context.workStorage, local: localBacking, session: sessionBacking, chrome };
+    return { api: context.workStorage, local: localBacking, session: sessionBacking, privateData, chrome };
 }
 
 test("normal mode reads and writes legacy keys and preserves existing values", async () => {
@@ -95,10 +94,10 @@ test("normal mode reads and writes legacy keys and preserves existing values", a
     });
     assert.equal(normal.local[keys.run].runId, "normal-new");
     assert.equal(normal.session[keys.browserSession], "normal-session-new");
-    assert.equal(normal.local[privatePrefix + keys.run], undefined);
+    assert.equal(normal.privateData[keys.run], undefined);
 });
 
-test("private writes use namespaced storage.session and do not change normal data", async () => {
+test("private writes use the off-the-record area and do not change normal data", async () => {
     const local = { [keys.run]: { runId: "normal-run" } };
     const session = { [keys.browserSession]: "normal-session" };
     const normal = createContext({ incognito: false, local, session });
@@ -115,12 +114,12 @@ test("private writes use namespaced storage.session and do not change normal dat
     });
 
     assert.deepEqual(local, localBefore);
-    assert.equal(session[keys.browserSession], sessionBefore[keys.browserSession]);
-    assert.equal(session[privatePrefix + keys.run].runId, "private-run");
-    assert.equal(session[privatePrefix + keys.closeTabs][0].tabId, 81);
-    assert.equal(session[privatePrefix + keys.report][0].id, "private-report");
-    assert.deepEqual(session[privatePrefix + keys.finalized], ["private-finalized"]);
-    assert.equal(session[privatePrefix + keys.browserSession], "private-session");
+    assert.deepEqual(session, sessionBefore);
+    assert.equal(privateContext.privateData[keys.run].runId, "private-run");
+    assert.equal(privateContext.privateData[keys.closeTabs][0].tabId, 81);
+    assert.equal(privateContext.privateData[keys.report][0].id, "private-report");
+    assert.deepEqual(privateContext.privateData[keys.finalized], ["private-finalized"]);
+    assert.equal(privateContext.privateData[keys.browserSession], "private-session");
 });
 
 test("removing private keys never removes normal keys", async () => {
@@ -149,11 +148,11 @@ test("removing private keys never removes normal keys", async () => {
     assert.equal(local[keys.report][0].id, "normal-report");
     assert.deepEqual(local[keys.finalized], ["normal-finalized"]);
     assert.equal(session[keys.browserSession], "normal-session");
-    assert.equal(session[privatePrefix + keys.run], undefined);
-    assert.equal(session[privatePrefix + keys.closeTabs], undefined);
-    assert.equal(session[privatePrefix + keys.report], undefined);
-    assert.equal(session[privatePrefix + keys.finalized], undefined);
-    assert.equal(session[privatePrefix + keys.browserSession], undefined);
+    assert.equal(privateContext.privateData[keys.run], undefined);
+    assert.equal(privateContext.privateData[keys.closeTabs], undefined);
+    assert.equal(privateContext.privateData[keys.report], undefined);
+    assert.equal(privateContext.privateData[keys.finalized], undefined);
+    assert.equal(privateContext.privateData[keys.browserSession], undefined);
 });
 
 test("a new private worker preserves reports without restoring a private queue", async () => {
@@ -172,14 +171,14 @@ test("a new private worker preserves reports without restoring a private queue",
     });
 
     // A fresh worker keeps history. Report routes verify the current owner.
-    const reopenedWorker = createContext({ incognito: true, local, session });
+    const reopenedWorker = createContext({ incognito: true, local, session, privateData: previousWorker.privateData });
     const stale = await reopenedWorker.api.readWorkingStorageValues(Object.values(keys));
 
     assert.equal(stale[keys.report][0].id, "stale-private-report");
     assert.equal(stale[keys.finalized][0], "stale-private-finalized");
     for (const key of [keys.run, keys.closeTabs, keys.browserSession]) {
         assert.equal(stale[key], undefined);
-        assert.equal(session[privatePrefix + key], undefined);
+        assert.equal(reopenedWorker.privateData[key], undefined);
     }
     assert.equal(local[keys.run].runId, "normal-run");
     assert.equal(local[keys.report][0].id, "normal-report");
@@ -215,13 +214,13 @@ test("report history, finalized IDs, and lesson queues remain separate by mode",
 
 test("missing or failing private session storage refuses access without local fallback", async () => {
     const local = { [keys.run]: { runId: "must-not-read-or-write" } };
-    const missing = createContext({ incognito: true, local, session: null });
+    const missing = createContext({ incognito: true, local, privateData: null });
     const failSetBacking = {};
     const failing = createContext({
         incognito: true,
         local,
-        session: failSetBacking,
-        sessionOptions: { failSet: true }
+        privateData: failSetBacking,
+        privateOptions: { failSet: true }
     });
     const expectedCode = error => error?.code === "PRIVATE_STORAGE_UNAVAILABLE";
 
@@ -230,4 +229,30 @@ test("missing or failing private session storage refuses access without local fa
     await assert.rejects(failing.api.writeWorkingStorageValues({ [keys.run]: { runId: "unsafe" } }), expectedCode);
     assert.equal(local[keys.run].runId, "must-not-read-or-write");
     assert.deepEqual(failSetBacking, {});
+});
+
+test("parallel private initialization and writes preserve settings until the off-the-record partition closes", async () => {
+    const local = {};
+    const session = {};
+    const normal = createContext({ local, session });
+    const first = createContext({ incognito: true, local, session });
+    await Promise.all([
+        normal.api.writeWorkingStorageValues({ [keys.report]: [{ id: "ordinary" }] }),
+        first.api.writeWorkingStorageValues({ [keys.report]: [{ id: "private" }] }),
+        first.api.writeWorkingStorageValues({ settings: { themeMode: "light" } })
+    ]);
+
+    // Windows of the same off-the-record profile share the partition.
+    const reawakened = createContext({ incognito: true, local, session, privateData: first.privateData });
+    const [reports, settings] = await Promise.all([
+        reawakened.api.readWorkingStorageValues(keys.report),
+        reawakened.api.readWorkingStorageValues("settings")
+    ]);
+    assert.equal(reports[keys.report][0].id, "private");
+    assert.equal(settings.settings.themeMode, "light");
+
+    // A new off-the-record profile has an empty partition even with the same normal backing.
+    const newSession = createContext({ incognito: true, local, session });
+    assert.equal(Object.keys(await newSession.api.readWorkingStorageValues([keys.report, "settings"])).length, 0);
+    assert.equal((await normal.api.readWorkingStorageValues(keys.report))[keys.report][0].id, "ordinary");
 });

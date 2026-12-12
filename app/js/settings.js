@@ -38,7 +38,18 @@
     }
 
     async function read() {
-        const { settings } = await chrome.storage.local.get("settings");
+        let settings;
+        if (chrome.extension?.inIncognitoContext === true) {
+            if (globalThis.MeshPrivateStorage) {
+                ({ settings } = await globalThis.MeshPrivateStorage.get("settings"));
+            } else {
+                const result = await chrome.runtime.sendMessage({ action: "private_settings:read" });
+                if (!result?.ok) throw new Error("Private settings unavailable");
+                settings = result.settings;
+            }
+        } else {
+            ({ settings } = await chrome.storage.local.get("settings"));
+        }
         return normalize(settings);
     }
 
@@ -50,8 +61,10 @@
         if (!Object.keys(patch).length) return Promise.resolve();
 
         return navigator.locks.request("meshassistant-settings", async () => {
-            const { settings } = await chrome.storage.local.get("settings");
-            await chrome.storage.local.set({ settings: { ...record(settings), ...patch } });
+            const area = chrome.extension?.inIncognitoContext === true
+                ? globalThis.MeshPrivateStorage : chrome.storage.local;
+            const { settings } = await area.get("settings");
+            await area.set({ settings: { ...record(settings), ...patch } });
         });
     }
 

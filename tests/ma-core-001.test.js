@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(join(__dirname, "../app/js/settings.js"), "utf8");
 
-function harness(initial) {
+function harness(initial, { incognito = false } = {}) {
     let data = initial;
     let tail = Promise.resolve();
     const storage = {
@@ -24,8 +24,22 @@ function harness(initial) {
             return next;
         }
     };
-    function open() {
-        return vm.runInNewContext(`${source}\nMeshSettings`, { chrome: { storage: { local: storage } }, navigator: { locks } });
+    function open({ content = false } = {}) {
+        const chrome = incognito
+            ? {
+                extension: { inIncognitoContext: true },
+                runtime: {
+                    async sendMessage({ action }) {
+                        assert.equal(action, "private_settings:read");
+                        return { ok: true, settings: structuredClone(data) };
+                    }
+                },
+                storage: { get local() { assert.fail("Private settings must never access storage.local"); } }
+            }
+            : { storage: { local: storage } };
+        return vm.runInNewContext(`${source}\nMeshSettings`, {
+            chrome, navigator: { locks }, MeshPrivateStorage: incognito && !content ? storage : undefined
+        });
     }
     return { open, data: () => data };
 }
@@ -67,4 +81,21 @@ test("explicit panel reset resets panel keys and preserves unrelated preferences
     assert.equal(h.data().lowThreshold, 2.5);
     assert.equal(h.data().autoOpenJournalPanel, false);
     assert.equal(h.data().extra, 7);
+});
+
+test("private settings are shared by independent panels and read by the journal through the worker", async () => {
+    const h = harness({}, { incognito: true });
+    const a = h.open();
+    const b = h.open();
+    const defaults = await a.read();
+    await Promise.all([
+        a.updatePanel({ ...defaults, themeMode: "light" }, defaults),
+        b.updatePanel({ ...defaults, lowThreshold: 2.1 }, defaults)
+    ]);
+    const reopened = await h.open().read();
+    assert.equal(reopened.themeMode, "light");
+    assert.equal(reopened.lowThreshold, 2.1);
+    const journal = await h.open({ content: true }).read();
+    assert.equal(journal.themeMode, "light");
+    assert.equal(journal.lowThreshold, 2.1);
 });

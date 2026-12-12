@@ -590,8 +590,7 @@ async function loadReportHistory() {
 }
 
 async function init() {
-    const { settings } = await chrome.storage.local.get("settings");
-    const { themeMode } = globalThis.MeshSettings.normalize(settings);
+    const { themeMode } = await globalThis.MeshSettings.read().catch(() => globalThis.MeshSettings.defaults);
     document.documentElement.setAttribute("data-theme", themeMode);
 
     loadReportHistory();
