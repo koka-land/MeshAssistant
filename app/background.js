@@ -106,7 +106,7 @@ function resolveWorkingStorageTarget(key, operation) {
     return { area, key };
 }
 
-async function readWorkingStorageValues(keys) {
+async function readWorkingStorageValues(keys, privateWindowId) {
     await ensurePrivateWorkingStorageContext();
     const result = {};
     const groups = new Map();
@@ -120,7 +120,9 @@ async function readWorkingStorageValues(keys) {
     try {
         for (const [area, entries] of groups) {
             const storageKeys = entries.map(entry => entry.storageKey);
-            const values = await area.get(storageKeys.length === 1 ? storageKeys[0] : storageKeys);
+            const selector = storageKeys.length === 1 ? storageKeys[0] : storageKeys;
+            const values = isIncognitoStorageContext()
+                ? await area.get(selector, privateWindowId) : await area.get(selector);
             for (const entry of entries) {
                 if (Object.prototype.hasOwnProperty.call(values || {}, entry.storageKey)) {
                     result[entry.logicalKey] = values[entry.storageKey];
@@ -134,7 +136,7 @@ async function readWorkingStorageValues(keys) {
     return result;
 }
 
-async function writeWorkingStorageValues(values) {
+async function writeWorkingStorageValues(values, privateWindowId) {
     await ensurePrivateWorkingStorageContext();
     const groups = new Map();
     for (const [logicalKey, value] of Object.entries(values || {})) {
@@ -145,7 +147,10 @@ async function writeWorkingStorageValues(values) {
     }
 
     try {
-        for (const [area, entries] of groups) await area.set(entries);
+        for (const [area, entries] of groups) {
+            if (isIncognitoStorageContext()) await area.set(entries, privateWindowId);
+            else await area.set(entries);
+        }
     } catch (error) {
         if (isIncognitoStorageContext()) throw privateStorageUnavailableError(error);
         throw error;
@@ -1328,6 +1333,9 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
     const queue = Array.isArray(normalizedState.queue) ? normalizedState.queue : [];
     const runId = normalizedState.runId || null;
     const incomingRevision = Number(normalizedState.revision) || 0;
+    const privateWindowId = lessonRunRoute && lessonRunRoute.source === normalizedState.owner?.tabId
+        ? lessonRunRoute.current.windowId : normalizedState.owner?.windowId;
+    if (isIncognitoStorageContext() && !Number.isInteger(privateWindowId)) throw privateStorageUnavailableError();
 
     const lessons = queue.map(mapQueueLessonToReportItem);
     const summaryStats = computeLessonsSummaryStats(lessons, stopped);
@@ -1348,7 +1356,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
     };
 
     return withReportHistoryLock(async () => {
-        const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
+        const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY, privateWindowId);
         const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
 
         if (runId) {
@@ -1363,7 +1371,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
                 history[existingIdx] = updated;
                 await writeWorkingStorageValues(await prepareReportHistoryWrite(
                     history, updated.finalized ? [runId] : []
-                ));
+                ), privateWindowId);
                 broadcastReportsUpdated();
                 return updated.id;
             }
@@ -1378,7 +1386,7 @@ async function saveLessonsReport(state, { stopped = false, finalized = true } = 
         history.unshift(report);
         await writeWorkingStorageValues(await prepareReportHistoryWrite(
             history, report.finalized && runId ? [runId] : []
-        ));
+        ), privateWindowId);
         broadcastReportsUpdated();
         return report.id;
     });
@@ -2991,8 +2999,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
                 const context = await readReportsContext(action, msg, sender);
                 const owner = reportOwner(context.owner);
+                const privateWindowId = context.owner.windowId;
                 const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext(context.owner);
-                const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
+                const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY, privateWindowId);
                 const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
                 if (action === "reports:list") {
                     const reports = history.filter(r => ownsReport(r, owner)).slice(0, REPORT_HISTORY_LIMIT).map(publicReport);
@@ -3043,7 +3052,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         const entry = { id: generateReportId(), owner, assistantId, assistant: "Без ДЗ", createdAt: new Date().toISOString(), homework };
                         history.unshift(entry);
                         await assertReportsContext(context);
-                        await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                        await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history }, privateWindowId);
                         broadcastReportsUpdated();
                         await assertReportsContext(context);
                         sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
@@ -3120,7 +3129,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     };
                     history.unshift(entry);
                     await assertReportsContext(context);
-                    await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history });
+                    await writeWorkingStorageValues({ [REPORT_HISTORY_STORAGE_KEY]: history }, privateWindowId);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true, id: entry.id, report: publicReport(entry) });
@@ -3144,7 +3153,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                         history.filter(r => r !== target), target.runId && target.finalized === true ? [target.runId] : []
                     );
                     await assertReportsContext(context);
-                    await writeWorkingStorageValues(update);
+                    await writeWorkingStorageValues(update, privateWindowId);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true, deletedId: targetId });
@@ -3161,7 +3170,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     }
                     const update = await prepareReportHistoryWrite(retained, finalizedRunIds);
                     await assertReportsContext(context);
-                    await writeWorkingStorageValues(update);
+                    await writeWorkingStorageValues(update, privateWindowId);
                     broadcastReportsUpdated();
                     await assertReportsContext(context);
                     sendResponse?.({ ok: true });

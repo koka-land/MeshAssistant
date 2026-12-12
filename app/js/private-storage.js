@@ -25,20 +25,21 @@
         return opening;
     }
 
-    async function transaction(apply) {
+    async function transaction(apply, windowId) {
         if (!isPrivate()) throw new Error("Private storage requires split incognito");
         return navigator.locks.request("meshassistant-private-storage", async () => {
             const windows = await chrome.windows.getAll({ windowTypes: ["normal", "popup"] });
             const live = windows.filter(window => window.incognito === true && Number.isInteger(window.id))
                 .map(window => window.id);
+            const authorized = live.length > 0 && (windowId === undefined || live.includes(windowId));
             const db = await open();
             return new Promise((resolve, reject) => {
                 let result;
                 const tx = db.transaction("work", "readwrite");
                 tx.onabort = () => reject(tx.error || new Error("Private storage transaction aborted"));
                 tx.oncomplete = () => {
-                    if (live.length || !apply) resolve(result);
-                    else reject(new Error("No live private window"));
+                    if (authorized || !apply) resolve(result);
+                    else reject(new Error("No matching live private window"));
                 };
                 const store = tx.objectStore("work");
                 const previous = store.get(windowIdsKey);
@@ -49,7 +50,7 @@
                         if (!previous.result?.some(id => live.includes(id))) store.clear();
                         if (live.length) {
                             store.put(live, windowIdsKey);
-                            result = apply?.(store);
+                            if (authorized) result = apply?.(store);
                         }
                     } catch (error) {
                         tx.abort();
@@ -68,7 +69,7 @@
 
     const list = keys => Array.isArray(keys) ? keys : [keys];
     globalThis.MeshPrivateStorage = Object.freeze({
-        get: keys => transaction(store => {
+        get: (keys, windowId) => transaction(store => {
             const values = {};
             for (const key of list(keys)) {
                 const request = store.get(key);
@@ -77,10 +78,10 @@
                 };
             }
             return values;
-        }),
-        set: values => transaction(store => {
+        }, windowId),
+        set: (values, windowId) => transaction(store => {
             for (const [key, value] of Object.entries(values)) store.put(value, key);
-        }),
+        }, windowId),
         remove: keys => transaction(store => {
             for (const key of list(keys)) store.delete(key);
         })

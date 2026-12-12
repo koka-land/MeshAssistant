@@ -93,5 +93,8 @@ test("overlapping windows and concurrent init retain history, but a reused parti
     ]);
     assert.deepEqual(Object.keys(history), []);
     assert.deepEqual((await reopened.storage.get("reportHistory")).reportHistory, ["new session"]);
+    await assert.rejects(resumed.storage.set({ reportHistory: ["late old write"] }, 2), /matching live private window/);
+    await assert.rejects(resumed.storage.get("reportHistory", 2), /matching live private window/);
+    assert.deepEqual((await reopened.storage.get("reportHistory", 3)).reportHistory, ["new session"]);
     await assert.rejects(browser.openContext(false).storage.get("reportHistory"), /split incognito/);
 });
