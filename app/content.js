@@ -334,6 +334,10 @@
         }
 
         if (action === "start") {
+            if (chrome.extension?.inIncognitoContext === true) {
+                sendResponse?.({ ok: false, code: "PRIVATE_WRITE_UNAVAILABLE" });
+                return false;
+            }
             runRobot(data.assistantId || "skills", {
                 forceRecalc: data.forceRecalc,
                 processAll: data.processAll,

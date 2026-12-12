@@ -701,6 +701,11 @@ function invalidateSkillsClasses() {
 
 function updateSkillsStartButtonState() {
     if (!startBtn || isTaskRunning) return;
+    if (chrome.extension?.inIncognitoContext === true) {
+        startBtn.disabled = true;
+        startBtn.title = "Запись умений в режиме инкогнито недоступна";
+        return;
+    }
     const allChecked = Boolean(processAllCheckbox?.checked);
     const hasSelection = allChecked ? skillsClassesList.length > 0 : selectedSkillsClassNames.size > 0;
     startBtn.disabled = skillsClassesLoading || !skillsProfileContext || !hasSelection;
@@ -1268,7 +1273,7 @@ const ROLE_CONFIG = {
             { id: "lessons", label: "Запуск уроков", modalTitle: "Запуск уроков" },
             { id: "metrics", label: "Показатели эффективности", modalTitle: "Показатели эффективности" },
             { id: "no-homework", label: "Без ДЗ", modalTitle: "Без ДЗ" }
-        ]
+        ].filter(tool => tool.id !== "metrics" || chrome.extension?.inIncognitoContext !== true)
     },
     homeroom: {
         title: "Классный руководитель",

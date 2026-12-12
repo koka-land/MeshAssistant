@@ -15,6 +15,7 @@ const calls=[];
 let response={ok:true,data:[]},onRead=null;
 const env=vm.createContext({
     MOS_SCHOOL_ORIGIN:"https://school.mos.ru",MOS_LIB_ORIGIN:"https://uchebnik.mos.ru",URL,
+    isSplitPrivateContext: () => false,
     chrome:{cookies:{get:({name},cb)=>cb({value:cookies[name]||""})}},
     fetch:async(url,options)=>{
         calls.push({url,options});

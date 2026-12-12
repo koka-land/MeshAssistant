@@ -1,6 +1,7 @@
 (() => {
     if (window.MeshMetricsUI) return;
 
+    const privateContext = globalThis.chrome?.extension?.inIncognitoContext === true;
     let isInitialized = false;
     let isOnMesh = false;
     let isOpen = false;
@@ -269,7 +270,7 @@
         const prevOnMesh = isOnMesh;
         const prevCount = activeAssistantsCount;
 
-        isOnMesh = typeof isMesh === "boolean" ? isMesh : isMeshUrl(url);
+        isOnMesh = !privateContext && (typeof isMesh === "boolean" ? isMesh : isMeshUrl(url));
         if (typeof assistantsCount === "number" && assistantsCount > 0) {
             activeAssistantsCount = assistantsCount;
         }
@@ -291,6 +292,10 @@
     }
 
     function initMetricsUI({ onRefreshRequest } = {}) {
+        if (privateContext) {
+            applyAccordionState();
+            return;
+        }
         refreshCallback = onRefreshRequest || null;
 
         if (isInitialized) {

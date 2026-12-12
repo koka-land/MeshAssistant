@@ -147,6 +147,12 @@ test("normal split retains store membership and explicit cookie checks", async (
     await assert.rejects(missing.context(), code("PROFILE_CONTEXT_MISSING"));
 });
 
+test("normal split refuses conflicting cookie store membership", async () => {
+    const h = harness({ incognito: false, stores: [{ id: "0", tabIds: [11] }, { id: "1", tabIds: [11] }] });
+    await assert.rejects(h.context(), code("PROFILE_CONTEXT_MISSING"));
+    assert.ok(!h.calls.some(call => call.storeId !== undefined || call.type === "fetch"));
+});
+
 test("spanning mode cannot use the private split exception", async () => {
     const h = harness({ split: false });
     await assert.rejects(h.context(), code("PROFILE_CONTEXT_MISSING"));

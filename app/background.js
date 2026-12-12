@@ -63,6 +63,10 @@ function tabMatchesWorkerMode(tab) {
     return typeof mode === "boolean" && tab?.incognito === mode;
 }
 
+function cookieStoresForTab(stores, tabId) {
+    return stores?.filter(store => store.tabIds?.includes(tabId)) || [];
+}
+
 function privateStorageUnavailableError(cause) {
     const error = new Error("Private working storage is unavailable");
     error.code = "PRIVATE_STORAGE_UNAVAILABLE";
@@ -1829,7 +1833,7 @@ async function readLessonTabContext(tab) {
     if (privateContext) await assertPrivateLessonTab(tab);
 
     const stores = await chrome.cookies?.getAllCookieStores?.();
-    const memberships = stores?.filter(item => item.tabIds.includes(tab.id)) || [];
+    const memberships = cookieStoresForTab(stores, tab.id);
     const defaultToken = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token");
     let storeId;
     if (privateContext) {
@@ -1842,7 +1846,7 @@ async function readLessonTabContext(tab) {
         }
     } else {
         const store = memberships[0];
-        if (!store?.id || defaultToken?.storeId !== store.id) {
+        if (!store?.id || defaultToken?.storeId !== store.id || (isSplitSessionMode() && memberships.length !== 1)) {
             throw smartPickReadError("PROFILE_CONTEXT_MISSING");
         }
         storeId = store.id;
@@ -2660,7 +2664,7 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled?.addListener) {
         chrome.tabs.query({ url: ["https://school.mos.ru/*"] }, (tabs) => {
             if (chrome.runtime.lastError || !Array.isArray(tabs)) return;
             for (const tab of tabs) {
-                if (tab?.id) {
+                if (tab?.id && tabMatchesWorkerMode(tab)) {
                     injectContentScripts(tab.id).then(injected => {
                         if (injected && chrome.tabs.sendMessage) {
                             return sendMessageToTabOnce(tab.id, { action: "school_rules_context_changed" });
@@ -2697,8 +2701,7 @@ async function readNavigationScope(windowId) {
         return { windowId, stores, storeId: null, ambiguous: false, split, mode, windowVerified };
     }
     const sessionOf = tabs => {
-        const ids = new Set(tabs
-            .map(tab => stores.find(store => Array.isArray(store?.tabIds) && store.tabIds.includes(tab.id))?.id)
+        const ids = new Set(tabs.flatMap(tab => cookieStoresForTab(stores, tab.id).map(store => store.id))
             .filter(Boolean));
         // A window belongs to one session. Several cookie stores in it are not a choice to make here.
         return { storeId: ids.size === 1 ? ids.values().next().value : null, ambiguous: ids.size > 1 };
@@ -2714,8 +2717,12 @@ function splitSessionTabs(scope, tabs) {
     const candidates = scope.split ? tabs.filter(tab => tab.incognito === scope.mode) : tabs;
     const inWindow = candidates.filter(tab => tab.windowId === scope.windowId);
     if (scope.ambiguous) return { inWindow, others: [] };
-    const sessionTabIds = new Set(scope.stores.find(store => store.id === scope.storeId)?.tabIds || []);
-    return { inWindow, others: candidates.filter(tab => tab.windowId !== scope.windowId && sessionTabIds.has(tab.id)) };
+    const others = candidates.filter(tab => {
+        if (tab.windowId === scope.windowId || scope.storeId === null) return false;
+        const memberships = cookieStoresForTab(scope.stores, tab.id);
+        return memberships.length === 1 && memberships[0].id === scope.storeId;
+    });
+    return { inWindow, others };
 }
 
 async function findSchoolMosTab(preferredWindowId = null, { requireWindow = false } = {}) {
@@ -2854,6 +2861,7 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (!tabMatchesWorkerMode(tab)) return;
     const nextUrl = changeInfo.url || tab?.url || "";
     const prevUrl = lastTabUrlMap.get(tabId);
     if (changeInfo.status === "loading" && /^https:\/\/school\.mos\.ru(?:\/|$)/.test(nextUrl) &&
@@ -3720,9 +3728,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const homeworkApply = payload.action === "apply_no_homework";
             const homeworkStop = payload.action === "stop_no_homework";
             const homeworkRead = payload.action === "preview_no_homework" || homeworkApply || homeworkStop;
-            // NSC-001B3: duplicate-write protection is not yet verified in private sessions.
-            if (homeworkApply && (isIncognitoStorageContext() || sender?.tab?.incognito === true)) {
-                throw smartPickReadError("PRIVATE_WRITE_UNAVAILABLE");
+            // Block operations with unverified private writes and the shared metrics cache.
+            const privateBlockCode = startSkills || homeworkApply ? "PRIVATE_WRITE_UNAVAILABLE"
+                : payload.action === "sync_teacher_metrics" ? "PRIVATE_METRICS_UNAVAILABLE" : null;
+            if (privateBlockCode && (isIncognitoStorageContext() || sender?.tab?.incognito === true)) {
+                throw smartPickReadError(privateBlockCode);
             }
             if (homeworkStop && (sender?.tab || sender?.url !== chrome.runtime.getURL("sidepanel.html") ||
                 typeof payload.readId !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.readId))) throw smartPickReadError("UNAUTHORIZED_SENDER");
@@ -3745,8 +3755,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 return;
             }
             // Also cover a spanning worker routing a request toward a private tab.
-            if (homeworkApply && tab.incognito === true) {
-                throw smartPickReadError("PRIVATE_WRITE_UNAVAILABLE");
+            if (privateBlockCode && tab.incognito === true) {
+                throw smartPickReadError(privateBlockCode);
             }
             const tabUrl = tab.url || "";
 

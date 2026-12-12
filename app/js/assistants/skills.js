@@ -417,8 +417,14 @@
 
     async function processClassAPI(
         forceRecalc, currentClassName, settings, _schoolRules = null, explicitGroupId = null,
-        context = captureApiContext(), { groupSubjects = [], studentRefs = new Map(), recalculation = null } = {}
+        context, { groupSubjects = [], studentRefs = new Map(), recalculation = null } = {}
     ) {
+        if (globalThis.chrome?.extension?.inIncognitoContext === true) {
+            throw Object.assign(new Error("Запись умений в режиме инкогнито недоступна."), {
+                code: "PRIVATE_WRITE_UNAVAILABLE"
+            });
+        }
+        if (context === undefined) context = captureApiContext();
         const assertContext = () => assertApiContext(context);
         assertContext();
         const items = [];

@@ -119,6 +119,7 @@
     }
 
     async function getTeacherMetrics() {
+        if (chrome.extension?.inIncognitoContext === true) return null;
         try {
             if (!chrome?.storage?.local) return null;
             const data = await chrome.storage.local.get(STORAGE_KEY);
@@ -158,6 +159,7 @@
     }
 
     async function syncTeacherMetrics(force = false) {
+        if (chrome.extension?.inIncognitoContext === true) return null;
         const existing = await getTeacherMetrics();
         const profileId = resolveProfileId();
 

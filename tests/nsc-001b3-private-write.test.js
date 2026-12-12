@@ -1,4 +1,4 @@
-/** NSC-001B3: no-homework private write gate. Synthetic, no live MES requests. */
+/** NSC-001B3: private operation gates. Synthetic, no live MES requests. */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -22,6 +22,7 @@ function worker({ incognito = false, targetPrivate = incognito } = {}) {
         extension: { inIncognitoContext: incognito },
         runtime: {
             id: "synthetic",
+            getManifest: () => ({ incognito: incognito ? "split" : "spanning" }),
             getURL: f => "chrome-extension://synthetic/" + f,
             onMessage: { addListener(fn) { handler = fn; } },
             onInstalled: event, onStartup: event,
@@ -48,15 +49,13 @@ function worker({ incognito = false, targetPrivate = incognito } = {}) {
     });
     env.importScripts = name => load(env, name);
     load(env, "background.js");
-    return {
-        calls,
-        apply(confirmed = true) {
-            return new Promise(resolve => handler({
-                target: "content", windowId: 7,
-                payload: { action: "apply_no_homework", confirmed, scope: "all" }
-            }, { url: chrome.runtime.getURL("sidepanel.html") }, resolve));
-        }
-    };
+    function request(action, confirmed = true) {
+        return new Promise(resolve => handler({
+            target: "content", windowId: 7,
+            payload: { action, confirmed, scope: "all" }
+        }, { url: chrome.runtime.getURL("sidepanel.html") }, resolve));
+    }
+    return { calls, request, apply: confirmed => request("apply_no_homework", confirmed) };
 }
 
 function content(incognito) {
@@ -74,9 +73,10 @@ function content(incognito) {
         runtime: { id: "synthetic", onMessage: { addListener(fn) { handler = fn; } } }
     };
     const env = vm.createContext({ window, chrome, console });
+    load(env, "js/assistants/skills.js");
     load(env, "content.js");
     return {
-        calls,
+        calls, skills: window.MeshAssistants.skills,
         send(action, confirmed = true) {
             let result;
             handler({ action, confirmed, scope: "all" }, { id: chrome.runtime.id }, reply => { result = reply; });
@@ -127,5 +127,25 @@ test("normal content apply retains confirmation and busy checks", () => {
     const h = content(false);
     assert.equal(h.send("apply_no_homework", false).code, "CONFIRMATION_REQUIRED");
     assert.equal(h.send("apply_no_homework", true).code, "BUSY");
+    assert.deepEqual(h.calls, []);
+});
+
+test("worker refuses private skills writes and metrics refresh before authorization or forwarding", async () => {
+    for (const [action, code] of [["start", "PRIVATE_WRITE_UNAVAILABLE"], ["sync_teacher_metrics", "PRIVATE_METRICS_UNAVAILABLE"]]) {
+        const privateWorker = worker({ incognito: true });
+        assert.equal((await privateWorker.request(action)).code, code);
+        assert.deepEqual(privateWorker.calls, []);
+
+        const spanningWorker = worker({ targetPrivate: true });
+        assert.equal((await spanningWorker.request(action)).code, code);
+        assert.ok(spanningWorker.calls.includes("query"));
+        assert.ok(!spanningWorker.calls.some(call => ["cookie", "fetch", "dispatch"].includes(call)));
+    }
+});
+
+test("private skills are blocked at the content message and processing entry points", async () => {
+    const h = content(true);
+    assert.equal(h.send("start").code, "PRIVATE_WRITE_UNAVAILABLE");
+    await assert.rejects(h.skills.processAPI(true, "Synthetic class", {}, null, 11), { code: "PRIVATE_WRITE_UNAVAILABLE" });
     assert.deepEqual(h.calls, []);
 });

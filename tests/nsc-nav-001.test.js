@@ -15,33 +15,40 @@ const tab = (id, windowId, incognito, url, active = true) =>
 function load(tabs, stores, { split = false, incognito = false } = {}) {
     const calls = [];
     const handlers = [];
+    let installed, updated;
     const event = () => ({ addListener() {} });
-    const query = async (filter = {}) => tabs.filter(t => {
-        if (filter.windowId !== undefined && t.windowId !== filter.windowId) return false;
-        if (filter.active !== undefined && t.active !== filter.active) return false;
-        if (filter.url !== undefined) {
-            const patterns = Array.isArray(filter.url) ? filter.url : [filter.url];
-            if (!patterns.some(p => p.endsWith('*') ? t.url.startsWith(p.slice(0, -1)) : t.url === p)) return false;
-        }
-        return true;
-    });
+    const query = async (filter = {}, callback) => {
+        const matching = tabs.filter(t => {
+            if (filter.windowId !== undefined && t.windowId !== filter.windowId) return false;
+            if (filter.active !== undefined && t.active !== filter.active) return false;
+            if (filter.url !== undefined) {
+                const patterns = Array.isArray(filter.url) ? filter.url : [filter.url];
+                if (!patterns.some(p => p.endsWith('*') ? t.url.startsWith(p.slice(0, -1)) : t.url === p)) return false;
+            }
+            return true;
+        });
+        callback?.(matching);
+        return matching;
+    };
     const chrome = {
         extension: { inIncognitoContext: incognito },
         runtime: {
             getManifest: () => ({ incognito: split ? "split" : "spanning" }),
             onMessage: { addListener: fn => handlers.push(fn) },
-            onInstalled: event(), onStartup: event(),
+            onInstalled: { addListener(fn) { installed = fn; } }, onStartup: event(),
             getURL: file => `chrome-extension://synthetic/${file}`,
             sendMessage: async () => ({ ok: true })
         },
         storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+        scripting: { executeScript: async ({ target }) => { calls.push(['inject', target.tabId]); } },
         alarms: { create() {}, clear() {}, onAlarm: event() },
         tabs: {
             query,
             get: async id => tabs.find(t => t.id === id),
             update: async (id, props) => { calls.push(['update', id, { ...props }]); },
             create: async props => { calls.push(['create', { ...props }]); },
-            onActivated: event(), onUpdated: event(), onRemoved: event(),
+            sendMessage(id, message, reply) { calls.push(['send', id, message.action]); reply({ ok: true }); },
+            onActivated: event(), onUpdated: { addListener(fn) { updated = fn; } }, onRemoved: event(),
             onDetached: event(), onAttached: event()
         },
         windows: {
@@ -65,6 +72,7 @@ function load(tabs, stores, { split = false, incognito = false } = {}) {
         { filename: 'background.js' });
     return {
         calls, sandbox,
+        installed, updated,
         send(message, sender) {
             return new Promise(resolve => handlers[0](message, sender, resolve));
         },
@@ -168,6 +176,29 @@ test('split worker refuses an ambiguous source store even for own-window navigat
     await h.open(1);
     assert.equal(await h.sandbox.findSchoolMosTab(1), null);
     assert.deepEqual(h.calls, []);
+});
+
+test('split worker refuses two store memberships for the same source tab', async () => {
+    const h = load([tab(11, 1, false, JOURNAL)], stores([11], [11]), { split: true });
+    await h.open(1);
+    assert.equal(await h.sandbox.findSchoolMosTab(1), null);
+    assert.deepEqual(h.calls, []);
+});
+
+test('split worker does not reuse an ambiguous same-mode tab from another window', async () => {
+    const h = load([tab(11, 1, false, other), tab(21, 2, false, JOURNAL)], stores([11, 21], [21]), { split: true });
+    await h.open(1);
+    assert.deepEqual(h.calls, [['create', { url: JOURNAL, active: true, windowId: 1 }]]);
+});
+
+test('split install and navigation events do not dispatch content to a foreign-mode tab', async () => {
+    const tabs = [tab(11, 1, true, JOURNAL), tab(21, 2, false, JOURNAL)];
+    const h = load(tabs, stores([11], [21]), { split: true, incognito: true });
+    h.installed();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(h.calls, [['inject', 11], ['send', 11, 'school_rules_context_changed']]);
+    h.updated(21, { url: JOURNAL }, tabs[1]);
+    assert.equal(h.calls.length, 2);
 });
 
 test('split worker refuses foreign sender mode or a contradictory sender window', async () => {

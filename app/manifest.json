@@ -3,6 +3,7 @@
   "name": "МЭШ Ассистент",
   "version": "2.6.3",
   "version_name": "2.6.3 (Stability Update)",
+  "incognito": "split",
   "description": "Автоматизация работы с электронным журналом МЭШ",
   "permissions": [
     "sidePanel",

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { test } = require("node:test");
 
 const app = path.resolve(__dirname, "..", "app");
 const load = (env, name) => vm.runInContext(
@@ -198,8 +199,7 @@ function createHarness() {
                 const endpoint = new URL(url);
                 assert.equal(endpoint.hostname, "school.mos.ru");
                 if (endpoint.pathname.endsWith("/sessions")) {
-                    // A distinct teacher ID exercises the separation of the two contracts.
-                    return ok({ profiles: [{ id: io.contentTeacherId ?? 701, type: "teacher" }] });
+                    return ok({ profiles: [{ id: io.contentTeacherId ?? Number(io.profile), type: "teacher" }] });
                 }
                 return respond(endpoint, options);
             }
@@ -231,6 +231,10 @@ function createHarness() {
             },
             chrome: { runtime: { onMessage: { addListener(fn) { deliverToPanel = fn; } } } },
             currentWindowId: 7,
+            schoolRulesRequest: 0,
+            requestTeacherSession() {}, refreshSchoolRulesUI() {}, invalidateSkillsClasses() {},
+            reportsRequest: 0, reportsViewProfile: null,
+            renderReportsGrid() {}, resetClearReportsArm() {}, refreshLastReportLink() {},
             Date: Clock, console, setInterval(fn) { tick = fn; return 1; }
         });
         load(env, "js/subject-context.js");
@@ -789,12 +793,13 @@ const tests = [
     }],
     ["Unverified programs in the schedule or message cannot enable alternative lookups", async () => {
         const h = createHarness();
+        h.io.contentTeacherId = 701;
         const lessons = h.attachContent(h.tabs[0], url => {
             assert.ok(url.pathname.endsWith("schedule_items"));
             return ok([{ ...row("Unconfirmed programs"), scripts_new: [], subject_program_ids: [301] }]);
         });
         const response = await lessons.prepareAndStartLessons({ allRemaining: true, autoAttach: true });
-        assert.equal(response.code, "PROFILE_CONTEXT_CHANGED");
+        assert.equal(response.code, "PROFILE_CONTEXT_MISSING");
         const forgedStatus = await h.send({ ...smartPick, payload: {
             ...smartPick.payload, programStatus: "known", subjectProgramIds: [301]
         } }, h.tabs[0]);
@@ -1147,12 +1152,4 @@ const tests = [
     }]
 ];
 
-(async () => {
-    for (const [name, run] of tests) {
-        await run();
-        console.log("PASS: " + name);
-    }
-})().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+for (const [name, run] of tests) test(name, { timeout: 5000 }, run);

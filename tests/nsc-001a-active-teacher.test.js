@@ -16,11 +16,12 @@ function ok(data) {
     return { ok: true, status: 200, json: async () => data };
 }
 
-function createSkills({ profileCookie = "901", session, onSession }) {
+function createSkills({ profileCookie = "901", session, onSession, incognito = false }) {
     const calls = [];
     const env = {
         document: { cookie: cookie(profileCookie) },
         window: {},
+        chrome: { extension: { inIncognitoContext: incognito } },
         URL,
         console: { log() {}, warn() {}, error() {} },
         setTimeout,
@@ -28,7 +29,7 @@ function createSkills({ profileCookie = "901", session, onSession }) {
     };
     env.fetch = async (url, options = {}) => {
         const endpoint = new URL(url);
-        calls.push({ pathname: endpoint.pathname, search: endpoint.searchParams, headers: options.headers || {} });
+        calls.push({ pathname: endpoint.pathname, search: endpoint.searchParams, headers: options.headers || {}, method: options.method });
         if (endpoint.pathname.endsWith("/acl/v1/sessions")) {
             onSession?.(env);
             return session();
@@ -109,6 +110,14 @@ test("skills resolves the teacher from the active profile and uses it for schedu
     const schedule = h.calls.find(call => call.pathname.endsWith("/schedule_items"));
     assert.equal(schedule.search.get("teacher_id"), "902");
     assert.equal(schedule.headers["profile-id"], "902");
+});
+
+test("private skills class selection still reads the session using POST", async () => {
+    const h = createSkills({ incognito: true, session: () => ok({ profiles: [teacher(901)] }) });
+    assert.equal((await h.skills.fetchTeacherClasses(apiContext(h))).length, 0);
+    assert.equal(h.calls[0].method, "POST");
+    assert.match(h.calls[0].pathname, /\/sessions$/);
+    assert.match(h.calls[1].pathname, /\/schedule_items$/);
 });
 
 test("skills refuses when the active profile is absent from sessions", async () => {
