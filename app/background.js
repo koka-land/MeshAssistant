@@ -1782,9 +1782,19 @@ async function tickLessonsRun({ allowBgTab = true } = {}) {
 
 // --- Smart Pick: каскад (КТП -> Библиотека МЭШ -> фолбэк по модулю КТП) ---
 
+function isSplitPrivateContext() {
+    return isSplitSessionMode() && isIncognitoStorageContext();
+}
+
 async function getSmartPickCookie(url, name, storeId) {
-    const cookie = await readLessonCookie(url, name, storeId);
-    if (storeId !== undefined && cookie?.storeId !== storeId) return "";
+    const privateContext = isSplitPrivateContext();
+    // In a split private worker the default store is its own cookie store.
+    // The expected store ID is used for validation, not explicit routing.
+    const cookie = await readLessonCookie(url, name, privateContext ? undefined : storeId);
+    if (storeId !== undefined && cookie?.storeId !== storeId) {
+        if (privateContext && cookie) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+        return "";
+    }
     try {
         return cookie?.value ? decodeURIComponent(cookie.value) : "";
     } catch {
@@ -1800,6 +1810,14 @@ function affectsLessonContext(cookie) {
         ["aupd_token", "profile_id", "aid", "subsystem_id", "aupd_current_role"].includes(cookie.name);
 }
 
+async function assertPrivateLessonTab(tab) {
+    const current = await getTabSafe(tab.id);
+    if (!current || !tabMatchesWorkerMode(current) ||
+        current.id !== tab.id || current.windowId !== tab.windowId || current.url !== tab.url) {
+        throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+    }
+}
+
 async function readLessonTabContext(tab) {
     if (!Number.isInteger(tab?.id) || !Number.isInteger(tab.windowId) ||
         !tabMatchesWorkerMode(tab) ||
@@ -1807,17 +1825,42 @@ async function readLessonTabContext(tab) {
         throw smartPickReadError("PROFILE_CONTEXT_MISSING");
     }
     const revision = lessonContextRevision;
+    const privateContext = isSplitPrivateContext();
+    if (privateContext) await assertPrivateLessonTab(tab);
+
     const stores = await chrome.cookies?.getAllCookieStores?.();
-    const store = stores?.find(item => item.tabIds.includes(tab.id));
+    const memberships = stores?.filter(item => item.tabIds.includes(tab.id)) || [];
     const defaultToken = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token");
-    if (!store?.id || defaultToken?.storeId !== store.id) {
-        throw smartPickReadError("PROFILE_CONTEXT_MISSING");
+    let storeId;
+    if (privateContext) {
+        // NSC-LAB-001: enumeration may omit the private store. The live tab's
+        // mode and the split worker's default cookie store are independent evidence.
+        storeId = defaultToken?.storeId;
+        if (!Array.isArray(stores) || typeof storeId !== "string" || !storeId ||
+            memberships.length > 1 || memberships.some(store => store.id !== storeId)) {
+            throw smartPickReadError("PROFILE_CONTEXT_MISSING");
+        }
+    } else {
+        const store = memberships[0];
+        if (!store?.id || defaultToken?.storeId !== store.id) {
+            throw smartPickReadError("PROFILE_CONTEXT_MISSING");
+        }
+        storeId = store.id;
     }
 
-    const headers = await getSmartPickSchoolHeaders(false, store.id);
+    const headers = await getSmartPickSchoolHeaders(false, storeId);
     const documentHeaders = tab.url === MOS_SCHOOL_ORIGIN || tab.url === MOS_SCHOOL_ORIGIN + "/"
-        ? headers : await getSmartPickSchoolHeaders(false, store.id, tab.url);
-    if (lessonContextRevision !== revision || Object.keys(headers).some(key => documentHeaders[key] !== headers[key]) ||
+        ? headers : await getSmartPickSchoolHeaders(false, storeId, tab.url);
+    if (privateContext) {
+        await assertPrivateLessonTab(tab);
+        const currentToken = await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token");
+        if (currentToken?.storeId !== storeId || currentToken?.value !== defaultToken.value) {
+            throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+        }
+    }
+    if (lessonContextRevision !== revision ||
+        Object.keys(privateContext ? { ...headers, ...documentHeaders } : headers)
+            .some(key => documentHeaders[key] !== headers[key]) ||
         !defaultToken.value ||
         headers.Authorization !== "Bearer " + decodeURIComponent(defaultToken.value)) {
         throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
@@ -1825,7 +1868,7 @@ async function readLessonTabContext(tab) {
     const profile = globalThis.MeshSubjectContext.normalizeProfileContext({
         profileId: headers["profile-id"], academicYearId: headers.aid
     });
-    const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId: store.id };
+    const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId };
     return { owner, headers, revision };
 }
 
@@ -1881,14 +1924,17 @@ async function resolveRunOwner(owner) {
     if (source?.windowId < 0 || (!source && Date.now() - detachedLessonTabs.get(owner.tabId) < 2000)) {
         throw smartPickReadError("RUN_ROUTE_IN_TRANSIT");
     }
+    if (source && !tabMatchesWorkerMode(source)) throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
     let tab = source;
     if (!source?.url?.startsWith(MOS_SCHOOL_ORIGIN + "/") && source?.url !== MOS_SCHOOL_ORIGIN) {
+        // Without a proven replacement tab, pause rather than rebind a private queue.
+        if (isSplitPrivateContext()) throw smartPickReadError("RUN_CONTEXT_UNAVAILABLE");
         const headers = await getSmartPickSchoolHeaders(false, owner.storeId);
         requireInitiatingProfile(owner, { profileId: headers["profile-id"], academicYearId: headers.aid });
         const stores = await chrome.cookies.getAllCookieStores();
         const store = stores.find(item => item.id === owner.storeId);
         const tabs = await chrome.tabs.query({ url: [MOS_SCHOOL_ORIGIN + "/*"] });
-        tab = tabs.find(candidate => store?.tabIds.includes(candidate.id));
+        tab = tabs.find(candidate => tabMatchesWorkerMode(candidate) && store?.tabIds.includes(candidate.id));
         if (!tab) throw smartPickReadError("RUN_CONTEXT_UNAVAILABLE");
     }
     const current = await readLessonTabContext(tab);
@@ -2730,13 +2776,18 @@ async function readPanelTeacherSession(windowId) {
     const scope = await readNavigationScope(windowId);
     if (!scope.windowVerified) return { state: "missing" };
     if (scope.ambiguous) return { state: "ambiguous" };
-    const token = scope.storeId === null ? null
-        : await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", scope.storeId);
-    if (!token?.value) return { state: "signed_out" };
+    if (!isSplitPrivateContext()) {
+        const token = scope.storeId === null ? null
+            : await readLessonCookie(MOS_SCHOOL_ORIGIN, "aupd_token", scope.storeId);
+        if (!token?.value) return { state: "signed_out" };
+    }
 
     const tab = await findSchoolMosTab(windowId, { requireWindow: true });
     try {
         const context = await readLessonTabContext(tab);
+        if (isSplitPrivateContext() && scope.storeId !== null && scope.storeId !== context.owner.storeId) {
+            throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
+        }
         await confirmTeacherSession(context);
         // UI readiness is tied to the selected authenticated tab, including after a tab switch.
         const selected = await findSchoolMosTab(windowId, { requireWindow: true });
