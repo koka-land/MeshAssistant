@@ -272,13 +272,14 @@ fontScaleSlider?.addEventListener("input", () => {
 });
 
 let currentWindowId = null;
+let journalWindowId = null;
 const currentWindowIdPromise = chrome.windows.getCurrent().then(win => {
     currentWindowId = win.id;
     return win.id;
 });
 
-async function sendMessageToBackground(payload) {
-    const windowId = currentWindowId ?? await currentWindowIdPromise;
+async function sendMessageToBackground(payload, targetWindowId = null) {
+    const windowId = targetWindowId ?? currentWindowId ?? await currentWindowIdPromise;
     return chrome.runtime.sendMessage({
         ...payload,
         windowId
@@ -304,7 +305,7 @@ const lessonsCard = window.MeshLessonsUI?.init({
         target: "content",
         payload
     }),
-    onSendRunCommand: sendMessageToBackground,
+    onSendRunCommand: payload => sendMessageToBackground(payload, journalWindowId),
     onDismiss: () => {
         clearStatusRemovalTimer("lessons");
         statusEntriesByAssistant.delete("lessons");
@@ -410,11 +411,12 @@ function isSchoolMosUrl(url = "") {
 let teacherSessionRequest = 0;
 let hasAuthorizedTeacherSession = false;
 
-function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null }) {
+function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, journalWindowId: confirmedWindowId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl);
     const lostWorkspace = currentIsClassJournal && !isSchoolMos;
     if (isSchoolMos) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
+    journalWindowId = isSchoolMos ? confirmedWindowId : null;
 
     const assistantsCount = isSchoolMos ? 3 : 0;
 
@@ -700,7 +702,6 @@ async function markSkillsClassCompleted(className, profile) {
 }
 
 function invalidateSkillsClasses() {
-    const refresh = skillsClassesLoaded || skillsClassesLoading;
     skillsClassesRequest += 1;
     skillsClassesList = [];
     selectedSkillsClassNames.clear();
@@ -709,8 +710,8 @@ function invalidateSkillsClasses() {
     skillsClassesLoaded = false;
     skillsClassesLoading = false;
     if (processAllCheckbox) processAllCheckbox.checked = false;
-    if (refresh) loadSkillsClasses(true);
-    else renderSkillsClassesGrid();
+    if (skillsClassesRefreshBtn) skillsClassesRefreshBtn.disabled = false;
+    renderSkillsClassesGrid();
 }
 
 function updateSkillsStartButtonState() {
@@ -1085,7 +1086,8 @@ function upsertAssistantStatus(assistantId, patch) {
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
     if (msg?.target === "no_homework_progress") {
-        if (currentWindowId !== null && sender?.tab?.windowId === currentWindowId &&
+        if (currentIsClassJournal && currentWindowId !== null &&
+            (sender?.tab?.windowId === currentWindowId || sender?.tab?.windowId === journalWindowId) &&
             isSchoolMosUrl(sender?.url || sender?.tab?.url || "")) {
             globalThis.MeshNoHomeworkUI?.handleProgress(msg);
         }
@@ -1095,7 +1097,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
     const incomingWindowId = msg.windowId ?? sender?.tab?.windowId;
     if (msg.assistantId === "lessons" && Number.isInteger(incomingWindowId) && currentWindowId === null) return;
-    if (incomingWindowId !== undefined && currentWindowId !== null && incomingWindowId !== currentWindowId) {
+    const fromJournalWindow = msg.assistantId && currentIsClassJournal && incomingWindowId === journalWindowId;
+    if (incomingWindowId !== undefined && currentWindowId !== null && incomingWindowId !== currentWindowId && !fromJournalWindow) {
         return;
     }
 
@@ -1106,7 +1109,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
             window.MeshJournalStatic?.renderSchoolMarkRulesToDom(null, schoolRulesElements);
         }
         refreshSchoolRulesUI();
-        if (msg.reason !== "tab_activated") globalThis.MeshNoHomeworkUI?.reset();
+        if (msg.reason === "authorization_changed") globalThis.MeshNoHomeworkUI?.reset();
         invalidateSkillsClasses();
         reportsRequest += 1;
         reportsViewProfile = null;

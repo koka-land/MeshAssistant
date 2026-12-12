@@ -41,15 +41,15 @@ function invoke(handler, message, sender = {}) {
     });
 }
 
-function createHarness() {
+function createHarness({ split = false, incognito = false, local = new Map(), session = new Map() } = {}) {
     const tabs = [
         { id: 11, windowId: 7, active: true, url: sourceUrl },
         { id: 12, windowId: 7, active: false, url: sourceUrl },
         { id: 21, windowId: 8, active: true, url: sourceUrl }
     ];
-    const tabStores = new Map(tabs.map(tab => [tab.id, "0"]));
-    const local = new Map();
-    const session = new Map();
+    const defaultStore = incognito ? "1" : "0";
+    const tabStores = new Map(tabs.map(tab => [tab.id, defaultStore]));
+    for (const tab of tabs) tab.incognito = incognito;
     const created = [];
     const removed = [];
     const traffic = [];
@@ -68,13 +68,16 @@ function createHarness() {
 
     function storage(map) {
         return {
-            async get(key) { return { [key]: structuredClone(map.get(key)) }; },
+            async get(key) {
+                const keys = key === null ? [...map.keys()] : Array.isArray(key) ? key : [key];
+                return Object.fromEntries(keys.map(name => [name, structuredClone(map.get(name))]));
+            },
             async set(values) {
                 io.beforeStorageWrite?.(values);
                 for (const [key, value] of Object.entries(values)) map.set(key, structuredClone(value));
                 io.onStorageWrite?.(values);
             },
-            async remove(key) { map.delete(key); }
+            async remove(key) { for (const name of [key].flat()) map.delete(name); }
         };
     }
 
@@ -83,7 +86,9 @@ function createHarness() {
     }
 
     const workerChrome = {
+        extension: { inIncognitoContext: incognito },
         runtime: {
+            getManifest: () => ({ incognito: split ? "split" : "spanning" }),
             onMessage: { addListener(fn) { workerMessage = fn; } },
             async sendMessage(message) {
                 traffic.push(structuredClone(message));
@@ -101,7 +106,7 @@ function createHarness() {
             get({ name, storeId }, callback) {
                 cookieReads.push({ name, storeId });
                 const value = storeId === "1" && io.otherStoreSignedOut ? null : cookieValues()[name];
-                callback(value ? { value, storeId: storeId ?? "0" } : null);
+                callback(value ? { value, storeId: storeId ?? defaultStore } : null);
             },
             onChanged: { addListener(fn) { cookieChange = fn; } }
         },
@@ -231,6 +236,7 @@ function createHarness() {
             },
             chrome: { runtime: { onMessage: { addListener(fn) { deliverToPanel = fn; } } } },
             currentWindowId: 7,
+            currentIsClassJournal: true, journalWindowId: null,
             schoolRulesRequest: 0,
             requestTeacherSession() {}, refreshSchoolRulesUI() {}, invalidateSkillsClasses() {},
             reportsRequest: 0, reportsViewProfile: null,
@@ -473,6 +479,49 @@ const tests = [
             return ok({ school_integration_id: 711 });
         };
         assert.equal((await ask()).state, "authorized");
+    }],
+    ["NSC-B5: panel and reports follow the authorized journal across windows and past a login tab", async () => {
+        const h = createHarness({ split: true });
+        h.io.workerFetch = async () => ok({ school_integration_id: 711 });
+        h.tabs[0].url = "https://school.mos.ru/";
+        const journal = h.tabs[1];
+        const ask = () => h.send({ action: "teacher_session:state", windowId: 7 });
+        const list = () => h.send({ action: "reports:list", windowId: 7 });
+        const saved = await h.send({ action: "reports:save", profileContext,
+            report: { assistantId: "skills", summary: { classes: 1 }, items: [] } }, journal);
+        assert.equal(saved.ok, true);
+        assert.equal((await ask()).state, "authorized");
+        h.move(12, 8);
+        assert.equal((await ask()).state, "authorized");
+        assert.equal((await list()).reports[0].id, saved.id);
+        for (const id of [12, 21]) h.replyFrom(id, () => ({ ok: true, classes: [], profileContext }));
+        assert.equal((await h.send({ target: "content", windowId: 7,
+            payload: { action: "fetch_skills_classes" } })).ok, true);
+        h.changeProfile("902");
+        assert.equal((await list()).reports.length, 0);
+        h.tabs.find(tab => tab.id === 12).incognito = true;
+        h.tabs.find(tab => tab.id === 21).incognito = true;
+        assert.equal((await ask()).state, "signed_out");
+    }],
+    ["NSC-B5: concurrent normal and private reports remain separate after a worker restart", async () => {
+        const local = new Map(), session = new Map();
+        const normal = createHarness({ split: true, local, session });
+        const privateMode = createHarness({ split: true, incognito: true, local, session });
+        const [first, second] = await Promise.all([normal, privateMode].map((h, index) => {
+            h.io.workerFetch = async () => ok({ school_integration_id: 711 });
+            return h.send({ action: "reports:save", profileContext,
+                report: { assistantId: "skills", summary: { classes: index + 1 }, items: [] } }, h.tabs[0]);
+        }));
+        assert.equal(first.ok, true);
+        assert.equal(second.ok, true);
+        privateMode.startWorker();
+        const [a, b] = await Promise.all([normal, privateMode].map(h => h.send({ action: "reports:list", windowId: 7 })));
+        assert.equal(a.reports.length, 1);
+        assert.equal(b.reports.length, 1);
+        assert.equal(a.reports[0].id, first.id);
+        assert.equal(b.reports[0].id, second.id);
+        assert.equal((await normal.send({ action: "reports:get", windowId: 7, id: second.id })).code, "REPORT_NOT_FOUND");
+        assert.equal((await privateMode.send({ action: "reports:get", windowId: 7, id: first.id })).code, "REPORT_NOT_FOUND");
     }],
     ["MA-REL-002.1: confirmed settings are routed across windows and reject another profile", async () => {
         const h = createHarness();
