@@ -4,6 +4,7 @@
     const privateContext = globalThis.chrome?.extension?.inIncognitoContext === true;
     let isInitialized = false;
     let isOnMesh = false;
+    let profileId;
     let isOpen = false;
     let userToggledAccordion = false;
     let activeAssistantsCount = 1;
@@ -193,7 +194,9 @@
 
         if (!mandatoryGrid || !additionalGrid || !window.MeshMetricsAssistant) return;
 
-        const model = await window.MeshMetricsAssistant.getDashboardModel(overrideRawState);
+        const owner = profileId;
+        const model = await window.MeshMetricsAssistant.getDashboardModel(overrideRawState, owner);
+        if (!isOnMesh || owner !== profileId) return;
 
         if (!model.hasData) {
             if (periodLabel) periodLabel.textContent = "Период недоступен";
@@ -266,7 +269,13 @@
         }
     }
 
-    function setPageContext({ url = "", isMesh = undefined, assistantsCount = undefined, forceSync = false } = {}) {
+    function setPageContext({ url = "", isMesh = undefined, assistantsCount = undefined, forceSync = false, profileId: nextProfileId } = {}) {
+        if (profileId !== nextProfileId) {
+            for (const id of ["metricsMandatoryGrid", "metricsAdditionalGrid", "metricsBonusBox", "metricsPeriodMenu", "metricsPeriodLabel", "metricsStateBox"]) {
+                document.getElementById(id)?.replaceChildren();
+            }
+        }
+        profileId = nextProfileId;
         const prevOnMesh = isOnMesh;
         const prevCount = activeAssistantsCount;
 
@@ -323,7 +332,7 @@
             const option = e.target.closest(".custom-select-option");
             if (!option) return;
             setDropdownOpen(false);
-            await window.MeshTeacherMetrics?.setSelectedPeriodIndex?.(Number(option.dataset.periodIndex));
+            await window.MeshTeacherMetrics?.setSelectedPeriodIndex?.(Number(option.dataset.periodIndex), profileId);
             renderDashboard(null, { animate: true });
         });
 

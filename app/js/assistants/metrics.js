@@ -230,9 +230,9 @@
         };
     }
 
-    async function getDashboardModel(overrideState = null) {
+    async function getDashboardModel(overrideState = null, profileId) {
         const state = overrideState || await window.MeshTeacherMetrics?.getTeacherMetrics?.();
-        return buildDashboardModel(state);
+        return buildDashboardModel(profileId === undefined || state?.profileId === profileId ? state : null);
     }
 
     window.MeshMetricsAssistant = {

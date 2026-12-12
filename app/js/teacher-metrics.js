@@ -129,8 +129,9 @@
         }
     }
 
-    async function setSelectedPeriodIndex(index) {
+    async function setSelectedPeriodIndex(index, profileId) {
         const current = await getTeacherMetrics();
+        if (profileId !== undefined && current?.profileId !== profileId) return null;
         if (!current || !Array.isArray(current.periods) || !current.periods.length) {
             return null;
         }
@@ -159,7 +160,8 @@
     }
 
     async function syncTeacherMetrics(force = false) {
-        if (chrome.extension?.inIncognitoContext === true) return null;
+        if (chrome.extension?.inIncognitoContext === true ||
+            (window.location?.hostname === "school.mos.ru" && !MeshSubjectContext.isTeacherWorkspaceUrl(window.location.href))) return null;
         const existing = await getTeacherMetrics();
         const profileId = resolveProfileId();
 

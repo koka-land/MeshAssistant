@@ -15,7 +15,7 @@ function worker({ incognito = false, targetPrivate = incognito } = {}) {
     const calls = [];
     let handler;
     const event = { addListener() {} };
-    const tab = { id: 11, windowId: 7, active: true, incognito: targetPrivate, url: "https://school.mos.ru/" };
+    const tab = { id: 11, windowId: 7, active: true, incognito: targetPrivate, url: "https://school.mos.ru/journal" };
     const storeId = targetPrivate ? "1" : "0";
     const area = { get: async () => ({}), set: async () => {}, remove: async () => {} };
     const chrome = {

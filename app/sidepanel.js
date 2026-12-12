@@ -410,8 +410,9 @@ function isSchoolMosUrl(url = "") {
 let teacherSessionRequest = 0;
 let hasAuthorizedTeacherSession = false;
 
-function applyPageAssistantsState({ state, url: resolvedUrl = "" }) {
+function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl);
+    const lostWorkspace = currentIsClassJournal && !isSchoolMos;
     if (isSchoolMos) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
 
@@ -437,6 +438,18 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "" }) {
     }
 
     window.MeshLessonsUI?.setVisible?.(isSchoolMos);
+    if (lostWorkspace) {
+        window.MeshLessonsUI?.handleMessage?.({ type: "lessons_schedule_invalidated" });
+        invalidateSkillsClasses();
+        globalThis.MeshNoHomeworkUI?.reset();
+        reportsRequest += 1;
+        reportsViewProfile = null;
+        renderReportsGrid([]);
+        if (typeof statusEntriesByAssistant !== "undefined") {
+            statusEntriesByAssistant.clear();
+            renderAssistantsStatusBlock();
+        }
+    }
 
     // Все ассистенты доступны на любой странице school.mos.ru
     if (skillsCard) {
@@ -447,9 +460,9 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "" }) {
         notClassJournalHint.style.display = isSchoolMos ? "none" : "block";
         const status = state === "signed_out" && hasAuthorizedTeacherSession ? "lost" : state;
         const copy = {
-            missing: ["Откройте МЭШ", "Откройте электронный журнал МЭШ в этом окне."],
-            signed_out: ["Войдите в МЭШ", "Войдите в профиль учителя. Ассистенты откроются автоматически."],
-            checking: ["Проверяем профиль", "Ассистенты появятся после подтверждения авторизации."],
+            missing: ["Откройте электронный журнал МЭШ", "Ассистенты появятся после подключения журнала."],
+            signed_out: ["Авторизуйтесь в журнале МЭШ", "Войдите в профиль учителя. Ассистенты откроются автоматически."],
+            checking: ["Проверяем подключение к МЭШ", "Ассистенты появятся после подтверждения авторизации."],
             lost: ["Авторизация завершилась", "Войдите в профиль учителя, чтобы продолжить работу."],
             ambiguous: ["Несколько контекстов МЭШ", "Оставьте открытой одну авторизованную сессию учителя."],
             unavailable: ["Не удалось проверить профиль", "Попробуйте обновить вкладку МЭШ."]
@@ -473,6 +486,7 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "" }) {
     window.MeshMetricsUI?.setPageContext?.({
         url: resolvedUrl,
         isMesh: isSchoolMos,
+        profileId: isSchoolMos ? profileId : null,
         assistantsCount,
         forceSync: false
     });
@@ -1114,6 +1128,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         requestTeacherSession();
         return;
     }
+
+    if (!currentIsClassJournal && msg.type !== "lessons_schedule_invalidated") return;
 
     if (window.MeshLessonsUI?.handleMessage?.(msg)) {
         if (msg.assistantId === "lessons") {

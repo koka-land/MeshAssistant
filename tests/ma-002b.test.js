@@ -11,7 +11,7 @@ const crypto = require("node:crypto");
 const BACKGROUND_PATH = path.resolve(__dirname, "..", "app", "background.js");
 const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
 
-const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/" };
+const testSourceTab = { id: 901, windowId: 7, url: "https://school.mos.ru/journal" };
 const testProfile = { profileId: "901", academicYearId: "15" };
 
 function createMockChrome({

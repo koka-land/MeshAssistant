@@ -16,6 +16,11 @@
         return id !== null && !(id >= 1900 && id <= 2199) ? String(id) : null;
     }
 
+    function isTeacherWorkspaceUrl(url) {
+        return typeof url === "string" &&
+            /^https:\/\/school\.mos\.ru\/(?:teacher|journal|journal-app|grade)(?:[/?#]|$)/.test(url);
+    }
+
     function normalizeProfileContext(input) {
         const profileId = normalizeMa003Id(input?.profileId);
         const academicYearId = normalizeAcademicYearId(input?.academicYearId);
@@ -178,6 +183,7 @@
         matchingDidacticFrames,
         normalizeMa003Id,
         normalizeAcademicYearId,
+        isTeacherWorkspaceUrl,
         normalizeProfileContext,
         selectActiveTeacherProfile,
         sameProfileContext,

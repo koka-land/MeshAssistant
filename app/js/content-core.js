@@ -256,6 +256,10 @@
     }
 
     function captureApiContext() {
+        if (window.location?.hostname === "school.mos.ru" &&
+            !MeshSubjectContext.isTeacherWorkspaceUrl(window.location.href)) {
+            throw apiError("PROFILE_CONTEXT_MISSING");
+        }
         const token = getCookie("aupd_token");
         const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext({
             profileId: getCookie("profile_id"),

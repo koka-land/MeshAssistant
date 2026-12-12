@@ -9,7 +9,7 @@ const app = path.resolve(__dirname, "..", "app");
 const load = (env, name) => vm.runInContext(
     fs.readFileSync(path.join(app, name), "utf8"), env, { filename: name }
 );
-const sourceUrl = "https://school.mos.ru/";
+const sourceUrl = "https://school.mos.ru/journal";
 const runKey = "meshLessonsRunState";
 const token = "synthetic-secret-never-in-messages";
 process.env.TZ = "America/Los_Angeles";
@@ -449,8 +449,34 @@ const tests = [
         assert.equal(refused.code, "TEACHER_NOT_AUTHORIZED");
         assert.equal(forwarded, 0);
     }],
+    ["NSC-B4: closing the last journal and reopening a login page cannot restore old authorization", async () => {
+        const h = createHarness();
+        h.close(12);
+        h.close(21);
+        const ask = () => h.send({ action: "teacher_session:state", windowId: 7 });
+        const started = deferred(), response = deferred();
+        h.io.workerFetch = async () => { started.resolve(); return response.promise; };
+        const previous = ask();
+        await started.promise;
+        h.close(11);
+        assert.equal((await ask()).state, "missing");
+        h.tabs.push({ id: 31, windowId: 7, active: true, url: "https://school.mos.ru/" });
+        h.tabStores.set(31, "0");
+        response.resolve(ok({ school_integration_id: 711 }));
+        assert.notEqual((await previous).state, "authorized");
+        assert.equal((await ask()).state, "signed_out");
+        assert.equal((await h.send({ action: "reports:list", windowId: 7 })).ok, false);
+        h.changeProfile("902");
+        h.tabs[0].url = sourceUrl;
+        h.io.workerFetch = async url => {
+            assert.match(url.pathname, /teacher_profiles\/902$/);
+            return ok({ school_integration_id: 711 });
+        };
+        assert.equal((await ask()).state, "authorized");
+    }],
     ["MA-REL-002.1: confirmed settings are routed across windows and reject another profile", async () => {
         const h = createHarness();
+        h.tabs[0].url = h.tabs[1].url = "https://school.mos.ru/";
         const tab = h.tabs[2];
         tab.url = "https://school.mos.ru/teacher/account/schedule";
         tab.active = false;
@@ -486,24 +512,13 @@ const tests = [
         assert.equal((await h.send({ action: "lessons_run:state", windowId: 9 })).state.currentIndex, 1);
         assert.equal(h.created.length, 2);
     }],
-    ["MA-LESSON-001.1: closure rebinds only to the same store and suspends without a matching tab", async () => {
+    ["NSC-B4: closing the original tab stops the queue with another journal still open", async () => {
         const h = createHarness();
         assert.equal((await start(h)).ok, true);
         h.close(11);
-        assert.equal((await h.send({ action: "lessons_run:state", windowId: 7 })).active, true);
-        h.tabStores.set(21, "1");
-        h.io.clock = now + 100_000;
-        h.close(12);
-        await h.send({ action: "lessons_run:state", windowId: 8 });
-        const suspended = h.local.get(runKey);
-        assert.equal(suspended.contextUnavailable, true);
-        assert.equal(suspended.remainingSec, 500);
-        assert.equal(h.created.length, 1);
-        h.tabStores.set(21, "0");
-        h.io.expectedOpenWindow = 8;
-        h.io.clock = now + 120_000;
-        const resumed = await h.send({ action: "lessons_run:resume", windowId: 8 });
-        assert.equal(resumed.state.remainingSec, 500);
+        assert.equal((await h.send({ action: "lessons_run:state", windowId: 7 })).active, false);
+        assert.equal(h.local.has(runKey), false);
+        assert.equal(h.local.get("reportHistory")[0].lessons[0].technicalResult, "interrupted_unknown");
         assert.equal(h.created.length, 1);
     }],
     ["MA-LESSON-001.2: authorization loss protects the stopped run and records interruption", async () => {

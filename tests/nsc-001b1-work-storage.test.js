@@ -65,7 +65,7 @@ function createContext({ incognito, local, session, sessionOptions } = {}) {
     };
     const context = vm.createContext({ chrome });
     vm.runInContext(
-        `const BROWSER_SESSION_STORAGE_KEY = "${keys.browserSession}";\n${helperSource}`,
+        `const BROWSER_SESSION_STORAGE_KEY = "${keys.browserSession}"; const REPORT_HISTORY_STORAGE_KEY = "${keys.report}"; const FINALIZED_RUN_IDS_STORAGE_KEY = "${keys.finalized}";\n${helperSource}`,
         context,
         { filename: "working-storage-helpers.js" }
     );
@@ -156,7 +156,7 @@ test("removing private keys never removes normal keys", async () => {
     assert.equal(session[privatePrefix + keys.browserSession], undefined);
 });
 
-test("a new private worker refuses to reuse persisted queue, pending-close, and reports", async () => {
+test("a new private worker preserves reports without restoring a private queue", async () => {
     const local = {
         [keys.run]: { runId: "normal-run" },
         [keys.report]: [{ id: "normal-report" }]
@@ -171,12 +171,14 @@ test("a new private worker refuses to reuse persisted queue, pending-close, and 
         [keys.browserSession]: "stale-private-session"
     });
 
-    // A fresh worker has no proof that storage.session belongs to the same private session.
+    // A fresh worker keeps history. Report routes verify the current owner.
     const reopenedWorker = createContext({ incognito: true, local, session });
     const stale = await reopenedWorker.api.readWorkingStorageValues(Object.values(keys));
 
-    for (const key of Object.values(keys)) assert.equal(stale[key], undefined);
-    for (const key of Object.values(keys)) {
+    assert.equal(stale[keys.report][0].id, "stale-private-report");
+    assert.equal(stale[keys.finalized][0], "stale-private-finalized");
+    for (const key of [keys.run, keys.closeTabs, keys.browserSession]) {
+        assert.equal(stale[key], undefined);
         assert.equal(session[privatePrefix + key], undefined);
     }
     assert.equal(local[keys.run].runId, "normal-run");

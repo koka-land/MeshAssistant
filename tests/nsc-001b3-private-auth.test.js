@@ -163,6 +163,6 @@ test("private queue does not rebind automatically when the original tab is missi
     const owner = (await h.context()).owner;
     h.state.tab = null;
     const count = h.calls.length;
-    await assert.rejects(h.env.resolveRunOwner(owner), code("RUN_CONTEXT_UNAVAILABLE"));
+    await assert.rejects(h.env.resolveRunOwner(owner), code("PROFILE_CONTEXT_MISSING"));
     assert.equal(h.calls.length, count);
 });

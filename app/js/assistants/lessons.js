@@ -13,6 +13,10 @@
     }
 
     function assertScheduleContext(snapshot) {
+        if (window.location?.href?.startsWith("https://school.mos.ru/") &&
+            !MeshSubjectContext.isTeacherWorkspaceUrl(window.location.href)) {
+            throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст журнала изменился.");
+        }
         const year = globalThis.MeshSubjectContext.normalizeAcademicYearId(getCookieValue("aid"));
         if (year !== snapshot.academicYearId ||
             getCookieValue("aupd_token") !== snapshot.token ||
@@ -39,6 +43,7 @@
             academicYearId, token, profileId: getCookieValue("profile_id"),
             subsystemId: getCookieValue("subsystem_id")
         };
+        assertScheduleContext(snapshot);
         if (!token) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждена авторизация. Обновите страницу МЭШ.");
         const headers = {
             "accept": "application/json",

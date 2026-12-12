@@ -18,7 +18,7 @@ function createHarness() {
     const traffic = [];
     const logs = [];
     const document = { cookie: profile(901), querySelector() { return null; } };
-    const window = { location: new URL("https://school.mos.ru/") };
+    const window = { location: new URL("https://school.mos.ru/journal") };
     let listener;
 
     const hooks = {
