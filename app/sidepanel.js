@@ -414,7 +414,7 @@ function isSchoolMosUrl(url = "") {
 let teacherSessionRequest = 0;
 let hasAuthorizedTeacherSession = false;
 
-function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, journalWindowId: confirmedWindowId = null }) {
+function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, academicYearId = null, journalWindowId: confirmedWindowId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl);
     const lostWorkspace = currentIsClassJournal && !isSchoolMos;
     if (isSchoolMos) hasAuthorizedTeacherSession = true;
@@ -492,6 +492,7 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
         url: resolvedUrl,
         isMesh: isSchoolMos,
         profileId: isSchoolMos ? profileId : null,
+        academicYearId: isSchoolMos ? academicYearId : null,
         assistantsCount,
         forceSync: false
     });
@@ -526,7 +527,7 @@ document.querySelectorAll(".link-btn[data-url]").forEach(btn => {
     });
 });
 
-document.getElementById("openLastReportBtn")?.addEventListener("click", openReportPage);
+document.getElementById("openLastReportBtn")?.addEventListener("click", () => openReportPage());
 
 chrome.storage.onChanged.addListener((changes, area) => {
     const normalReportChanged = area === "local" &&

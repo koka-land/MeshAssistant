@@ -19,7 +19,6 @@ async function createReportHarness() {
     }
     const context = vm.createContext({
         URLSearchParams,
-        MeshSettings: { normalize: () => ({ themeMode: "light" }) },
         window: { location: { search: "" }, addEventListener() {} },
         document: { getElementById: element, documentElement: { setAttribute() {} } },
         chrome: {
@@ -30,6 +29,7 @@ async function createReportHarness() {
             }
         }
     });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../app/js/settings.js"), "utf8"), context);
     vm.runInContext(source, context);
     await new Promise(resolve => setImmediate(resolve));
     return {

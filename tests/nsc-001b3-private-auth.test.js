@@ -15,31 +15,42 @@ function harness({ incognito = true, split = true, stores, url = "https://school
     const state = {
         tab: { id: 11, windowId: 7, incognito, active: true, url },
         stores: stores ?? [{ id: "0", tabIds: incognito ? [21] : [11] }],
+        secondTab: null,
         values: { aupd_token: "synthetic-token", profile_id: "901", aid: "82", subsystem_id: "9", aupd_current_role: "9:9" },
         cookieOverride: null,
         afterFetch: null,
         afterRead: null
     };
     const event = { addListener() {} };
+    let messageListener;
+    let cookieListener;
+    const local = {};
+    const privateData = {};
     const area = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+    const workingArea = backing => ({
+        async get(key) { return Object.hasOwn(backing, key) ? { [key]: structuredClone(backing[key]) } : {}; },
+        async set(patch) { Object.assign(backing, structuredClone(patch)); },
+        async remove(keys) { for (const key of [keys].flat()) delete backing[key]; }
+    });
+    const tabs = () => [state.tab, state.secondTab].filter(Boolean);
     const chrome = {
         extension: { inIncognitoContext: incognito },
         runtime: {
             getManifest: () => ({ incognito: split ? "split" : "spanning" }),
-            onMessage: event, onInstalled: event, onStartup: event,
+            onMessage: { addListener(fn) { messageListener = fn; } }, onInstalled: event, onStartup: event,
             getURL: f => "chrome-extension://synthetic/" + f,
             sendMessage: async () => ({ ok: true })
         },
-        storage: { local: area, session: area },
+        storage: { local: workingArea(local), session: area },
         alarms: { create() {}, clear() {}, onAlarm: event },
         tabs: {
-            query: async query => state.tab && (query.windowId === undefined || query.windowId === state.tab.windowId)
-                ? [{ ...state.tab }] : [],
-            get(id, cb) { cb(state.tab?.id === id ? { ...state.tab } : undefined); },
+            query: async query => tabs().filter(tab => query.windowId === undefined || query.windowId === tab.windowId)
+                .map(tab => ({ ...tab })),
+            get(id, cb) { const tab = tabs().find(value => value.id === id); cb(tab ? { ...tab } : undefined); },
             onActivated: event, onUpdated: event, onRemoved: event, onAttached: event, onDetached: event
         },
         cookies: {
-            onChanged: event,
+            onChanged: { addListener(fn) { cookieListener = fn; } },
             getAllCookieStores: async () => state.stores,
             get(details, cb) {
                 calls.push({ type: "cookie", ...details });
@@ -56,7 +67,7 @@ function harness({ incognito = true, split = true, stores, url = "https://school
         setTimeout, clearTimeout, setInterval, clearInterval,
         async fetch(url, options) {
             calls.push({ type: "fetch", url, options });
-            assert.equal(new URL(url).pathname, "/api/ej/core/teacher/v1/teacher_profiles/901");
+            assert.equal(new URL(url).pathname, "/api/ej/core/teacher/v1/teacher_profiles/" + options.headers["profile-id"]);
             assert.equal(options.credentials, "include");
             assert.equal(options.headers.Authorization, "Bearer synthetic-token");
             state.afterFetch?.();
@@ -65,7 +76,16 @@ function harness({ incognito = true, split = true, stores, url = "https://school
     });
     env.importScripts = name => load(env, name);
     load(env, "background.js");
-    return { env, state, calls, context: () => env.readLessonTabContext({ ...state.tab }) };
+    env.MeshPrivateStorage = workingArea(privateData);
+    return {
+        env, state, calls, local, privateData,
+        context: () => env.readLessonTabContext({ ...state.tab }),
+        send: (msg, sender = {}) => new Promise(resolve => messageListener(msg, sender, resolve)),
+        change(name, value) {
+            state.values[name] = value;
+            cookieListener({ cookie: { name, domain: "school.mos.ru", storeId: modeStore } });
+        }
+    };
 }
 const code = expected => error => error?.code === expected;
 
@@ -165,4 +185,67 @@ test("private queue does not rebind automatically when the original tab is missi
     const count = h.calls.length;
     await assert.rejects(h.env.resolveRunOwner(owner), code("PROFILE_CONTEXT_MISSING"));
     assert.equal(h.calls.length, count);
+});
+
+test("reports route A → B → A by the confirmed profile across windows with identical class and group keys", async () => {
+    const h = harness({ incognito: false, stores: [{ id: "0", tabIds: [11, 12] }] });
+    h.state.secondTab = { ...h.state.tab, id: 12, windowId: 8 };
+    function save(tab) {
+        return h.send({
+            action: "reports:save",
+            profileContext: { profileId: h.state.values.profile_id, academicYearId: h.state.values.aid },
+            report: { assistantId: "skills", items: [{ groupId: "800", className: "Synthetic class", status: "skipped" }] }
+        }, { tab, frameId: 0 });
+    }
+    const a = await save(h.state.tab);
+    assert.equal(a.ok, true);
+    h.change("profile_id", "902");
+    const b = await save(h.state.secondTab);
+    assert.equal(b.ok, true);
+    const list = await h.send({ action: "reports:list", windowId: 7 });
+    assert.deepEqual(Array.from(list.reports, report => report.id), [b.id]);
+    assert.equal((await h.send({ action: "reports:get", id: a.id, windowId: 8 })).code, "REPORT_NOT_FOUND");
+    h.change("profile_id", "901");
+    assert.equal((await h.send({ action: "reports:get", id: a.id, windowId: 7 })).report.id, a.id);
+    assert.equal((await h.send({ action: "reports:get", id: b.id, windowId: 8 })).code, "REPORT_NOT_FOUND");
+});
+
+test("a year change hides older and unscoped reports without deleting normal history", async () => {
+    const h = harness({ incognito: false });
+    const owner = h.env.reportOwner((await h.context()).owner);
+    h.local.reportHistory = [
+        { id: "previous-year", owner, assistantId: "skills" },
+        { id: "unscoped", owner: { profileId: owner.profileId, storeId: owner.storeId }, assistantId: "lessons" }
+    ];
+    const initial = await h.send({ action: "reports:list", windowId: 7 });
+    assert.deepEqual(Array.from(initial.reports, report => report.id), ["previous-year"]);
+    h.change("aid", "83");
+    const changed = await h.send({ action: "reports:list", windowId: 7 });
+    assert.equal(changed.profileContext.academicYearId, "83");
+    assert.equal(changed.reports.length, 0);
+    assert.equal(h.local.reportHistory.length, 2);
+});
+
+test("a role or profile switch rejects an existing queue route and a late response in both modes", async () => {
+    for (const incognito of [false, true]) {
+        const h = harness({ incognito });
+        const pending = await h.context();
+        h.change("aupd_current_role", "9:10");
+        await assert.rejects(h.env.resolveRunOwner(pending.owner), code("PROFILE_CONTEXT_CHANGED"));
+        await assert.rejects(h.env.assertReportsContext(pending), code("PROFILE_CONTEXT_CHANGED"));
+        h.change("aupd_current_role", "9:9");
+        await assert.rejects(h.env.assertReportsContext(pending), code("PROFILE_CONTEXT_CHANGED"));
+        const current = await h.context();
+        h.change("profile_id", "902");
+        await assert.rejects(h.env.resolveRunOwner(current.owner), code("PROFILE_CONTEXT_CHANGED"));
+    }
+});
+
+test("split private history ignores normal records even when the profile and year match", async () => {
+    const h = harness();
+    const owner = h.env.reportOwner((await h.context()).owner);
+    h.local.reportHistory = [{ id: "normal-history", owner, assistantId: "skills" }];
+    h.privateData.reportHistory = [{ id: "private-history", owner, assistantId: "skills" }];
+    const list = await h.send({ action: "reports:list", windowId: 7 });
+    assert.deepEqual(Array.from(list.reports, report => report.id), ["private-history"]);
 });

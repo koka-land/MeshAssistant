@@ -1225,12 +1225,19 @@ function normalizeReportRecord(raw, fallbackIndex = 0) {
 }
 
 function reportOwner(context) {
-    return { profileId: context.profileId, storeId: context.storeId };
+    return {
+        profileId: context.profileId,
+        storeId: context.storeId,
+        academicYearId: context.academicYearId
+    };
 }
 
 function ownsReport(report, owner) {
-    return report?.owner?.profileId === owner.profileId && report.owner.storeId === owner.storeId &&
-        (report.assistantId !== "no-homework" || (Boolean(owner.academicYearId) && report.owner.academicYearId === owner.academicYearId));
+    if (report?.owner?.profileId !== owner.profileId || report.owner.storeId !== owner.storeId) return false;
+    if (report.owner.academicYearId || report.assistantId === "no-homework" || isSplitSessionMode()) {
+        return Boolean(owner.academicYearId) && report.owner.academicYearId === owner.academicYearId;
+    }
+    return true;
 }
 
 function validateHomeworkReport(raw) {
@@ -1871,7 +1878,9 @@ async function readLessonTabContext(tab) {
     const profile = globalThis.MeshSubjectContext.normalizeProfileContext({
         profileId: headers["profile-id"], academicYearId: headers.aid
     });
-    const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId };
+    const role = [headers["x-mes-roleid"], headers["x-mes-globalroleid"]].join(":");
+    const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId,
+        ...(isSplitSessionMode() && { role }) };
     return { owner, headers, revision };
 }
 
@@ -1913,6 +1922,7 @@ async function readOwnedLessonContext(owner) {
 
 function sameSessionOwner(first, second) {
     return Boolean(first && second && first.storeId === second.storeId &&
+        (!isSplitSessionMode() || first.role === second.role) &&
         MeshSubjectContext.sameProfileContext(first, second));
 }
 
@@ -2803,7 +2813,8 @@ async function readPanelTeacherSession(windowId) {
     if (isSplitSessionMode()) {
         try {
             const context = await readAvailableTeacherContext(windowId);
-            return { state: "authorized", url: context.tab.url, profileId: context.owner.profileId, journalWindowId: context.owner.windowId };
+            const { profileId, academicYearId, windowId: journalWindowId } = context.owner;
+            return { state: "authorized", url: context.tab.url, profileId, academicYearId, journalWindowId };
         } catch (error) {
             return { state: {
                 NO_JOURNAL: "missing", AMBIGUOUS_SESSION: "ambiguous",
@@ -2836,7 +2847,8 @@ async function readPanelTeacherSession(windowId) {
         const selected = await findSchoolMosTab(windowId, { requireWindow: true });
         if (selected?.id !== tab.id || selected?.url !== tab.url) return { state: "checking" };
         await assertLessonTabContext(context);
-        return { state: "authorized", url: tab.url, profileId: context.owner.profileId };
+        const { profileId, academicYearId } = context.owner;
+        return { state: "authorized", url: tab.url, profileId, academicYearId };
     } catch (error) {
         if (error.code === "PROFILE_CONTEXT_CHANGED") return { state: "checking" };
         return { state: error.code === "TEACHER_CHECK_UNAVAILABLE" ? "unavailable" : "signed_out" };
@@ -2962,9 +2974,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (action === "teacher_session:state") {
-        readPanelTeacherSession(msg.windowId).then(({ profileId, journalWindowId, ...result }) => {
+        readPanelTeacherSession(msg.windowId).then(({ profileId, academicYearId, journalWindowId, ...result }) => {
             const panel = !sender?.tab && Boolean(sender?.url) && sender.url === chrome.runtime.getURL?.("sidepanel.html");
-            sendResponse?.(panel && profileId ? { ...result, profileId, journalWindowId } : result);
+            sendResponse?.(panel && profileId ? { ...result, profileId, academicYearId, journalWindowId } : result);
         })
             .catch(() => sendResponse?.({ state: "unavailable" }));
         return true;
@@ -2978,7 +2990,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     return;
                 }
                 const context = await readReportsContext(action, msg, sender);
-                const owner = { ...reportOwner(context.owner), academicYearId: context.owner.academicYearId };
+                const owner = reportOwner(context.owner);
                 const profileContext = globalThis.MeshSubjectContext.normalizeProfileContext(context.owner);
                 const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY);
                 const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];

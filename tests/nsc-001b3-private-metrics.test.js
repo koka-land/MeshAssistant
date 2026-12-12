@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const files = path.resolve(__dirname, "..", "app", "js");
-const cached = { profileId: "901", periods: [{ items: [] }] };
+const cached = { profileId: "901", academicYearId: "82", periods: [{ items: [] }] };
 
 function harness(incognito) {
     const calls = [];
@@ -46,8 +46,39 @@ test("private metrics cannot read, fetch or update the normal metrics cache", as
 
     const normal = harness(false);
     assert.equal(await normal.window.MeshTeacherMetrics.getTeacherMetrics(), cached);
-    await normal.window.MeshTeacherMetrics.setSelectedPeriodIndex(0);
+    await normal.window.MeshTeacherMetrics.setSelectedPeriodIndex(0, cached.profileId, cached.academicYearId);
     assert.deepEqual(normal.calls, ["read", "read", "write"]);
+});
+
+test("normal metrics period updates reject a matching profile from a different year", async () => {
+    const normal = harness(false);
+    assert.equal(await normal.window.MeshTeacherMetrics.setSelectedPeriodIndex(0, cached.profileId, "83"), null);
+    assert.deepEqual(normal.calls, ["read"]);
+});
+
+test("normal metrics reload for a new year and discard a response after the context changes", async () => {
+    const h = harness(false);
+    const context = { profileContext: { profileId: "901", academicYearId: "83" } };
+    let active = context;
+    h.window.MeshCore = {
+        captureApiContext: () => active,
+        assertApiContext(expected) { assert.equal(expected, active); },
+        async apiFetch(_url, _options, expected) {
+            assert.equal(expected, active);
+            return { profileId: "901", periods: [] };
+        }
+    };
+    const metrics = h.window.MeshTeacherMetrics;
+    assert.equal((await metrics.syncTeacherMetrics()).academicYearId, "83");
+    assert.deepEqual(h.calls, ["read", "write"]);
+
+    h.calls.length = 0;
+    h.window.MeshCore.apiFetch = async () => {
+        active = { profileContext: { profileId: "902", academicYearId: "83" } };
+        return { profileId: "901", periods: [] };
+    };
+    assert.equal(await metrics.syncTeacherMetrics(true), null);
+    assert.deepEqual(h.calls, ["read"]);
 });
 
 test("private metrics UI does not subscribe, request refresh, or render an injected normal snapshot", async () => {

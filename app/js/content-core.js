@@ -269,6 +269,7 @@
         const subsystem = getCookie("subsystem_id") || "9";
         return {
             profileContext,
+            currentRole: getCookie("aupd_current_role"),
             headers: {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
@@ -289,7 +290,8 @@
         } catch {
             throw apiError("PROFILE_CONTEXT_CHANGED");
         }
-        if (!expected || Object.keys(current.headers).some(key => current.headers[key] !== expected.headers?.[key])) {
+        if (!expected || current.currentRole !== expected.currentRole ||
+            Object.keys(current.headers).some(key => current.headers[key] !== expected.headers?.[key])) {
             throw apiError("PROFILE_CONTEXT_CHANGED");
         }
     }

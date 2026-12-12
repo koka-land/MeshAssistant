@@ -26,7 +26,6 @@ async function verifyReport(reportStyle) {
     }
     const context = vm.createContext({
         URLSearchParams,
-        MeshSettings: { normalize: settings => ({ themeMode: settings.themeMode }) },
         window: {
             location: { search: "" },
             addEventListener(event, callback) { callbacks.set(event, callback); }
@@ -53,6 +52,7 @@ async function verifyReport(reportStyle) {
             }
         }
     });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../app/js/settings.js"), "utf8"), context);
     vm.runInContext(source, context);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(attributes.get("data-theme"), "dark");

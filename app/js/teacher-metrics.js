@@ -4,16 +4,6 @@
     const STORAGE_KEY = "teacherMetrics";
     const CACHE_TTL_MS = 15 * 60 * 1000;
 
-    function resolveProfileId() {
-        try {
-            const fromCookie = window.MeshCore?.getCookie?.("profile_id");
-            if (fromCookie && /^\d+$/.test(String(fromCookie).trim())) {
-                return String(fromCookie).trim();
-            }
-        } catch {}
-        return null;
-    }
-
     function parseDateBound(dateStr, isEnd = false) {
         if (!dateStr) return null;
         const d = new Date(dateStr);
@@ -129,9 +119,10 @@
         }
     }
 
-    async function setSelectedPeriodIndex(index, profileId) {
+    async function setSelectedPeriodIndex(index, profileId, academicYearId) {
         const current = await getTeacherMetrics();
-        if (profileId !== undefined && current?.profileId !== profileId) return null;
+        if (!profileId || !academicYearId ||
+            current?.profileId !== profileId || current.academicYearId !== academicYearId) return null;
         if (!current || !Array.isArray(current.periods) || !current.periods.length) {
             return null;
         }
@@ -162,26 +153,25 @@
     async function syncTeacherMetrics(force = false) {
         if (chrome.extension?.inIncognitoContext === true ||
             (window.location?.hostname === "school.mos.ru" && !MeshSubjectContext.isTeacherWorkspaceUrl(window.location.href))) return null;
-        const existing = await getTeacherMetrics();
-        const profileId = resolveProfileId();
-
-        if (!profileId) {
-            return await saveErrorState(
-                existing,
-                "Что-то пошло не так — не удалось определить профиль. Обновите страницу МЭШ и попробуйте ещё раз."
-            );
+        const core = window.MeshCore;
+        let context;
+        try {
+            context = core.captureApiContext();
+        } catch {
+            return null;
         }
+        const { profileId, academicYearId } = context.profileContext;
+        let existing;
 
         try {
-            if (!window.MeshCore?.apiFetch) {
-                return existing;
-            }
+            const cached = await getTeacherMetrics();
+            core.assertApiContext(context);
+            if (cached?.profileId === profileId && cached.academicYearId === academicYearId) existing = cached;
 
             if (
                 !force &&
                 existing?.fetchedAt &&
-                !existing?.lastError &&
-                existing?.profileId === profileId
+                !existing?.lastError
             ) {
                 const ageMs = Date.now() - new Date(existing.fetchedAt).getTime();
                 if (ageMs < CACHE_TTL_MS) {
@@ -190,18 +180,24 @@
             }
 
             const url = `https://school.mos.ru/api/teacher/assistant/v1/allowances?profileId=${encodeURIComponent(profileId)}`;
-            const raw = await window.MeshCore.apiFetch(url);
-            const normalized = normalizeTeacherMetrics(raw, profileId);
+            const raw = await core.apiFetch(url, {}, context);
+            const normalized = { ...normalizeTeacherMetrics(raw, profileId), academicYearId };
+            core.assertApiContext(context);
+            if (normalized.profileId !== profileId) return null;
 
             if (chrome?.storage?.local) {
                 await chrome.storage.local.set({ [STORAGE_KEY]: normalized });
             }
 
             return normalized;
-        } catch (err) {
-            console.warn("[МЭШ Ассистент] Не удалось получить статистику показателей:", err);
+        } catch {
+            try {
+                core.assertApiContext(context);
+            } catch {
+                return null;
+            }
             return await saveErrorState(
-                existing,
+                existing || { profileId, academicYearId },
                 "Что-то пошло не так при загрузке показателей. Обновите страницу МЭШ и попробуйте ещё раз."
             );
         }
@@ -209,7 +205,6 @@
 
     window.MeshTeacherMetrics = {
         STORAGE_KEY,
-        resolveProfileId,
         isCurrentDateInPeriod,
         normalizeTeacherMetrics,
         getTeacherMetrics,

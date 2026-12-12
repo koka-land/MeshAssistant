@@ -5,6 +5,8 @@
     let isInitialized = false;
     let isOnMesh = false;
     let profileId;
+    let academicYearId;
+    let dashboardRequest = 0;
     let isOpen = false;
     let userToggledAccordion = false;
     let activeAssistantsCount = 1;
@@ -182,6 +184,7 @@
     }
 
     async function renderDashboard(overrideRawState = null, { animate = false } = {}) {
+        const request = ++dashboardRequest;
         const becameOpen = applyAccordionState();
         if (!isOnMesh) return;
 
@@ -195,8 +198,9 @@
         if (!mandatoryGrid || !additionalGrid || !window.MeshMetricsAssistant) return;
 
         const owner = profileId;
-        const model = await window.MeshMetricsAssistant.getDashboardModel(overrideRawState, owner);
-        if (!isOnMesh || owner !== profileId) return;
+        const year = academicYearId;
+        const model = await window.MeshMetricsAssistant.getDashboardModel(overrideRawState, owner, year);
+        if (!isOnMesh || request !== dashboardRequest) return;
 
         if (!model.hasData) {
             if (periodLabel) periodLabel.textContent = "Период недоступен";
@@ -269,13 +273,15 @@
         }
     }
 
-    function setPageContext({ url = "", isMesh = undefined, assistantsCount = undefined, forceSync = false, profileId: nextProfileId } = {}) {
-        if (profileId !== nextProfileId) {
+    function setPageContext({ url = "", isMesh, assistantsCount, forceSync = false, profileId: nextProfileId, academicYearId: nextYear } = {}) {
+        if (profileId !== nextProfileId || academicYearId !== nextYear) {
+            dashboardRequest += 1;
             for (const id of ["metricsMandatoryGrid", "metricsAdditionalGrid", "metricsBonusBox", "metricsPeriodMenu", "metricsPeriodLabel", "metricsStateBox"]) {
                 document.getElementById(id)?.replaceChildren();
             }
         }
         profileId = nextProfileId;
+        academicYearId = nextYear;
         const prevOnMesh = isOnMesh;
         const prevCount = activeAssistantsCount;
 
@@ -332,7 +338,7 @@
             const option = e.target.closest(".custom-select-option");
             if (!option) return;
             setDropdownOpen(false);
-            await window.MeshTeacherMetrics?.setSelectedPeriodIndex?.(Number(option.dataset.periodIndex), profileId);
+            await window.MeshTeacherMetrics?.setSelectedPeriodIndex?.(Number(option.dataset.periodIndex), profileId, academicYearId);
             renderDashboard(null, { animate: true });
         });
 

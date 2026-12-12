@@ -21,6 +21,7 @@
         if (year !== snapshot.academicYearId ||
             getCookieValue("aupd_token") !== snapshot.token ||
             getCookieValue("profile_id") !== snapshot.profileId ||
+            getCookieValue("aupd_current_role") !== snapshot.currentRole ||
             getCookieValue("subsystem_id") !== snapshot.subsystemId) {
             throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст авторизации или учебного года изменился. Обновите расписание.");
         }
@@ -41,7 +42,7 @@
         const token = getCookieValue("aupd_token");
         const snapshot = {
             academicYearId, token, profileId: getCookieValue("profile_id"),
-            subsystemId: getCookieValue("subsystem_id")
+            subsystemId: getCookieValue("subsystem_id"), currentRole: getCookieValue("aupd_current_role")
         };
         assertScheduleContext(snapshot);
         if (!token) throw scheduleReadError("PROFILE_CONTEXT_MISSING", "Не подтверждена авторизация. Обновите страницу МЭШ.");
