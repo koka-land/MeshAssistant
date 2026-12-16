@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="css/assistant-card.css">
     <link rel="stylesheet" href="css/metrics.css">
     <link rel="stylesheet" href="css/lessons.css">
+    <link rel="stylesheet" href="css/cdz.css">
     <link rel="stylesheet" href="css/settings.css">
     <link rel="stylesheet" href="css/launcher.css">
     <link rel="stylesheet" href="css/nexusui/sidepanel.css">
@@ -227,6 +228,7 @@
         <!-- Скрытое хранилище живых карточек ассистентов (монтируются в модалку по клику) -->
         <div id="assistantsStaging" class="assistants-staging" aria-hidden="true">
             <div id="assistantsSectionLabel" style="display:none;"></div>
+            <section id="cdzPanel" aria-label="Подбор ЦДЗ"></section>
             <section id="noHomeworkPanel" class="kgc-stack" aria-label="Без домашнего задания">
                 <p class="settings-note" data-hw-note>Ассистент проверит будущие уроки всех групп и проставит «Без ДЗ» там, где есть пропуски.</p>
                 <p class="settings-note">Период: <span data-hw-period>Определяется по расписанию</span></p>
@@ -796,6 +798,7 @@
     <script src="js/lessons-ui.js"></script>
     <script src="js/private-storage.js"></script>
     <script src="js/settings.js"></script>
+    <script src="js/cdz-ui.js"></script>
     <script src="sidepanel.js"></script>
 </body>
 </html>

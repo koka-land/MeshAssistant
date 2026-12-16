@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "МЭШ Ассистент",
+  "name": "Nexus · ЦДЗ (тест подбора)",
   "version": "2.7.0",
   "version_name": "2.7.0",
   "incognito": "split",
@@ -20,7 +20,7 @@
     "128": "img/icon-128.png"
   },
   "action": {
-    "default_title": "МЭШ Ассистент",
+    "default_title": "Nexus · ЦДЗ (тест подбора)",
     "default_icon": {
       "16": "img/icon-16.png",
       "32": "img/icon-32.png",

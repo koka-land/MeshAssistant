@@ -1,5 +1,6 @@
 importScripts("js/subject-context.js");
 importScripts("js/private-storage.js");
+importScripts("js/assistants/cdz-read.js");
 
 const LESSONS_RUN_STORAGE_KEY = "meshLessonsRunState";
 const LESSONS_RUN_ALARM_NAME = "meshLessonsRunTick";

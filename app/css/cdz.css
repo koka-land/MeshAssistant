@@ -1,0 +1,27 @@
+#cdzPanel, #cdzPanel .cdz-stack, #cdzPanel .cdz-slot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font-size: 14px;
+}
+#cdzPanel .cdz-slot {
+    padding: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    gap: 9px;
+}
+#cdzPanel .cdz-slot:has(input:checked) { border-color: var(--primary); }
+#cdzPanel label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+#cdzPanel input { flex: 0 0 18px; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+#cdzPanel .cdz-note, #cdzPanel .cdz-meta { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+#cdzPanel .cdz-meta { display: flex; flex-wrap: wrap; gap: 5px 0; }
+#cdzPanel .cdz-meta span + span { padding-left: 9px; margin-left: 9px; border-left: 1px solid var(--border); }
+#cdzPanel .cdz-origin { color: var(--primary); border-top: 1px solid var(--border); padding-top: 10px; font-size: 13px; }
+#cdzPanel .cdz-title { font-weight: 600; line-height: 1.45; }
+#cdzPanel select { min-width: 0; width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--border); padding: 9px; border-radius: 10px; font: inherit; }
+#cdzPanel .cdz-link { color: var(--primary); font-weight: 600; padding: 5px 0; }
+#cdzPanel .cdz-actions button, #cdzPanel button { width: 100%; }
+#cdzPanel button:disabled { opacity: .6; cursor: default; }

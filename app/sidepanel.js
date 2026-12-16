@@ -423,7 +423,8 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
     currentIsClassJournal = isSchoolMos;
     journalWindowId = isSchoolMos ? confirmedWindowId : null;
 
-    const assistantsCount = isSchoolMos ? 3 : 0;
+    globalThis.MeshCdzUI?.profile(isSchoolMos ? { profileId, academicYearId } : null);
+    const assistantsCount = isSchoolMos ? 4 : 0;
 
     const dashboardRoot = document.getElementById("dashboardRoot");
     if (dashboardRoot) {
@@ -1000,6 +1001,7 @@ function scheduleStoppedStatusRemoval(assistantId, delayMs = 2000) {
 }
 
 function getAssistantDisplayName(assistantId) {
+    if (assistantId === "cdz") return "ЦДЗ · Подбор";
     if (assistantId === "no-homework") return "Без ДЗ";
     if (assistantId === "lessons") return "Запуск уроков";
     if (assistantId === "metrics") return "Показатели эффективности";
@@ -1138,6 +1140,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 
     if (msg.type === "mesh_context_changed") {
+        if (msg.reason === "authorization_changed" || msg.reason === "journal_routing_changed") globalThis.MeshCdzUI?.invalidate();
         requestTeacherSession({ invalidate: msg.reason === "authorization_changed" });
         if (msg.reason === "authorization_changed") {
             ++schoolRulesRequest;
@@ -1326,6 +1329,7 @@ const ROLE_CONFIG = {
             { id: "skills", label: "Учебные умения", modalTitle: "Учебные умения" },
             { id: "lessons", label: "Запуск уроков", modalTitle: "Запуск уроков" },
             { id: "metrics", label: "Показатели эффективности", modalTitle: "Показатели эффективности" },
+            { id: "cdz", label: "ЦДЗ", modalTitle: "ЦДЗ · Подбор" },
             { id: "no-homework", label: "Без ДЗ", modalTitle: "Без ДЗ" }
         ].filter(tool => tool.id !== "metrics" || chrome.extension?.inIncognitoContext !== true)
     },
@@ -1344,6 +1348,7 @@ const ROLE_CONFIG = {
 };
 
 function getAssistantIconSvg(assistantId, size = 22) {
+    if (assistantId === "cdz") return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m8 14 3 3 5-6"/></svg>`;
     if (assistantId === "no-homework") {
         return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.4 6.7 11 3.8a1.6 1.6 0 0 1 2 0l6.2 5a4 4 0 0 1 1.5 3.1v7.5a1.5 1.5 0 0 1-1.5 1.5h-3.1M5.2 8.5a4.2 4.2 0 0 0-1.9 3.4v7.5a1.5 1.5 0 0 0 1.5 1.5h7.8"/><path d="m8.5 10.5 7 7m0-7-7 7" stroke-width="2.2"/></svg>`;
     }
@@ -1561,6 +1566,7 @@ function openRoleScreen(roleId) {
 }
 
 function getAssistantModalNode(assistantId) {
+    if (assistantId === "cdz") return document.getElementById("cdzPanel");
     if (assistantId === "no-homework") return document.getElementById("noHomeworkPanel");
     if (assistantId === "skills") return skillsCard?.element || null;
     if (assistantId === "lessons") return lessonsCard?.element || null;
@@ -1572,6 +1578,7 @@ function openAssistantModal(assistantId) {
     if (!currentIsClassJournal || !assistantModal || !assistantModalHost) return;
 
     // Если уже открыто другое окно — вернём его узел на место
+    if (activeModalAssistantId === "cdz") globalThis.MeshCdzUI?.close();
     if (activeModalNode && assistantsAccordion) {
         assistantsAccordion.appendChild(activeModalNode);
         activeModalNode = null;
@@ -1612,6 +1619,7 @@ function openAssistantModal(assistantId) {
 
     assistantModalHost.innerHTML = "";
     assistantModalHost.appendChild(node);
+    if (assistantId === "cdz") globalThis.MeshCdzUI?.open(currentWindowId);
     if (assistantId === "no-homework") globalThis.MeshNoHomeworkUI?.open();
 
     const metricsGrids = assistantId === "metrics"
@@ -1631,6 +1639,7 @@ function openAssistantModal(assistantId) {
 }
 
 function restoreModalNodeToStaging() {
+    if (activeModalAssistantId === "cdz") globalThis.MeshCdzUI?.close();
     if (activeModalNode && assistantsAccordion) {
         assistantsAccordion.appendChild(activeModalNode);
     }
@@ -1648,6 +1657,7 @@ function closeAssistantModal() {
 }
 
 function getAssistantRefreshTarget(assistantId) {
+    if (assistantId === "cdz") return globalThis.MeshCdzUI?.refresh;
     if (assistantId === "skills") return document.getElementById("skillsClassesRefreshBtn");
     if (assistantId === "lessons") return document.getElementById("lessonsRefreshBtn");
     if (assistantId === "metrics") return document.getElementById("metricsRefreshBtn");
