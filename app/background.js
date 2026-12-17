@@ -1320,7 +1320,8 @@ async function readReportsContext(action, msg, sender) {
     }
     const windowId = sender?.tab?.windowId ?? msg.windowId;
     if (!Number.isInteger(windowId)) throw smartPickReadError("PROFILE_CONTEXT_MISSING");
-    if (isSplitSessionMode()) return readAvailableTeacherContext(windowId);
+    if (isSplitSessionMode()) return readAvailableTeacherContext(windowId, undefined,
+        action === "reports:list" || action === "reports:get");
     const tab = await findSchoolMosTab(windowId, { requireWindow: true });
     const context = await readLessonTabContext(tab);
     return { ...context, requireSelectedTab: true };
@@ -1958,6 +1959,7 @@ async function readLessonTabContext(tab, trace) {
     const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId,
         ...(isSplitSessionMode() && { role }) };
     return { owner, headers, revision, documentId: evidence?.documentId, organizationId: evidence?.organizationId,
+        ...(trace?.panel && { yearEvidence: evidence }),
         ...(trace?.panel && { profileTab: tab }) };
 }
 
@@ -2878,12 +2880,43 @@ async function confirmTeacherSession(context) {
         organizationId: context.organizationId, panel: Boolean(context.profileTab) });
     try {
         return await result;
+    } catch (error) {
+        if (error.code === "TEACHER_NOT_AUTHORIZED") verifiedDocuments.clear();
+        if (error.code === "TEACHER_CHECK_UNAVAILABLE") verifiedDocuments.delete(owner.tabId);
+        throw error;
     } finally {
         if (pendingTeacherChecks.get(owner.tabId)?.result === result) pendingTeacherChecks.delete(owner.tabId);
     }
 }
 
-async function readAvailableTeacherContext(windowId, trace) {
+// Worker-local, document-bound. Never cache headers, tokens or access to writes.
+const verifiedDocuments = new Map();
+const PROFILE_REUSE_MS = 5 * 60_000;
+
+function matchingDocument(context) {
+    const { owner, documentId, organizationId } = context;
+    const saved = verifiedDocuments.get(owner.tabId);
+    if (!saved || !documentId || saved.documentId !== documentId ||
+        !organizationId || saved.organizationId !== organizationId ||
+        saved.profileId !== owner.profileId || saved.storeId !== owner.storeId ||
+        saved.role !== owner.role || saved.host !== context.headers["x-mes-hostid"] ||
+        (owner.academicYearId && saved.year !== owner.academicYearId) ||
+        context.revision !== lessonContextRevision) return null;
+    return saved;
+}
+
+function rememberPanelDocument(context, organizationId) {
+    const { owner, documentId } = context;
+    if (!documentId || !organizationId || !owner.academicYearId ||
+        context.revision !== lessonContextRevision) return;
+    verifiedDocuments.set(owner.tabId, {
+        documentId, organizationId, profileId: owner.profileId, storeId: owner.storeId,
+        role: owner.role, host: context.headers["x-mes-hostid"], year: owner.academicYearId,
+        expires: Date.now() + PROFILE_REUSE_MS
+    });
+}
+
+async function readAvailableTeacherContext(windowId, trace, allowReuse = false) {
     if (!Number.isInteger(windowId)) throw smartPickReadError("NO_JOURNAL");
     const scope = await readNavigationScope(windowId);
     if (!scope.windowVerified) throw smartPickReadError("NO_JOURNAL");
@@ -2895,7 +2928,12 @@ async function readAvailableTeacherContext(windowId, trace) {
     const fallback = isSplitPrivateContext() && scope.storeId === null
         ? tabs.filter(tab => tab.windowId !== windowId && tabMatchesWorkerMode(tab))
         : others;
-    const candidates = [...inWindow.filter(tab => tab.active), ...inWindow.filter(tab => !tab.active), ...fallback];
+    // Never let an active school landing/login page borrow another tab's session.
+    const activeSchool = inWindow.find(tab => tab.active && tab.url?.startsWith(MOS_SCHOOL_ORIGIN + "/"));
+    if (activeSchool && !MeshSubjectContext.isTeacherWorkspaceUrl(activeSchool.url)) {
+        throw smartPickReadError("NO_TEACHER_WORKSPACE");
+    }
+    const candidates = activeSchool ? [activeSchool] : [...inWindow, ...fallback];
     if (!candidates.length) throw smartPickReadError("NO_JOURNAL");
     let refusal;
     let loadingJournal = false;
@@ -2914,12 +2952,18 @@ async function readAvailableTeacherContext(windowId, trace) {
                 throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
             }
             if (trace) trace.stage = "profile";
-            const { http, organizationId } = await confirmTeacherSession(context);
+            const saved = allowReuse && matchingDocument(context);
+            const reuse = saved && Date.now() < saved.expires &&
+                (!context.yearEvidence?.academicYearId || context.yearEvidence.academicYearId === saved.year);
+            const { http, organizationId } = reuse
+                ? { http: null, organizationId: saved.organizationId }
+                : await confirmTeacherSession(context);
             if (trace) Object.assign(trace, { stage: "recheck", http });
             if (context.profileTab) {
-                const evidence = await inspectJournalYear(tab, context.headers, context.revision,
+                const evidence = reuse ? context.yearEvidence : await inspectJournalYear(tab, context.headers, context.revision,
                     { documentId: context.documentId, organizationId });
                 if (evidence?.conflict) {
+                    verifiedDocuments.delete(tab.id);
                     trace.stage = "year_mismatch";
                     throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
                 }
@@ -2928,6 +2972,7 @@ async function readAvailableTeacherContext(windowId, trace) {
                 }
             }
             await assertTeacherContext(context);
+            if (context.profileTab && !reuse) rememberPanelDocument(context, organizationId);
             return { ...context, tab };
         } catch (error) {
             if (error.code === "PROFILE_CONTEXT_CHANGED") throw error;
@@ -2954,8 +2999,10 @@ async function readPanelTeacherSession(windowId, panel = false, needsSessionRefr
     if (isSplitSessionMode()) {
         const trace = { stage: "navigation", store: "unchecked", http: null, panel, needsSessionRefresh };
         try {
-            const context = await readAvailableTeacherContext(windowId, trace);
+            const context = await readAvailableTeacherContext(windowId, trace, panel && !needsSessionRefresh);
             if (!context.owner.academicYearId) {
+                // A missing year never authorizes an operation. Retain the dashboard
+                // while the same document is rebuilding its year evidence.
                 const { store, http } = trace;
                 return { state: "profile_only", diagnostic: { stage: "profile", code: "ACADEMIC_YEAR_MISSING",
                     store, http } };
@@ -3052,11 +3099,16 @@ function invalidateLessonsSchedule(windowId, reason) {
     chrome.runtime.sendMessage({ target: "sidepanel", type: "mesh_context_changed", windowId, reason }).catch(() => {});
 }
 
-chrome.cookies?.onChanged?.addListener(({ cookie }) => {
+chrome.cookies?.onChanged?.addListener(({ cookie, removed }) => {
     if (!affectsLessonContext(cookie)) return;
+    // A transient aid removal is not a logout. Keep only the profile proof.
+    // The operation revision still changes and every action resolves its own year.
+    const softYearChange = cookie.name === "aid" && (removed ||
+        (verifiedDocuments.size > 0 && [...verifiedDocuments.values()].every(item => item.year === cookie.value)));
+    if (!softYearChange) verifiedDocuments.clear();
     if (cookie.name !== "aid") yearBoundary = Date.now() + 1;
     lessonContextRevision += 1;
-    invalidateLessonsSchedule(undefined, "authorization_changed");
+    invalidateLessonsSchedule(undefined, softYearChange ? "year_recheck" : "authorization_changed");
     tickLessonsRun({ allowBgTab: false }).catch(() => {});
 });
 
@@ -3084,13 +3136,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     }
     if (changeInfo.url || (prevUrl !== undefined && prevUrl !== nextUrl)) {
         if (MeshSubjectContext.isTeacherWorkspaceUrl(prevUrl) && !MeshSubjectContext.isTeacherWorkspaceUrl(nextUrl)) {
+            verifiedDocuments.delete(tabId);
             lessonContextRevision += 1;
             invalidateLessonsSchedule(undefined, "authorization_changed");
             tickLessonsRun({ allowBgTab: false }).catch(() => {});
         }
         lastTabUrlMap.set(tabId, nextUrl);
-        invalidateLessonsSchedule(tab?.windowId);
-        if (MeshSubjectContext.isTeacherWorkspaceUrl(nextUrl)) invalidateLessonsSchedule(undefined, "journal_routing_changed");
+        invalidateLessonsSchedule(tab?.windowId, MeshSubjectContext.isTeacherWorkspaceUrl(nextUrl)
+            ? "journal_routing_changed" : undefined);
         broadcastSchoolMosAvailability(tab?.windowId).catch(() => {});
         if (/^https:\/\/school\.mos\.ru(?:\/|$)/.test(nextUrl) && chrome.tabs.sendMessage) {
             sendMessageToTabOnce(tabId, { action: "school_rules_context_changed" }).catch(() => {});
@@ -3109,6 +3162,7 @@ chrome.tabs.onAttached?.addListener((tabId, info) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId, info) => {
+    verifiedDocuments.delete(tabId);
     detachedLessonTabs.delete(tabId);
     if (MeshSubjectContext.isTeacherWorkspaceUrl(lastTabUrlMap.get(tabId))) {
         lessonContextRevision += 1;
@@ -3994,7 +4048,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const pinnedHomework = homeworkStop && isSplitSessionMode();
             const routed = pinnedHomework ? activeHomeworkRoutes.get(homeworkRouteKey)
                 : isSplitSessionMode() && (profileBound || schoolRules)
-                    ? await readAvailableTeacherContext(msg.windowId) : null;
+                    ? await readAvailableTeacherContext(msg.windowId, undefined, schedule || skillsClasses || schoolRules) : null;
             if (pinnedHomework && !routed) throw smartPickReadError("PROFILE_CONTEXT_MISSING");
             const tab = routed?.tab ?? (schoolRules ? await findSchoolRulesTab(msg.windowId) : await findSchoolMosTab(msg.windowId, {
                 requireWindow: profileBound || ["start_lessons", "pause", "resume", "stop"].includes(payload.action)

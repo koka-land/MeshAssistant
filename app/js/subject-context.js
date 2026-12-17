@@ -68,7 +68,10 @@
                 url.pathname === "/api/ej/ec/teacher/v1/ec_schedule_items";
             if ((!settings && !schedule) || !url.searchParams.has("academic_year_id")) continue;
             const one = key => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null;
-            if ((schedule || url.searchParams.has("teacher_id")) && one("teacher_id") !== profileId) return conflict;
+            // A class journal also loads group and other teachers' schedules.
+            // Neither confirms nor contradicts this teacher's year.
+            if (schedule && one("teacher_id") !== profileId) continue;
+            if (settings && url.searchParams.has("teacher_id") && one("teacher_id") !== profileId) return conflict;
             if ((settings || url.searchParams.has("organization_id")) &&
                 (!organizationId || one("organization_id") !== organizationId)) return conflict;
             const id = normalizeAcademicYearId(one("academic_year_id"));

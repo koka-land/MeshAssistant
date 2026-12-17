@@ -417,7 +417,7 @@ let hasAuthorizedTeacherSession = false;
 function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, academicYearId = null, journalWindowId: confirmedWindowId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl) &&
         Boolean(globalThis.MeshSubjectContext.normalizeProfileContext({ profileId, academicYearId }));
-    const profileOnly = state === "profile_only";
+    const profileOnly = state === "profile_only" || state === "recovering";
     const lostWorkspace = currentIsClassJournal && !isSchoolMos;
     if (isSchoolMos || profileOnly) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
@@ -475,6 +475,7 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
             loading_journal: ["Журнал загружается", "После загрузки проверим подключение."],
             workspace_missing: ["Авторизуйтесь в журнале", "Откройте Кабинет учителя."],
             year_mismatch: ["Учебный год не совпадает", "Данные об учебном годе или профиле расходятся. Обновите страницу журнала."],
+            recovering: ["Проверяем подключение к МЭШ", "Запуск ассистентов временно приостановлен. Повторим проверку автоматически."],
             profile_only: ["Профиль учителя подтверждён", "Можно просматривать список ассистентов. Запуск и отчёты станут доступны, когда журнал передаст учебный год."],
             year_missing: ["Не удалось подтвердить учебный год", "Откройте расписание в Кабинете учителя. Если оно уже открыто, обновите страницу журнала."],
             store_unverified: ["Не удалось проверить хранилище вкладки", "Дождитесь загрузки журнала и вернитесь в панель."],
@@ -525,16 +526,34 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
 
 // Each panel starts cold, including a new window after a browser restart.
 let needsSessionRefresh = true;
+let recoveryStarted = null;
 
 async function requestTeacherSession({ invalidate = false, retries = 2 } = {}) {
     clearTimeout(contextRetryTimer);
     const request = ++teacherSessionRequest;
-    if (invalidate) needsSessionRefresh = true;
+    if (invalidate) {
+        needsSessionRefresh = true;
+        recoveryStarted = null;
+    }
     // Keep an existing refusal readable while rechecking. Revoke active access immediately.
     if (request === 1 || (invalidate && currentIsClassJournal)) applyPageAssistantsState({ state: "checking" });
     const result = await sendMessageToBackground({ action: "teacher_session:state", needsSessionRefresh })
         .catch(() => ({ state: "unavailable" }));
     if (request !== teacherSessionRequest) return;
+    // Keep a disabled panel during temporary failures. Never reuse this state
+    // for a signed-out, denied, conflicting or missing journal.
+    const recovering = result?.state === "profile_only" ||
+        (result?.state === "unavailable" && result.diagnostic?.code === "TEACHER_CHECK_UNAVAILABLE");
+    if (recovering && (currentIsClassJournal || recoveryStarted !== null)) {
+        recoveryStarted ??= Date.now();
+        if (Date.now() - recoveryStarted < 60_000) {
+            applyPageAssistantsState({ state: "recovering" });
+            contextRetryTimer = setTimeout(() => requestTeacherSession({ retries: 0 }), 3000);
+            return;
+        }
+    } else {
+        recoveryStarted = null;
+    }
     const retry = retries > 0 && ["checking", "unavailable", "store_unverified", "year_missing", "incomplete"].includes(result?.state);
     if (!retry && result?.state === "checking") {
         const stage = result.diagnostic?.stage;
