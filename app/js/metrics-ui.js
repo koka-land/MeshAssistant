@@ -11,7 +11,7 @@
     let userToggledAccordion = false;
     let activeAssistantsCount = 1;
     let refreshCallback = null;
-    let pendingAnimateOnStorage = false;
+    let renderedCardsKey = null;
 
     function isMeshUrl(url = "") {
         return typeof url === "string" && url.startsWith("https://school.mos.ru/");
@@ -36,14 +36,14 @@
         return `${num.toLocaleString("ru-RU")} ₽`;
     }
 
-    function setDropdownOpen(open) {
-        const dropdown = document.getElementById("metricsPeriodDropdown");
-        const btn = document.getElementById("metricsPeriodBtn");
-        if (!dropdown || !btn) return;
-
-        const nextState = Boolean(open);
-        dropdown.classList.toggle("is-open", nextState);
-        btn.setAttribute("aria-expanded", String(nextState));
+    function showUpdateTime(period, fetchedAt) {
+        const line = document.getElementById("metricsMetaLine");
+        if (!line) return;
+        const stamp = [period?.updateAt, fetchedAt].find(v => v && Number.isFinite(new Date(v).getTime()));
+        line.textContent = stamp ? (stamp === period?.updateAt ? "Обновлено " : "Получено ") +
+            new Date(stamp).toLocaleString("ru-RU", {
+                day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow"
+            }) : "";
     }
 
     function renderSemiGaugeSvg(actualPct, targetPct) {
@@ -125,16 +125,19 @@
         `;
     }
 
-    function triggerRingsSequenceAnimation(grids) {
-        const activeGrids = grids.filter(Boolean);
-        if (!activeGrids.length) return;
+    function replayGaugeAnimation() {
+        const grids = ["metricsMandatoryGrid", "metricsAdditionalGrid"]
+            .map(id => document.getElementById(id))
+            .filter(grid => grid?.firstElementChild && grid.getClientRects().length);
+        if (!grids.length) return;
 
-        activeGrids.forEach(grid => grid.classList.add("is-animating"));
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                activeGrids.forEach(grid => grid.classList.remove("is-animating"));
-            });
+        grids.forEach(grid => grid.classList.add("is-animating"));
+        // Commit the starting stroke before restoring the CSS transition.
+        grids.forEach(grid => {
+            const arc = grid.querySelector(".metric-semi-actual");
+            if (arc) void getComputedStyle(arc).strokeDashoffset;
         });
+        grids.forEach(grid => grid.classList.remove("is-animating"));
     }
 
     function applyAccordionState() {
@@ -160,9 +163,6 @@
             chevron.textContent = isOpen ? "▴" : "▾";
         }
 
-        if (!isOpen) {
-            setDropdownOpen(false);
-        }
 
         return !wasOpen && isOpen;
     }
@@ -176,20 +176,16 @@
         applyAccordionState();
 
         if (becameOpen) {
-            triggerRingsSequenceAnimation([
-                document.getElementById("metricsMandatoryGrid"),
-                document.getElementById("metricsAdditionalGrid")
-            ]);
+            replayGaugeAnimation();
         }
     }
 
-    async function renderDashboard(overrideRawState = null, { animate = false } = {}) {
+    async function renderDashboard(overrideRawState = null, { animate = false, animateIfChanged = false } = {}) {
         const request = ++dashboardRequest;
         const becameOpen = applyAccordionState();
         if (!isOnMesh) return;
 
         const periodLabel = document.getElementById("metricsPeriodLabel");
-        const periodMenu = document.getElementById("metricsPeriodMenu");
         const mandatoryGrid = document.getElementById("metricsMandatoryGrid");
         const additionalGrid = document.getElementById("metricsAdditionalGrid");
         const bonusContainer = document.getElementById("metricsBonusBox");
@@ -204,8 +200,8 @@
 
         if (!model.hasData) {
             if (periodLabel) periodLabel.textContent = "Период недоступен";
-            if (periodMenu) periodMenu.innerHTML = "";
-            setDropdownOpen(false);
+            showUpdateTime(null);
+            renderedCardsKey = null;
             mandatoryGrid.innerHTML = "";
             additionalGrid.innerHTML = "";
             if (bonusContainer) bonusContainer.innerHTML = "";
@@ -222,42 +218,26 @@
         if (periodLabel) {
             periodLabel.textContent = formatPeriodLabel(activePeriod);
         }
-        if (periodMenu) {
-            const options = document.createDocumentFragment();
-            model.periods.forEach((period, index) => {
-                const option = document.createElement("button");
-                const selected = index === model.selectedPeriodIndex;
-                option.type = "button";
-                option.className = "custom-select-option";
-                option.classList.toggle("is-selected", selected);
-                option.setAttribute("role", "option");
-                option.setAttribute("aria-selected", String(selected));
-                option.dataset.periodIndex = String(index);
-                option.textContent = formatPeriodLabel(period);
-                options.append(option);
-            });
-            periodMenu.replaceChildren(options);
-        }
+        showUpdateTime(activePeriod, model.fetchedAt);
 
         if (stateBox) {
             stateBox.textContent = model.lastError || "";
             stateBox.style.display = model.lastError ? "block" : "none";
         }
 
-        const shouldAnimate = Boolean(animate || becameOpen) && isOpen;
-        if (shouldAnimate) {
-            mandatoryGrid.classList.add("is-animating");
-            additionalGrid.classList.add("is-animating");
+        const cardsKey = JSON.stringify([model.mandatoryCards, model.additionalCards]);
+        const cardsChanged = cardsKey !== renderedCardsKey;
+        if (cardsChanged) {
+            mandatoryGrid.replaceChildren(...model.mandatoryCards.map(renderChartCard));
+            additionalGrid.replaceChildren(...model.additionalCards.map(renderChartCard));
+            renderedCardsKey = cardsKey;
         }
-
-        mandatoryGrid.replaceChildren(...model.mandatoryCards.map(renderChartCard));
-        additionalGrid.replaceChildren(...model.additionalCards.map(renderChartCard));
         if (bonusContainer) {
             bonusContainer.innerHTML = renderBonusBlock(model.allowance);
         }
 
-        if (shouldAnimate) {
-            triggerRingsSequenceAnimation([mandatoryGrid, additionalGrid]);
+        if (animate || becameOpen || (animateIfChanged && cardsChanged)) {
+            replayGaugeAnimation();
         }
     }
 
@@ -276,7 +256,8 @@
     function setPageContext({ url = "", isMesh, assistantsCount, forceSync = false, profileId: nextProfileId, academicYearId: nextYear } = {}) {
         if (profileId !== nextProfileId || academicYearId !== nextYear) {
             dashboardRequest += 1;
-            for (const id of ["metricsMandatoryGrid", "metricsAdditionalGrid", "metricsBonusBox", "metricsPeriodMenu", "metricsPeriodLabel", "metricsStateBox"]) {
+            renderedCardsKey = null;
+            for (const id of ["metricsMandatoryGrid", "metricsAdditionalGrid", "metricsBonusBox", "metricsMetaLine", "metricsPeriodLabel", "metricsStateBox"]) {
                 document.getElementById(id)?.replaceChildren();
             }
         }
@@ -320,44 +301,15 @@
         isInitialized = true;
 
         const accordionBtn = document.getElementById("metricsAccordionBtn");
-        const periodBtn = document.getElementById("metricsPeriodBtn");
-        const periodMenu = document.getElementById("metricsPeriodMenu");
         const refreshBtn = document.getElementById("metricsRefreshBtn");
 
         accordionBtn?.addEventListener("click", () => {
             setAccordionOpen(!isOpen, { byUser: true });
         });
 
-        periodBtn?.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const isExpanded = periodBtn.getAttribute("aria-expanded") === "true";
-            setDropdownOpen(!isExpanded);
-        });
-
-        periodMenu?.addEventListener("click", async (e) => {
-            const option = e.target.closest(".custom-select-option");
-            if (!option) return;
-            setDropdownOpen(false);
-            await window.MeshTeacherMetrics?.setSelectedPeriodIndex?.(Number(option.dataset.periodIndex), profileId, academicYearId);
-            renderDashboard(null, { animate: true });
-        });
-
-        document.addEventListener("click", (e) => {
-            if (!e.target.closest("#metricsPeriodDropdown")) {
-                setDropdownOpen(false);
-            }
-        });
-
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") {
-                setDropdownOpen(false);
-            }
-        });
-
         refreshBtn?.addEventListener("click", async () => {
-            setDropdownOpen(false);
             refreshBtn.classList.add("is-loading");
-            pendingAnimateOnStorage = true;
+            replayGaugeAnimation();
             try {
                 if (refreshCallback) {
                     await refreshCallback(true);
@@ -367,7 +319,6 @@
             } finally {
                 setTimeout(() => {
                     refreshBtn.classList.remove("is-loading");
-                    pendingAnimateOnStorage = false;
                 }, 600);
             }
         });
@@ -375,9 +326,7 @@
         if (chrome?.storage?.onChanged) {
             chrome.storage.onChanged.addListener((changes, area) => {
                 if (area === "local" && changes.teacherMetrics) {
-                    const shouldAnimate = pendingAnimateOnStorage;
-                    pendingAnimateOnStorage = false;
-                    renderDashboard(changes.teacherMetrics.newValue, { animate: shouldAnimate });
+                    renderDashboard(changes.teacherMetrics.newValue, { animateIfChanged: true });
                 }
             });
         }
@@ -390,6 +339,7 @@
         setAccordionOpen,
         setPageContext,
         renderDashboard,
+        replayGaugeAnimation,
         initMetricsUI
     };
 })();

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="css/settings.css">
     <link rel="stylesheet" href="css/launcher.css">
     <link rel="stylesheet" href="css/nexusui/sidepanel.css">
+    <link rel="stylesheet" href="css/nexusui/assistant-window.css">
     <style>
         .skills-classes-toolbar {
             display: flex;
@@ -84,6 +85,11 @@
 </head>
 <body>
     <svg class="kgc-nav-symbols" width="0" height="0" aria-hidden="true" focusable="false">
+        <symbol id="settingsInfoIcon" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="12" cy="7.8" r="1.2" fill="currentColor"/>
+            <path d="M11 11h1v5h1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
         <symbol id="kgc-nav-arrow" viewBox="0 0 16 16">
             <path d="M2 8h12m-5-4 5 4-5 4" fill="none" stroke="currentColor"
                 stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
@@ -107,11 +113,20 @@
     </div>
 
     <div class="tabs">
-        <button class="tab-btn active" data-tab="skills">Ассистенты</button>
-        <button class="tab-btn" data-tab="settings">Настройки</button>
-        <button type="button" class="tab-help-btn" data-open-guide title="Путеводитель" aria-label="Открыть путеводитель">?</button>
+        <button class="tab-btn active" data-tab="skills" aria-controls="tab-skills" aria-pressed="true">Ассистенты</button>
+        <button class="tab-btn" id="servicesTab" data-tab="services" aria-controls="tab-services" aria-pressed="false" disabled>Сервисы</button>
+        <button type="button" class="tab-help-btn settings-trigger" id="settingsTrigger" aria-label="Настройки" title="Настройки" aria-haspopup="dialog" aria-controls="settingsDialog">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19.47 10.14 21.90 10.61 21.90 13.39 19.47 13.86 19.11 14.95 18.60 15.97 19.99 18.02 18.02 19.99 15.97 18.60 14.95 19.11 13.86 19.47 13.39 21.90 10.61 21.90 10.14 19.47 9.05 19.11 8.03 18.60 5.98 19.99 4.01 18.02 5.40 15.97 4.89 14.95 4.53 13.86 2.10 13.39 2.10 10.61 4.53 10.14 4.89 9.05 5.40 8.03 4.01 5.98 5.98 4.01 8.03 5.40 9.05 4.89 10.14 4.53 10.61 2.10 13.39 2.10 13.86 4.53 14.95 4.89 15.97 5.40 18.02 4.01 19.99 5.98 18.60 8.03 19.11 9.05Z"/>
+                <circle cx="12" cy="12" r="3.3"/>
+            </svg>
+        </button>
+        <button type="button" class="tab-help-btn" data-open-guide title="Путеводитель" aria-label="Открыть путеводитель">
+            <svg width="20" height="20" aria-hidden="true" focusable="false"><use href="#settingsInfoIcon"></use></svg>
+        </button>
     </div>
 
+    <div class="tab-viewport">
     <!-- ВКЛАДКА 1: АССИСТЕНТЫ / БЫСТРЫЙ ДОСТУП -->
     <div id="tab-skills" class="tab-pane active">
         <div id="notClassJournalHint" style="display:none;">
@@ -144,11 +159,18 @@
         </div>
 
         <div id="dashboardRoot" class="dash-root" style="display:none;">
-            <!-- Экран 1: Главный (Роли + Сервисы) -->
+            <!-- Экран 1: Главный (Роли) -->
             <div id="dashScreenHome" class="dash-screen">
                 <header class="dash-topbar kgc-header">
                     <h2 class="dash-screen-title kgc-header__title" tabindex="-1">Ассистенты</h2>
+                    <svg class="section-symbol" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3.5" y="6.5" width="17" height="14" rx="4.5"/><path d="M12 6.5V3m-1.5 0h3M1.5 12v3m21-3v3M8.5 11v1.5m7-1.5v1.5M9 16q3 2 6 0"/>
+                    </svg>
                 </header>
+                <div class="home-welcome">
+                    <p id="homeGreeting"></p>
+                    <time id="homeDate"></time>
+                </div>
                 <div class="section-label">Роли</div>
                 <div class="links-list">
                     <button type="button" class="link-btn kgc-nav-trigger" data-role-open="teacher">
@@ -169,20 +191,9 @@
                     </button>
                 </div>
 
-                <div class="section-label">Сервисы</div>
-                <div class="links-list">
-                    <button type="button" id="openReportsScreenBtn" class="link-btn kgc-nav-trigger">
-                        <span>
-                            <span class="link-title">Отчёты</span>
-                            <span id="reportsCountMeta" class="last-report-meta"></span>
-                            <span id="storageWarning" hidden>Хранилище расширения заполнено на 90% или больше. Новые отчёты могут не сохраниться.</span>
-                        </span>
-                        <span class="link-arrow"><svg class="kgc-nav-arrow" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg></span>
-                    </button>
-                </div>
             </div>
 
-            <!-- Экран 2: Инструменты выбранной роли (сетка 4 в ряд) -->
+            <!-- Экран 2: Инструменты выбранной роли (сетка 3 в ряд) -->
             <div id="dashScreenRole" class="dash-screen" hidden>
                 <header class="dash-topbar kgc-header">
                     <button type="button" id="roleBackBtn" class="kgc-nav-trigger kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">
@@ -202,27 +213,6 @@
                 </div>
             </div>
 
-            <!-- Экран 3: Отчёты (сетка до 8 отчётов, 4 в ряд) -->
-            <div id="dashScreenReports" class="dash-screen" hidden>
-                <header class="dash-topbar kgc-header">
-                    <button type="button" id="reportsBackBtn" class="kgc-nav-trigger kgc-header__nav kgc-btn kgc-btn--ghost kgc-btn--icon" title="Назад" aria-label="Назад">
-                        <svg class="kgc-nav-arrow kgc-nav-arrow--back" aria-hidden="true" focusable="false"><use href="#kgc-nav-arrow"></use></svg>
-                    </button>
-                    <h2 class="dash-screen-title kgc-header__title" tabindex="-1">Отчёты</h2>
-                </header>
-                <p id="privateReportsHint" class="last-report-hint" hidden>Отчёты доступны до закрытия всех окон инкогнито.</p>
-                <div id="reportsGrid" class="links-list reports-list"></div>
-                <div id="reportsEmptyState" class="empty-state" hidden>
-                    <strong>Отчётов пока нет</strong>
-                    <p>После завершения работы ассистента отчёт появится здесь автоматически.</p>
-                </div>
-                <div id="reportsFooter" class="reports-footer" hidden>
-                    <button type="button" id="clearReportsBtn" class="btn btn-danger reports-clear-btn">
-                        Очистить отчёты
-                    </button>
-                    <div class="last-report-hint">В памяти хранятся последние 9 запусков</div>
-                </div>
-            </div>
         </div>
 
         <!-- Скрытое хранилище живых карточек ассистентов (монтируются в модалку по клику) -->
@@ -232,7 +222,7 @@
                 <p class="settings-note" data-hw-note>Ассистент проверит будущие уроки всех групп и проставит «Без ДЗ» там, где есть пропуски.</p>
                 <p class="settings-note">Период: <span data-hw-period>Определяется по расписанию</span></p>
                 <button type="button" class="kgc-btn kgc-btn--primary" data-hw-live>Проверить и проставить «Без ДЗ»</button>
-                <button type="button" class="kgc-btn" data-hw-preview>Только проверить</button>
+                <button type="button" class="kgc-btn" data-hw-preview title="Обновить проверку">Только проверить</button>
             </section>
             <div id="assistantsAccordion" style="display:none;">
             <div id="metricsDashboardSection" class="metrics-dashboard" style="display:none;">
@@ -250,24 +240,8 @@
 
                     <div id="metricsAccordionBody" class="metrics-body">
                         <div class="metrics-toolbar">
-                            <div id="metricsPeriodDropdown" class="custom-select">
-                                <button
-                                    type="button"
-                                    id="metricsPeriodBtn"
-                                    class="custom-select-trigger"
-                                    aria-haspopup="listbox"
-                                    aria-expanded="false"
-                                >
-                                    <span id="metricsPeriodLabel" class="custom-select-value">Период</span>
-                                    <span class="custom-select-arrow" aria-hidden="true">▾</span>
-                                </button>
-                                <div
-                                    id="metricsPeriodMenu"
-                                    class="custom-select-menu"
-                                    role="listbox"
-                                    aria-label="Выбор периода"
-                                ></div>
-                            </div>
+                            <span>Расчётный период</span>
+                            <span id="metricsPeriodLabel"></span>
                             <button
                                 type="button"
                                 id="metricsRefreshBtn"
@@ -277,7 +251,6 @@
                             >↻</button>
                         </div>
 
-                        <div id="metricsMetaLine" class="metrics-meta-line"></div>
                         <div id="metricsStateBox" class="metrics-state-box" style="display:none;"></div>
 
                         <div class="metrics-section-caption">Обязательные</div>
@@ -297,6 +270,14 @@
 
         <!-- Контролы ассистента «Запуск уроков» -->
         <div id="lessonsControls">
+            <div class="assistant-lesson-gauge" hidden>
+                <svg viewBox="0 0 240 136" role="img" aria-label="Расписание уроков">
+                    <g data-lesson-segments></g>
+                    <text x="120" y="91" text-anchor="middle" data-lesson-count></text>
+                    <text x="120" y="113" text-anchor="middle" class="assistant-gauge-label">Уроков сегодня</text>
+                </svg>
+            </div>
+            <div class="assistant-lesson-schedule">
             <div class="lessons-toolbar">
                 <span class="skill-category-title" id="lessonsDateLabel">Уроки на сегодня</span>
                 <button
@@ -311,8 +292,12 @@
             <div id="lessonsList" class="lessons-list">
                 <div class="lessons-empty">Загрузка расписания…</div>
             </div>
+            </div>
 
-            <div class="card">
+            <div class="card assistant-options">
+                <button type="button" class="options-info" data-options-help="lessons" aria-label="Справка по настройкам «Запуск уроков»" title="О настройках" aria-haspopup="dialog" aria-controls="optionsHelp">
+                    <svg width="20" height="20" aria-hidden="true" focusable="false"><use href="#settingsInfoIcon"></use></svg>
+                </button>
                 <label class="check-row">
                     <input type="checkbox" id="lessonsAllDay">
                     <span>Пройти все оставшиеся уроки за день</span>
@@ -321,7 +306,6 @@
                     <input type="checkbox" id="lessonsAutoAttach" aria-describedby="lessonsAutoAttachHint">
                     <span>Подбирать сценарий, если он не прикреплён</span>
                 </label>
-                <p id="lessonsAutoAttachHint" class="settings-note">Приоритет — сценарий урока в КТП, затем подбор по дидактическим единицам в каталоге МЭШ. Урок без подтверждённого сценария пропускается.</p>
             </div>
 
             <div class="actions">
@@ -345,7 +329,10 @@
                 <div class="skills-classes-empty">Загрузка классов…</div>
             </div>
 
-            <div class="card">
+            <div class="card assistant-options">
+                <button type="button" class="options-info" data-options-help="skills" aria-label="Справка по настройкам «Учебные умения»" title="О настройках" aria-haspopup="dialog" aria-controls="optionsHelp">
+                    <svg width="20" height="20" aria-hidden="true" focusable="false"><use href="#settingsInfoIcon"></use></svg>
+                </button>
                 <label class="check-row">
                     <input type="checkbox" id="forceRecalc">
                     <span>Переоценивать уже выставленные</span>
@@ -363,8 +350,43 @@
         </div>
     </div>
 
-    <!-- ВКЛАДКА 2: НАСТРОЙКИ -->
-    <div id="tab-settings" class="tab-pane">
+    <div id="tab-services" class="tab-pane" inert>
+        <section id="servicesContent" aria-labelledby="servicesTitle" hidden>
+            <header class="dash-topbar kgc-header">
+                <h2 id="servicesTitle" class="dash-screen-title kgc-header__title" tabindex="-1">Сервисы</h2>
+                    <svg class="section-symbol" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/>
+                    </svg>
+            </header>
+            <header class="reports-heading">
+                <h3 id="reportsTitle" class="section-label">Отчёты</h3>
+                            <span id="reportsCountMeta" class="last-report-meta"></span>
+                            <span id="storageWarning" hidden>Хранилище расширения заполнено на 90% или больше. Новые отчёты могут не сохраниться.</span>
+            </header>
+                <p id="privateReportsHint" class="last-report-hint" hidden>Отчёты доступны до закрытия всех окон инкогнито.</p>
+                <div id="reportsGrid" class="links-list reports-list"></div>
+                <div id="reportsEmptyState" class="empty-state" hidden>
+                    <strong>Отчётов пока нет</strong>
+                    <p>После завершения работы ассистента отчёт появится здесь автоматически.</p>
+                </div>
+                <div id="reportsFooter" class="reports-footer" hidden>
+                    <button type="button" id="clearReportsBtn" class="btn btn-danger reports-clear-btn">
+                        Очистить отчёты
+                    </button>
+                    <div class="last-report-hint">В памяти хранятся последние 9 запусков</div>
+                </div>
+        </section>
+    </div>
+    </div>
+
+    <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+        <header class="guide-header">
+            <h2 id="settingsTitle" class="guide-title">Настройки</h2>
+            <button type="button" id="closeSettings" class="guide-close-btn" aria-label="Закрыть настройки" autofocus>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+        </header>
+        <div id="tab-settings" class="settings-content">
         <div class="section-label">Настройки оформления</div>
 
         <div class="card">
@@ -515,8 +537,6 @@
             </div>
         </div>
 
-        <hr class="settings-divider">
-
         <div class="section-label">Настройки журнала</div>
 
         <div class="card">
@@ -653,19 +673,81 @@
         <div id="saveStatus" class="save-status" role="status"></div>
     </div>
 
+    </dialog>
+
     <!-- Резервный блок скрыт — управление и прогресс перенесены в аккордеон ассистента -->
     <div id="bottomPanel" class="bottom-panel neutral" style="display:none;"></div>
 
     <dialog id="assistantModal" class="assistant-modal" aria-labelledby="assistantModalTitle">
         <div class="assistant-modal-header">
-            <span id="assistantModalTitle" class="assistant-modal-title">Ассистент</span>
             <div class="assistant-modal-actions">
-                <button type="button" id="favoriteAssistantModalBtn" class="guide-close-btn favorite-modal-btn" title="Добавить в избранное" aria-label="Добавить в избранное" aria-pressed="false">☆</button>
-                <button type="button" id="refreshAssistantModalBtn" class="guide-close-btn" title="Обновить" aria-label="Обновить" hidden>↻</button>
-                <button type="button" id="closeAssistantModalBtn" class="guide-close-btn" title="Закрыть" aria-label="Закрыть">✕</button>
+                <button type="button" id="assistantHelpBtn" class="guide-close-btn" data-options-help="module" title="Об ассистенте" aria-label="Об ассистенте" aria-controls="optionsHelp" aria-haspopup="dialog">
+                    <svg width="20" height="20" aria-hidden="true" focusable="false"><use href="#settingsInfoIcon"></use></svg>
+                </button>
+                <button type="button" id="favoriteAssistantModalBtn" class="guide-close-btn favorite-modal-btn" title="Добавить в избранное" aria-label="Добавить в избранное" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path id="favoriteStarPath" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
+                <button type="button" id="refreshAssistantModalBtn" class="guide-close-btn" title="Обновить" aria-label="Обновить" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v4h-4M4 17v-4h4"/><path d="M5.6 9a7 7 0 0 1 11-2.2L20 11M4 13l3.4 4.2a7 7 0 0 0 11-2.2"/></svg></button>
+                <button type="button" id="closeAssistantModalBtn" class="guide-close-btn" title="Закрыть" aria-label="Закрыть"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
             </div>
         </div>
-        <div id="assistantModalHost" class="assistant-modal-body"></div>
+        <div class="assistant-window-heading">
+            <span id="assistantModalIcon" class="assistant-window-icon" aria-hidden="true"></span>
+            <div>
+                <h1 id="assistantModalTitle">Ассистент</h1>
+                <p id="assistantModalDate" hidden></p>
+                <p id="metricsMetaLine" class="metrics-meta-line"></p>
+            </div>
+        </div>
+        <div class="assistant-window-scroll">
+            <div id="assistantModalHost" class="assistant-modal-body"></div>
+        </div>
+        <div id="assistantModalFooter" class="assistant-window-footer"></div>
+    </dialog>
+
+    <dialog id="optionsHelp" class="guide-dialog options-help" aria-labelledby="optionsHelpTitle">
+        <header>
+            <h2 id="optionsHelpTitle">О настройках</h2>
+            <button type="button" class="options-info" data-close-help aria-label="Закрыть справку" autofocus>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+        </header>
+        <div class="assistant-modal-body">
+            <dl data-help-for="module-lessons" hidden>
+                <dt>Запуск уроков</dt>
+                <dd>Сверьте расписание на сегодня. Нажмите на урок со стрелкой, чтобы раскрыть тему. Дуга показывает уроки дня.</dd>
+                <dt>Как запустить</dt>
+                <dd>Выберите настройки внизу и нажмите «Запустить». Ассистент учитывает время начала урока и наличие сценария.</dd>
+            </dl>
+            <dl data-help-for="module-skills" hidden>
+                <dt>Учебные умения</dt>
+                <dd>Выберите один или несколько классов. Нажмите на выбранный класс ещё раз, чтобы снять выделение.</dd>
+                <dt>Перед запуском</dt>
+                <dd>Проверьте правила оценки в настройках расширения. После запуска ассистент выставляет оценки в журнале. Чтобы сохранить прежние оценки, оставьте переоценку выключенной.</dd>
+            </dl>
+            <dl data-help-for="module-no-homework" hidden>
+                <dt>Без ДЗ</dt>
+                <dd>Ассистент ищет будущие уроки, для которых домашнее задание ещё не указано.</dd>
+                <dt>Проверка и запись</dt>
+                <dd>Кнопка обновления в шапке запускает только проверку. Кнопка «Проверить и проставить „Без ДЗ“» внизу также вносит отметки в журнал.</dd>
+            </dl>
+            <dl data-help-for="module-metrics" hidden>
+                <dt>Показатели эффективности</dt>
+                <dd>Расчётный период указан над диаграммами. Если за текущий период ещё нет данных, проверьте даты последнего доступного периода.</dd>
+                <dt>Как читать диаграммы</dt>
+                <dd>Крупное число показывает результат, маленькое под ним — целевое значение, если оно задано. Внизу показана примерная надбавка.</dd>
+            </dl>
+            <dl data-help-for="lessons" hidden>
+                <dt>Пройти все оставшиеся уроки за день</dt>
+                <dd>Ассистент будет запускать подходящие уроки по очереди, по расписанию. Если выключить, он запустит только первый подходящий урок.</dd>
+                <dt>Подбирать сценарий, если он не прикреплён</dt>
+                <dd id="lessonsAutoAttachHint">Сначала ассистент проверит сценарий в КТП. Если его нет, поищет в каталоге МЭШ по дидактическим единицам урока. Если подтвердить сценарий не получится, ассистент пропустит урок.</dd>
+            </dl>
+            <dl data-help-for="skills" hidden>
+                <dt>Переоценивать уже выставленные</dt>
+                <dd>Ассистент заново оценит умения за текущий период. Ранее выставленные оценки могут измениться. Если выключить, ассистент пропустит уже оценённых учеников.</dd>
+                <dt>Пройти все классы по списку</dt>
+                <dd>При включении ручной выбор сбросится. Ассистент обработает все классы из списка. Чтобы обработать только часть классов, выключите опцию и отметьте нужные классы.</dd>
+            </dl>
+        </div>
     </dialog>
 
     <dialog id="guideDialog" class="guide-dialog">
@@ -729,7 +811,7 @@
 
             <div class="guide-section">
                 <div class="guide-section-title">Полезно знать</div>
-                <p>Пороги среднего балла, процент пропусков, тему и размер шрифта можно настроить во вкладке <strong>«Настройки»</strong>.</p>
+                <p>Во вкладке <strong>«Сервисы»</strong> хранится история отчётов. Чтобы изменить тему, размер шрифта или правила оценки, нажмите на шестерёнку рядом с вкладками.</p>
             </div>
 
             <details class="guide-changelog">

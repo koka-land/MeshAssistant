@@ -270,7 +270,7 @@
         return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
     }
 
-    async function fetchTeacherClasses(context) {
+    async function fetchTeacherClasses(context, onFirstName) {
         assertApiContext(context);
         const token = getCookie("aupd_token");
         const aid = context.profileContext.academicYearId;
@@ -280,9 +280,9 @@
         };
         if (token) headers["auth-token"] = token;
 
-        let teacherId = null;
+        let teacher = null;
         try {
-            teacherId = await globalThis.MeshSubjectContext.readTeacherId(fetch, {
+            teacher = await globalThis.MeshSubjectContext.readTeacherIdentity(fetch, {
                 token, profileId: context.profileContext.profileId, academicYearId: aid,
                 subsystemId: getCookie("subsystem_id") || "", currentRole: getCookie("aupd_current_role") || ""
             }, true);
@@ -291,6 +291,7 @@
         }
 
         assertApiContext(context);
+        const teacherId = teacher?.profileId;
         if (!teacherId) {
             throw new Error("Не удалось определить ID учителя. Обновите страницу МЭШ.");
         }
@@ -327,6 +328,7 @@
         assertApiContext(context);
         const items = Array.isArray(data) ? data : (data.items || data.data || []);
 
+        if (teacher.firstName) onFirstName?.(teacher.firstName);
         const byClass = new Map();
         for (const item of items) {
             if (!item || item.cancelled || item.replaced || item.is_replaced || item.replacement || !item.group_id) continue;

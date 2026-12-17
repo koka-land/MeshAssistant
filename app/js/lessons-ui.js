@@ -21,6 +21,8 @@
     let isPaused = false;
     let lastReportId = null;
     let cachedLessons = [];
+    // Expansion belongs to an individual timetable entry, never to the time slot.
+    const expandedTopics = new Set();
     let cachedScheduleIssues = [];
     let cachedMaterialIssues = [];
     let cachedScheduleError = "";
@@ -87,6 +89,47 @@
         if (loading && startBtnEl) startBtnEl.disabled = true;
     }
 
+    let queueDisplay = null;
+
+    function renderLessonArc() {
+        const gauge = listEl?.closest?.("#lessonsControls")?.querySelector(".assistant-lesson-gauge svg");
+        if (!gauge || !cachedLessons.length) return;
+        const queue = queueDisplay?.date === cachedDateKey ? queueDisplay?.items : null;
+        const completed = queue?.filter(item => item.phase === "done").length ?? 0;
+        const firstQueued = queue?.findIndex(item => item.phase !== "skipped") ?? 0;
+        const total = queue ? (firstQueued < 0 ? 0 : queue.length - firstQueued) : cachedLessons.length;
+        const count = gauge.querySelector("[data-lesson-count]");
+        count.textContent = queue ? completed + " / " + total : String(total);
+        gauge.querySelector(".assistant-gauge-label").textContent = queue ? "Уроков обработано" : "Уроков сегодня";
+        gauge.setAttribute("aria-label", !queue ? `Уроков сегодня: ${total}` : `Обработано ${completed} из ${total} уроков`);
+        const point = fraction => {
+            const angle = Math.PI * fraction;
+            return `${120 - 104 * Math.cos(angle)} ${120 - 104 * Math.sin(angle)}`;
+        };
+        const segments = gauge.querySelector("[data-lesson-segments]");
+        const slot = item => `${item.scheduledStartAt}/${item.scheduledEndAt}`;
+        const keyCounts = new Map();
+        cachedLessons.forEach(lesson => keyCounts.set(slot(lesson), (keyCounts.get(slot(lesson)) || 0) + 1));
+        const queueBySlot = new Map();
+        queue?.forEach(item => {
+            const key = `${item.start}/${item.end}`;
+            queueBySlot.set(key, queueBySlot.has(key) ? "pending" : item.phase);
+        });
+        cachedLessons.forEach((lesson, i) => {
+            let path = segments.children[i];
+            if (!path) {
+                path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                segments.append(path);
+            }
+            const n = cachedLessons.length;
+            path.setAttribute("d", `M${point((i + .13) / n)} A104 104 0 0 1 ${point((i + .87) / n)}`);
+            const key = slot(lesson);
+            path.dataset.phase = queue && keyCounts.get(key) === 1 && Number.isFinite(lesson.scheduledStartAt)
+                ? queueBySlot.get(key) || "skipped" : getLessonTimeState(lesson, Date.now()) === "current" ? "active" : "pending";
+        });
+        while (segments.children.length > cachedLessons.length) segments.lastElementChild.remove();
+    }
+
     function setRunningState(running) {
         isRunning = Boolean(running);
         if (!isRunning) {
@@ -120,6 +163,8 @@
     function applySnapshot(snap) {
         if (!card) return;
         if (!snap?.active || !snap.state) {
+            if (isRunning) queueDisplay = null;
+            renderLessonArc();
             if (isRunning) {
                 setRunningState(false);
             }
@@ -127,6 +172,8 @@
         }
 
         const st = snap.state;
+        queueDisplay = st.queueDisplay ?? null;
+        renderLessonArc();
         isPaused = Boolean(st.paused);
         setRunningState(true);
         card.setCollapsed(false);
@@ -157,29 +204,22 @@
         }
     }
 
-    function createLessonRow(lesson, { isPast = false, isCurrent = false } = {}) {
-        const row = document.createElement("div");
-        row.className = `lesson-item${isPast ? " is-past" : ""}${isCurrent ? " is-current" : ""}`;
+    function createLessonRow(lesson, { index, isPast = false, isCurrent = false } = {}) {
+        const topic = typeof lesson.lessonName === "string" ? lesson.lessonName.trim() : "";
+        const row = document.createElement(topic ? "button" : "div");
+        row.className = `lesson-item lesson-card launch-lesson${isPast ? " is-past" : ""}${isCurrent ? " is-current" : ""}`;
 
-        const timeLabel = lesson.startTime && lesson.endTime
-            ? `${lesson.startTime}–${lesson.endTime}`
-            : (lesson.startTime || "");
+        const interval = [lesson.startTime, lesson.endTime].filter(Boolean).join("–");
+        const number = lesson.lessonNumber != null
+            ? `<span class="lesson-num">${escapeHtml(lesson.lessonNumber)}</span>` : "";
+        const time = lesson.startTime
+            ? `<span class="lesson-time" title="${escapeHtml(interval)}" aria-label="${escapeHtml(interval)}">${escapeHtml(lesson.startTime)}</span>` : "";
+        const clock = number || time ? `<span class="lesson-clock">${number}${time}</span>` : "";
+        const group = lesson.groupName
+            ? `<span class="lesson-group">${escapeHtml(lesson.groupName)}</span>` : "";
+        const replaced = lesson.isReplaced ? '<span class="lesson-badge-replaced">Замена</span>' : "";
+        const details = group || replaced ? `<span class="lesson-details">${group}${replaced}</span>` : "";
 
-        const numHtml = lesson.lessonNumber != null
-            ? `<span class="lesson-num">${escapeHtml(lesson.lessonNumber)}</span>`
-            : "";
-
-        const metaText = timeLabel
-            ? `<span class="lesson-time">${escapeHtml(timeLabel)}</span>`
-            : "";
-
-        const replacedHtml = lesson.isReplaced
-            ? `<span class="lesson-badge-replaced">Замена</span>`
-            : "";
-
-        const metaBlock = (numHtml || metaText || replacedHtml)
-            ? `<div class="lesson-meta">${numHtml}${metaText}${replacedHtml}</div>`
-            : "";
 
         const isSmart = Boolean(lesson.pickedBySmartPick);
         const tagClass = isSmart
@@ -189,15 +229,45 @@
             ? "Автоподбор"
             : (lesson.hasScenario ? "Сценарий" : "Нет сценария");
         const title = escapeHtml(lesson.displayTitle || `${lesson.className} · ${lesson.subjectName}`);
-        const tooltip = escapeHtml(lesson.lessonName ? `${lesson.displayTitle} — ${lesson.lessonName}` : lesson.displayTitle);
-
+        const arrow = topic ? `
+            <svg class="lesson-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"/>
+            </svg>` : "";
         row.innerHTML = `
-            <div class="lesson-main">
-                ${metaBlock}
-                <span class="lesson-title" title="${tooltip}">${title}</span>
-            </div>
-            <span class="lesson-tag ${tagClass}">${tagText}</span>
+            <span class="launch-lesson-header">
+                ${clock}
+                <span class="lesson-main">
+                    <strong class="lesson-heading">${title}</strong>
+                    ${details}
+                </span>
+                <span class="lesson-tag ${tagClass}">${tagText}</span>
+                ${arrow}
+            </span>
         `;
+        if (topic) {
+            row.type = "button";
+            const key = JSON.stringify([lesson.id ?? index, lesson.groupId ?? lesson.groupName,
+                lesson.className, lesson.subjectName, lesson.startTime, topic]);
+            const panel = document.createElement("span");
+            panel.className = "lesson-topic";
+            panel.id = "launch-lesson-topic-" + index;
+            const text = document.createElement("span");
+            text.textContent = topic;
+            panel.appendChild(text);
+            row.appendChild(panel);
+            row.setAttribute("aria-controls", panel.id);
+            const show = expanded => {
+                row.setAttribute("aria-expanded", String(expanded));
+                panel.setAttribute("aria-hidden", String(!expanded));
+            };
+            show(expandedTopics.has(key));
+            row.addEventListener("click", () => {
+                if (expandedTopics.has(key)) expandedTopics.delete(key);
+                else expandedTopics.add(key);
+                show(expandedTopics.has(key));
+            });
+        }
         return row;
     }
 
@@ -232,6 +302,7 @@
         cachedScheduleError = typeof result?.error === "string" ? result.error : "";
         cachedScheduleCode = typeof result?.code === "string" && /^[A-Z_]{1,80}$/.test(result.code) ? result.code : "";
         loaded = !cachedScheduleError && result?.ok !== false;
+        if (!loaded || cachedDateKey !== result?.scheduleDate || !result?.lessons?.length) expandedTopics.clear();
         cachedDateKey = loaded ? (result?.scheduleDate) : "";
         if (!loaded) cachedLessons = [];
         renderLessons(loaded ? (result?.lessons || []) : [], cachedScheduleError);
@@ -244,6 +315,12 @@
             const [, month, day] = getTodayDateKey().split("-");
             dateLabelEl.textContent = "Уроки на сегодня (" + day + "." + month + ")";
         }
+
+        const schedule = listEl.closest?.(".assistant-lesson-schedule");
+        const gauge = schedule?.previousElementSibling;
+        const hasLessons = Array.isArray(lessons) && lessons.length > 0;
+        schedule?.classList.toggle("is-empty-day", !errorText && !hasLessons);
+        if (gauge) gauge.hidden = Boolean(errorText) || !hasLessons;
 
         if (errorText) {
             listEl.innerHTML = `<div class="lessons-empty">${escapeHtml(errorText)}${cachedScheduleCode ? " (" + escapeHtml(cachedScheduleCode) + ")" : ""}</div>`;
@@ -262,6 +339,7 @@
         }
 
         cachedLessons = lessons;
+        renderLessonArc();
         const now = Date.now();
         lastTimeStateKey = computeLessonsTimeStateKey(lessons, now);
         const allowWithoutScenario = Boolean(autoAttachCheckboxEl?.checked);
@@ -282,7 +360,7 @@
                 }
             }
 
-            const row = createLessonRow(lesson, { isPast, isCurrent });
+            const row = createLessonRow(lesson, { index, isPast, isCurrent });
             for (const issue of cachedScheduleIssues) {
                 if (!Array.isArray(issue?.recordIndexes) || !issue.recordIndexes.includes(index)) continue;
                 const text = scheduleIssueText(issue);
@@ -317,6 +395,7 @@
 
         setLoading(true);
         if (listEl && !loaded) {
+            listEl.closest?.(".assistant-lesson-schedule")?.classList.remove("is-empty-day");
             listEl.innerHTML = `<div class="lessons-empty">Загрузка расписания…</div>`;
         }
 
@@ -361,6 +440,8 @@
         checkLessonsTimeTransition();
         if (loading || cachedDateKey !== getTodayDateKey() || startBtnEl?.disabled) return;
 
+        queueDisplay = null;
+        renderLessonArc();
         isStarting = true;
         cachedMaterialIssues = [];
         isPaused = false;
@@ -526,11 +607,15 @@
 
         if (msg.type === "today_schedule") return true;
         if (msg.type === "lessons_schedule_invalidated") {
+            queueDisplay = null;
             invalidateSchedule();
             return true;
         }
 
         if (msg.assistantId !== "lessons") return false;
+        if (msg.queueDisplay) queueDisplay = msg.queueDisplay;
+        else if (msg.protectedStop || msg.type === "route_changed" || msg.type === "context_paused") queueDisplay = null;
+        renderLessonArc();
         if (msg.type === "material_diagnostics") {
             cachedMaterialIssues = Array.isArray(msg.materialIssues)
                 ? msg.materialIssues.filter(issue => typeof issue?.code === "string" &&

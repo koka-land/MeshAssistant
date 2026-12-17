@@ -334,9 +334,10 @@
             (async () => {
                 const context = captureApiContext();
                 requireApiProfile(data.profileContext, context);
-                const classes = await window.MeshAssistants.skills.fetchTeacherClasses(context);
+                let firstName;
+                const classes = await window.MeshAssistants.skills.fetchTeacherClasses(context, name => { firstName = name; });
                 assertApiContext(context);
-                sendResponse?.({ ok: true, classes, profileContext: context.profileContext });
+                sendResponse?.({ ok: true, classes, profileContext: context.profileContext, ...(firstName && { firstName }) });
             })().catch(err => sendResponse?.({ ok: false, error: safeApiMessage(err) }));
             return true;
         }

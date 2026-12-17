@@ -42,8 +42,16 @@ function createAssistantCard({
                                 <rect x="3.5" y="3.5" width="9" height="9" rx="1.2"/>
                             </svg>
                         </button>
-                        <button type="button" class="panel-collapse-btn" data-role="collapseBtn" aria-expanded="true" title="Свернуть">▾</button>
-                        <button type="button" class="player-btn" data-role="dismissBtn" title="Закрыть" aria-label="Закрыть" disabled>✕</button>
+                        <button type="button" class="player-btn panel-collapse-btn" data-role="collapseBtn" aria-expanded="true" title="Свернуть" aria-label="Свернуть">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="m6 9 6 6 6-6"/>
+                            </svg>
+                        </button>
+                        <button type="button" class="player-btn" data-role="dismissBtn" title="Закрыть" aria-label="Закрыть" disabled>
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                                <path d="m6 6 12 12M18 6 6 18"/>
+                            </svg>
+                        </button>
                     </div>
                 </div>
 
@@ -133,8 +141,8 @@ function createAssistantCard({
         isCollapsed = Boolean(collapsed);
         refs.details.style.display = isCollapsed ? "none" : "block";
         refs.collapseBtn.setAttribute("aria-expanded", String(!isCollapsed));
-        refs.collapseBtn.textContent = isCollapsed ? "▾" : "▴";
         refs.collapseBtn.title = isCollapsed ? "Развернуть" : "Свернуть";
+        refs.collapseBtn.setAttribute("aria-label", refs.collapseBtn.title);
     }
 
     refs.header.addEventListener("click", () => {

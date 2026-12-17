@@ -206,6 +206,22 @@
     flex-shrink: 0;
 }
 
+.run-controls .player-btn {
+    display: grid;
+    place-items: center;
+    padding: 0;
+}
+
+.run-controls .player-btn > svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+}
+
+.run-controls .player-btn > svg[hidden] {
+    display: none;
+}
+
 .player-btn {
     color: var(--text);
 }

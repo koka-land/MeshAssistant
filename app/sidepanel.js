@@ -116,7 +116,7 @@ async function refreshLastReportLink() {
     }
     if (countMeta) {
         if (!reports.length) {
-            countMeta.textContent = "Нет сохранённых отчётов";
+            countMeta.textContent = "";
         } else {
             const last = reports[0];
             const time = new Date(last.createdAt).toLocaleString("ru-RU", {
@@ -125,7 +125,7 @@ async function refreshLastReportLink() {
                 hour: "2-digit",
                 minute: "2-digit"
             });
-            countMeta.textContent = `Сохранено: ${reportsTotal} · посл. ${time}`;
+            countMeta.textContent = `Сохранено: ${reportsTotal} · Последний ${time}`;
         }
     }
 
@@ -163,7 +163,7 @@ function setAccordionOpen(btn, body, open) {
     const isOpen = Boolean(open);
     btn?.setAttribute("aria-expanded", String(isOpen));
     body?.classList.toggle("open", isOpen);
-    refreshPaneScroll(body?.closest(".tab-pane"));
+    refreshPaneScroll(body?.closest(".tab-pane, .settings-content"));
 }
 
 themeAccordionBtn?.addEventListener("click", () => {
@@ -431,8 +431,10 @@ function isSchoolMosUrl(url = "") {
 let teacherSessionRequest = 0;
 let hasAuthorizedTeacherSession = false;
 let activePanelProfile = null;
+let welcomeName = "";
+let updateHomeWelcome;
 
-function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, academicYearId = null, journalWindowId: confirmedWindowId = null }) {
+function applyPageAssistantsState({ state, firstName = "", url: resolvedUrl = "", profileId = null, academicYearId = null, journalWindowId: confirmedWindowId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl) &&
         Boolean(globalThis.MeshSubjectContext.normalizeProfileContext({ profileId, academicYearId }));
     const profileOnly = state === "profile_only" || state === "recovering";
@@ -440,8 +442,11 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
     const ownerChanged = isSchoolMos && !globalThis.MeshSubjectContext.sameProfileContext(activePanelProfile, nextProfile);
     const lostWorkspace = currentIsClassJournal && (!isSchoolMos || ownerChanged);
     activePanelProfile = nextProfile;
+    welcomeName = isSchoolMos ? (firstName || (ownerChanged ? "" : welcomeName)) : "";
+    updateHomeWelcome?.();
     if (isSchoolMos || profileOnly) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
+    globalThis.setFavoriteProfile?.(nextProfile?.profileId);
     journalWindowId = isSchoolMos ? confirmedWindowId : null;
 
     const assistantsCount = isSchoolMos ? 3 : 0;
@@ -449,11 +454,15 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
     const dashboardRoot = document.getElementById("dashboardRoot");
     if (dashboardRoot) {
         dashboardRoot.style.display = isSchoolMos || profileOnly ? "flex" : "none";
-        for (const button of dashboardRoot.querySelectorAll(".shortcut-tile, #openReportsScreenBtn")) {
-            button.disabled = !isSchoolMos;
+        for (const button of dashboardRoot.querySelectorAll(".shortcut-tile")) {
+            button.disabled = !isSchoolMos || (button.dataset?.favoriteSlot !== undefined && !favoriteReady);
         }
         document.getElementById("reportsCountMeta").hidden = !isSchoolMos;
-        if (profileOnly && document.getElementById("dashScreenReports").hidden === false) showDashScreen("home");
+        document.getElementById("servicesTab").disabled = !isSchoolMos;
+        document.getElementById("servicesContent").hidden = !isSchoolMos;
+        if (!isSchoolMos && document.getElementById("tab-services").classList?.contains("active")) {
+            selectPanelTab("skills");
+        }
     }
     if (assistantsSectionLabel) {
         assistantsSectionLabel.style.display = isSchoolMos ? "block" : "none";
@@ -617,19 +626,32 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 document.querySelectorAll(".tab-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
-
-        btn.classList.add("active");
-        const targetPane = document.getElementById(`tab-${btn.dataset.tab}`);
-        if (targetPane) {
-            targetPane.classList.add("active");
-            refreshPaneScroll(targetPane);
-            requestAnimationFrame(() => refreshPaneScroll(targetPane));
-        }
-    });
+    btn.addEventListener("click", () => selectPanelTab(btn.dataset.tab));
 });
+
+function selectPanelTab(name) {
+    if (name !== "skills" && (name !== "services" || !currentIsClassJournal || !activePanelProfile)) return;
+    const target = document.getElementById("tab-" + name);
+    if (!target || target.classList.contains("active")) return;
+    resetClearReportsArm();
+    document.querySelectorAll(".tab-btn").forEach(button => {
+        const selected = button.dataset.tab === name;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-pressed", String(selected));
+    });
+    document.querySelectorAll(".tab-pane").forEach(pane => {
+        pane.inert = pane !== target;
+        pane.classList.toggle("active", pane === target);
+    });
+    if (name === "services" && !reportsViewProfile) refreshLastReportLink();
+}
+
+const settingsDialog = document.getElementById("settingsDialog");
+document.getElementById("settingsTrigger")?.addEventListener("click", () => {
+    resetClearReportsArm();
+    if (!settingsDialog.open) settingsDialog.showModal();
+});
+document.getElementById("closeSettings")?.addEventListener("click", () => settingsDialog.close());
 
 async function loadSettingsUI() {
     const s = await globalThis.MeshSettings.read();
@@ -894,6 +916,10 @@ async function loadSkillsClasses(force = false) {
         if (request !== skillsClassesRequest) return;
         const profile = globalThis.MeshSubjectContext.normalizeProfileContext(res?.profileContext);
         if (res?.ok && profile && Array.isArray(res.classes)) {
+            if (res.firstName && !welcomeName && sameProfileContext(profile, activePanelProfile)) {
+                welcomeName = res.firstName;
+                updateHomeWelcome?.();
+            }
             const sameContext = sameProfileContext(profile, skillsProfileContext);
             if (!sameContext) {
                 selectedSkillsClassNames.clear();
@@ -1114,11 +1140,7 @@ function renderAssistantsStatusBlock() {
         btn.append(icon, labels, arrow);
 
         btn.addEventListener("click", () => {
-            document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-            document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
-            document.querySelector('.tab-btn[data-tab="skills"]')?.classList.add("active");
-            document.getElementById("tab-skills")?.classList.add("active");
-
+            selectPanelTab("skills");
             openAssistantModal(assistantId);
             if (isDismissible) {
                 clearStatusRemovalTimer(assistantId);
@@ -1340,6 +1362,32 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
 });
 
+const optionsHelp = document.getElementById("optionsHelp");
+if (optionsHelp) {
+    const dismissHelp = () => {
+        if (optionsHelp.open) optionsHelp.close();
+    };
+    optionsHelp.querySelector("[data-close-help]").addEventListener("click", dismissHelp);
+    optionsHelp.addEventListener("click", event => {
+        if (event.target !== optionsHelp) return;
+        const rect = optionsHelp.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) dismissHelp();
+    });
+    document.querySelectorAll("[data-options-help]").forEach(button => {
+        button.addEventListener("click", () => {
+            const general = button.dataset.optionsHelp === "module";
+            const key = general ? "module-" + activeModalAssistantId : button.dataset.optionsHelp;
+            const sections = [...optionsHelp.querySelectorAll("[data-help-for]")];
+            if (optionsHelp.open || !sections.some(section => section.dataset.helpFor === key)) return;
+            for (const section of sections) section.hidden = section.dataset.helpFor !== key;
+            document.getElementById("optionsHelpTitle").textContent = general ? "Об ассистенте" : "О настройках";
+            optionsHelp.showModal();
+            optionsHelp.querySelector(".assistant-modal-body").scrollTop = 0;
+        });
+    });
+}
+
 const guideDialog = document.getElementById("guideDialog");
 const closeGuideBtn = document.getElementById("closeGuideBtn");
 const guideVersionBadge = document.getElementById("guideVersionBadge");
@@ -1366,7 +1414,7 @@ guideDialog?.addEventListener("click", (e) => {
     }
 });
 
-// ===== Новая навигация: Роли -> Ярлыки 4 в ряд -> Центрированные модалки =====
+// ===== Новая навигация: Роли -> Ярлыки -> Окна ассистентов =====
 const ROLE_CONFIG = {
     teacher: {
         title: "Учитель",
@@ -1406,8 +1454,40 @@ function getAssistantIconSvg(assistantId, size = 22) {
 }
 
 const dashScreenHome = document.getElementById("dashScreenHome");
+const homeDate = document.getElementById("homeDate");
+const homeGreeting = document.getElementById("homeGreeting");
+if (homeDate && homeGreeting) {
+    const format = new Intl.DateTimeFormat("ru-RU", {
+        weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Moscow"
+    });
+    const periods = [
+        [5 * 60, "Доброй ночи"],
+        [12 * 60, "Доброго утра"],
+        [18 * 60, "Доброго дня"],
+        [23 * 60, "Доброго вечера"],
+        [24 * 60, "Доброй ночи"]
+    ];
+    let welcomeTimer;
+    updateHomeWelcome = () => {
+        clearTimeout(welcomeTimer);
+        const now = Date.now();
+        const { date, minute } = MeshSubjectContext.getMoscowScheduleTime(now);
+        const [until, greeting] = periods.find(([end]) => minute < end);
+        const message = welcomeName ? `${greeting}, ${welcomeName}!` : `${greeting}!`;
+        if (homeGreeting.textContent !== message) homeGreeting.textContent = message;
+        if (homeDate.dateTime !== date) {
+            const label = format.format(now);
+            homeDate.dateTime = date;
+            homeDate.textContent = label[0].toUpperCase() + label.slice(1);
+        }
+        welcomeTimer = setTimeout(updateHomeWelcome, (until - minute) * 60000 - now % 60000 + 50);
+    };
+    updateHomeWelcome();
+    document.addEventListener("visibilitychange", updateHomeWelcome);
+    window.addEventListener("pageshow", updateHomeWelcome);
+}
+
 const dashScreenRole = document.getElementById("dashScreenRole");
-const dashScreenReports = document.getElementById("dashScreenReports");
 const nexusDashboard = document.getElementById("dashboardRoot");
 const roleScreenTitle = document.getElementById("roleScreenTitle");
 const roleShortcutsGrid = document.getElementById("roleShortcutsGrid");
@@ -1422,10 +1502,36 @@ const clearReportsBtn = document.getElementById("clearReportsBtn");
 const assistantModal = document.getElementById("assistantModal");
 const assistantModalTitle = document.getElementById("assistantModalTitle");
 const assistantModalHost = document.getElementById("assistantModalHost");
+const assistantModalScroll = assistantModalHost?.parentElement;
+const assistantModalFooter = document.getElementById("assistantModalFooter");
+function syncWindowScrollEdges(host, wrapper) {
+    if (!host || !wrapper) return;
+    const { scrollTop, scrollHeight, clientHeight } = host;
+    wrapper.toggleAttribute("data-scroll-start", scrollTop > 1);
+    wrapper.toggleAttribute("data-scroll-end", scrollHeight - clientHeight - scrollTop > 1);
+}
+const scheduleList = document.getElementById("lessonsList");
+function syncScheduleEdges() {
+    if (activeModalAssistantId === "lessons") syncWindowScrollEdges(scheduleList, scheduleList);
+}
+scheduleList?.addEventListener("scroll", syncScheduleEdges, { passive: true });
+function syncAssistantScrollEdges() {
+    syncScheduleEdges();
+    syncWindowScrollEdges(assistantModalHost, assistantModalScroll);
+}
+assistantModalHost?.addEventListener("scroll", syncAssistantScrollEdges, { passive: true });
+const assistantModalResize = typeof ResizeObserver === "function" ? new ResizeObserver(syncAssistantScrollEdges) : null;
+if (assistantModalHost) assistantModalResize?.observe(assistantModalHost);
 const refreshAssistantModalBtn = document.getElementById("refreshAssistantModalBtn");
 const closeAssistantModalBtn = document.getElementById("closeAssistantModalBtn");
 
 let activeModalAssistantId = null;
+if (scheduleList && typeof MutationObserver === "function") {
+    new MutationObserver(syncScheduleEdges).observe(scheduleList, {
+        subtree: true, childList: true, attributeFilter: ["aria-expanded"]
+    });
+    scheduleList.addEventListener("transitionend", syncScheduleEdges);
+}
 let activeModalNode = null;
 let clearReportsArmed = null;
 let clearReportsTimer = null;
@@ -1435,12 +1541,11 @@ function showDashScreen(screenName) {
     if (nexusDashboard) nexusDashboard.dataset.nexusNavigation = screenName;
     if (dashScreenHome) dashScreenHome.hidden = screenName !== "home";
     if (dashScreenRole) dashScreenRole.hidden = screenName !== "role";
-    if (dashScreenReports) dashScreenReports.hidden = screenName !== "reports";
     if (screenName === "home" && dashboardReturnFocus) {
         dashboardReturnFocus.focus({ preventScroll: true });
         dashboardReturnFocus = null;
     } else {
-        const screen = screenName === "role" ? dashScreenRole : screenName === "reports" ? dashScreenReports : dashScreenHome;
+        const screen = screenName === "role" ? dashScreenRole : dashScreenHome;
         screen?.querySelector(".kgc-header__title")?.focus({ preventScroll: true });
     }
     resetClearReportsArm();
@@ -1452,69 +1557,445 @@ const roleFavoritesGrid = document.getElementById("roleFavoritesGrid");
 const roleAllLabel = document.getElementById("roleAllLabel");
 const favoriteAssistantModalBtn = document.getElementById("favoriteAssistantModalBtn");
 
-let favoriteAssistantIds = [];
+const FAVORITE_SLOT_COUNT = 3;
+const FAVORITE_LAYOUT_KEY = "nexusFavoriteSlots:v1:";
+const FAVORITE_MIGRATION_KEY = "nexusFavoriteSlots:legacyMigrated:v1";
+let favoriteProfile = null;
+let favoriteLayouts = {};
+let favoriteReady = false;
+let favoriteLoading = false;
+let favoriteLoadSerial = 0;
+let favoriteWritePending = false;
+let favoriteDrag = null;
+let suppressDragClickUntil = 0;
 let currentRoleId = "teacher";
+const favoriteNameOrder = new Intl.Collator("ru", { sensitivity: "base" });
+
+const availableRoles = new Set(Object.keys(ROLE_CONFIG));
+function favoriteStorage() {
+    return isIncognitoPanelContext() ? globalThis.MeshPrivateStorage : chrome.storage.local;
+}
+
+function emptyFavoriteSlots() {
+    return Array(FAVORITE_SLOT_COUNT).fill(null);
+}
+
+function normalizeFavoriteSlots(value, roleId) {
+    const valid = new Set((ROLE_CONFIG[roleId]?.tools || []).map(tool => tool.id));
+    const seen = new Set();
+    return emptyFavoriteSlots().map((_, index) => {
+        const id = Array.isArray(value) ? value[index] : null;
+        if (!valid.has(id) || seen.has(id)) return null;
+        seen.add(id);
+        return id;
+    });
+}
+
+function slotsFor(roleId = currentRoleId, layouts = favoriteLayouts) {
+    return normalizeFavoriteSlots(layouts?.[roleId], roleId);
+}
 
 function isAssistantFavorite(assistantId) {
-    return Boolean(assistantId) && favoriteAssistantIds.includes(assistantId);
+    return favoriteReady && Boolean(assistantId) && slotsFor().includes(assistantId);
 }
 
 function syncModalFavoriteButton(assistantId = activeModalAssistantId) {
     if (!favoriteAssistantModalBtn) return;
     const isFav = isAssistantFavorite(assistantId);
-    favoriteAssistantModalBtn.hidden = assistantId === "no-homework";
-    favoriteAssistantModalBtn.disabled = !assistantId || assistantId === "no-homework";
+    favoriteAssistantModalBtn.disabled = !assistantId || !favoriteReady || favoriteWritePending;
     favoriteAssistantModalBtn.classList.toggle("is-favorite", isFav);
     favoriteAssistantModalBtn.setAttribute("aria-pressed", String(isFav));
-    favoriteAssistantModalBtn.textContent = isFav ? "★" : "☆";
+    favoriteAssistantModalBtn.querySelector("svg")?.setAttribute("fill", isFav ? "currentColor" : "none");
     const label = isFav ? "Убрать из избранного" : "Добавить в избранное";
     favoriteAssistantModalBtn.title = label;
     favoriteAssistantModalBtn.setAttribute("aria-label", label);
 }
 
-async function loadFavoriteAssistants() {
-    try {
-        const area = isIncognitoPanelContext() ? globalThis.MeshPrivateStorage : chrome.storage.local;
-        const data = await area.get(FAVORITE_ASSISTANTS_STORAGE_KEY);
-        const list = Array.isArray(data[FAVORITE_ASSISTANTS_STORAGE_KEY])
-            ? data[FAVORITE_ASSISTANTS_STORAGE_KEY]
-            : [];
-        favoriteAssistantIds = [...new Set(list.filter(Boolean))];
-    } catch {
-        favoriteAssistantIds = [];
+// Keep the pre-slot array untouched. It has no owner identifier: import only once
+// in this storage partition, into the first confirmed profile, and retain overflow.
+function migrateFavoriteLayouts(list) {
+    const legacy = Array.isArray(list) ? [...new Set(list.filter(id => typeof id === "string"))] : [];
+    return Object.fromEntries(Object.keys(ROLE_CONFIG).map(roleId => {
+        const allowed = legacy.filter(id => ROLE_CONFIG[roleId].tools.some(tool => tool.id === id));
+        return [roleId, normalizeFavoriteSlots(allowed, roleId)];
+    }));
+}
+
+function favoriteKey(profile = favoriteProfile) {
+    return FAVORITE_LAYOUT_KEY + encodeURIComponent(profile);
+}
+
+function favoriteLock(fn) {
+    return navigator.locks.request("nexus-ui-demo-favorite-slots-v1", fn);
+}
+
+function showFavoriteError(message) {
+    favoriteNotice.textContent = message;
+    favoriteNotice.hidden = !message;
+}
+
+function setFavoriteProfile(profileId) {
+    const next = profileId == null || !String(profileId).trim() ? null : String(profileId);
+    if (next === favoriteProfile && (favoriteReady || favoriteLoading || next === null)) return;
+    if (next !== favoriteProfile) {
+        closeFavoritePicker();
+        clearFavoriteDrag();
+        // A modal opened for another confirmed profile must not remain actionable.
+        if (favoriteProfile !== null && activeModalAssistantId) closeAssistantModal();
     }
+    favoriteProfile = next;
+    favoriteLoading = next !== null;
+    favoriteReady = false;
+    favoriteLayouts = {};
+    const serial = ++favoriteLoadSerial;
+    showFavoriteError("");
+    if (currentRoleId && !dashScreenRole.hidden) renderRoleShortcuts(currentRoleId);
     syncModalFavoriteButton();
-    if (dashScreenRole && !dashScreenRole.hidden) {
-        renderRoleShortcuts(currentRoleId);
+    if (next === null) return;
+    const key = favoriteKey(next);
+    return favoriteLock(async () => {
+        const area = favoriteStorage();
+        const data = await area.get([key, FAVORITE_MIGRATION_KEY, FAVORITE_ASSISTANTS_STORAGE_KEY]);
+        if (serial !== favoriteLoadSerial || next !== favoriteProfile) return null;
+        if (data[key] && typeof data[key] === "object" && !Array.isArray(data[key])) return data[key];
+        if (!data[FAVORITE_MIGRATION_KEY]) {
+            const layouts = migrateFavoriteLayouts(data[FAVORITE_ASSISTANTS_STORAGE_KEY]);
+            await area.set({ [key]: layouts, [FAVORITE_MIGRATION_KEY]: true });
+            return layouts;
+        }
+        return {};
+    }).then(layouts => {
+        if (serial !== favoriteLoadSerial || next !== favoriteProfile || !layouts) return;
+        favoriteLayouts = layouts;
+        favoriteReady = true;
+        if (currentRoleId && !dashScreenRole.hidden) renderRoleShortcuts(currentRoleId);
+        syncModalFavoriteButton();
+    }).catch(() => {
+        if (serial === favoriteLoadSerial) showFavoriteError("Не удалось загрузить избранное.");
+    }).finally(() => {
+        if (serial === favoriteLoadSerial) favoriteLoading = false;
+    });
+}
+
+function sameFavoriteSlots(a, b) {
+    return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+// Every action is checked against the exact layout/profile that the user saw.
+// Serialize writes across extension panels, then read the current data again.
+async function changeFavoriteSlots(roleId, expected, next, focusIndex = null) {
+    if (!favoriteReady || favoriteWritePending || !currentIsClassJournal ||
+        roleId !== currentRoleId || !favoriteProfile) return false;
+    const profile = favoriteProfile;
+    const serial = favoriteLoadSerial;
+    const key = favoriteKey(profile);
+    if (!sameFavoriteSlots(next, normalizeFavoriteSlots(next, roleId))) return false;
+    if (sameFavoriteSlots(expected, next)) return true;
+    favoriteWritePending = true;
+    syncModalFavoriteButton();
+    showFavoriteError("");
+    try {
+        const result = await favoriteLock(async () => {
+            const area = favoriteStorage();
+            const data = await area.get(key);
+            if (serial !== favoriteLoadSerial || profile !== favoriteProfile ||
+                roleId !== currentRoleId || !currentIsClassJournal) return null;
+            const layouts = data[key] || {};
+            if (!sameFavoriteSlots(slotsFor(roleId, layouts), expected)) return { layouts, conflict: true };
+            const updated = { ...layouts, [roleId]: next };
+            await area.set({ [key]: updated });
+            return { layouts: updated, conflict: false };
+        });
+        if (!result || serial !== favoriteLoadSerial || profile !== favoriteProfile) return false;
+        favoriteLayouts = result.layouts;
+        if (currentRoleId === roleId && !dashScreenRole.hidden) {
+            renderFavoriteSlots(roleId, result.conflict ? null : focusIndex);
+        }
+        if (result.conflict) showFavoriteError("Избранное изменилось в другом окне. Повторите действие.");
+        return !result.conflict;
+    } catch {
+        if (serial === favoriteLoadSerial) showFavoriteError("Не удалось сохранить избранное. Изменения не применены.");
+        return false;
+    } finally {
+        favoriteWritePending = false;
+        syncModalFavoriteButton();
     }
+}
+
+// Keep visible stars/slots synchronized with changes from another regular panel.
+chrome.storage.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== "local" || isIncognitoPanelContext() || !favoriteReady || !favoriteProfile) return;
+    const change = changes[favoriteKey()];
+    if (!change || favoriteWritePending) return;
+    favoriteLayouts = change.newValue || {};
+    closeFavoritePicker();
+    clearFavoriteDrag();
+    if (currentRoleId && !dashScreenRole.hidden) renderFavoriteSlots(currentRoleId);
+    syncModalFavoriteButton();
+});
+// Private IndexedDB has no chrome.storage change event. Refresh on window focus.
+window.addEventListener("focus", async () => {
+    if (!isIncognitoPanelContext() || !favoriteReady || !favoriteProfile || favoriteWritePending) return;
+    const serial = favoriteLoadSerial;
+    try {
+        const key = favoriteKey();
+        const data = await favoriteStorage().get(key);
+        if (serial !== favoriteLoadSerial || favoriteWritePending) return;
+        const previous = slotsFor();
+        favoriteLayouts = data[key] || {};
+        if (!sameFavoriteSlots(previous, slotsFor())) {
+            closeFavoritePicker();
+            clearFavoriteDrag();
+            if (currentRoleId && !dashScreenRole.hidden) renderFavoriteSlots(currentRoleId);
+            syncModalFavoriteButton();
+        }
+    } catch { if (serial === favoriteLoadSerial) showFavoriteError("Не удалось обновить избранное."); }
+});
+
+// Native modal provides focus trapping, Escape and keyboard navigation. It is
+// deliberately separate from the assistant's modal so replacement never closes it.
+const favoritePicker = document.createElement("dialog");
+favoritePicker.className = "assistant-modal favorite-picker";
+favoritePicker.setAttribute("aria-labelledby", "favoritePickerTitle");
+favoritePicker.innerHTML = `
+    <div class="assistant-modal-header">
+        <div class="assistant-modal-actions">
+            <button type="button" class="guide-close-btn" data-favorite-close aria-label="Закрыть" title="Закрыть"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        </div>
+    </div>
+    <div class="assistant-window-heading">
+        <span class="assistant-window-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></span>
+        <div><h1 id="favoritePickerTitle"></h1></div>
+    </div>
+    <div class="assistant-window-scroll">
+        <div class="assistant-modal-body favorite-picker-body">
+            <p class="favorite-picker-message"></p>
+            <div class="shortcut-grid favorite-picker-grid"></div>
+        </div>
+    </div>
+    <div class="assistant-window-footer favorite-picker-footer">
+        <button type="button" class="btn btn-secondary" data-favorite-close>Закрыть</button>
+    </div>`;
+document.body.append(favoritePicker);
+const favoritePickerBody = favoritePicker.querySelector(".favorite-picker-body");
+const favoritePickerScroll = favoritePickerBody.parentElement;
+function syncFavoritePickerScrollEdges() {
+    syncWindowScrollEdges(favoritePickerBody, favoritePickerScroll);
+}
+favoritePickerBody.addEventListener("scroll", syncFavoritePickerScrollEdges, { passive: true });
+const favoritePickerResize = typeof ResizeObserver === "function" ? new ResizeObserver(syncFavoritePickerScrollEdges) : null;
+favoritePickerResize?.observe(favoritePickerBody);
+favoritePickerResize?.observe(favoritePicker.querySelector(".favorite-picker-grid"));
+const favoriteEmptyHint = document.createElement("p");
+favoriteEmptyHint.className = "favorite-empty-hint";
+favoriteEmptyHint.textContent = "Нажмите «+» или перетащите ассистента сюда";
+favoriteEmptyHint.setAttribute("aria-hidden", "true");
+roleFavoritesGrid.append(favoriteEmptyHint);
+const favoriteNotice = document.createElement("p");
+favoriteNotice.className = "favorite-notice";
+favoriteNotice.setAttribute("role", "status");
+favoriteNotice.hidden = true;
+roleFavoritesBlock.append(favoriteNotice);
+let pickerReturnFocus = null;
+let pickerFocusSlot = null;
+function closeFavoritePicker() {
+    if (favoritePicker.open) favoritePicker.close();
+}
+for (const button of favoritePicker.querySelectorAll("[data-favorite-close]")) {
+    button.addEventListener("click", closeFavoritePicker);
+}
+favoritePicker.addEventListener("click", event => {
+    if (event.target === favoritePicker) closeFavoritePicker();
+});
+favoritePicker.addEventListener("close", () => {
+    if (pickerFocusSlot !== null && !dashScreenRole.hidden && !assistantModal.open) {
+        roleFavoritesGrid.querySelector(`[data-favorite-slot="${pickerFocusSlot}"]`)?.focus({ preventScroll: true });
+    } else if (pickerReturnFocus?.isConnected && !pickerReturnFocus.disabled) {
+        pickerReturnFocus.focus({ preventScroll: true });
+    }
+    pickerFocusSlot = null;
+    pickerReturnFocus = null;
+});
+
+function openFavoritePicker(index = null, replacementId = null) {
+    const roleId = currentRoleId;
+    if (!favoriteReady || favoriteWritePending || !currentIsClassJournal || !availableRoles.has(roleId) || favoritePicker.open) return;
+    const profile = favoriteProfile;
+    const expected = slotsFor(roleId);
+    const replacement = replacementId !== null;
+    if (replacement && (expected.includes(replacementId) || expected.includes(null))) return;
+    if (!replacement && expected[index] !== null) return;
+    const tools = ROLE_CONFIG[roleId].tools;
+    const choices = replacement ? expected.map(id => tools.find(tool => tool.id === id)).filter(Boolean) :
+        tools.filter(tool => !expected.includes(tool.id)).sort((a, b) => favoriteNameOrder.compare(a.label, b.label));
+    favoritePicker.querySelector("#favoritePickerTitle").textContent = replacement ? "Избранное заполнено" : "Добавить в избранное";
+    const message = favoritePicker.querySelector(".favorite-picker-message");
+    message.textContent = replacement ? "Выберите ассистента, которого хотите заменить." :
+        choices.length ? "" : "Нет доступных ассистентов.";
+    message.hidden = !message.textContent;
+    const grid = favoritePicker.querySelector(".favorite-picker-grid");
+    grid.classList.toggle("is-replacement", replacement);
+    grid.replaceChildren();
+    pickerReturnFocus = document.activeElement;
+    pickerFocusSlot = replacement ? null : index;
+    for (const tool of choices) {
+        const button = createShortcutTileElement(tool, { interactive: false });
+        button.disabled = false;
+        button.addEventListener("click", async () => {
+            if (profile !== favoriteProfile || roleId !== currentRoleId || !favoriteReady || favoriteWritePending) return;
+            const slot = replacement ? expected.indexOf(tool.id) : index;
+            const next = expected.slice();
+            next[slot] = replacement ? replacementId : tool.id;
+            closeFavoritePicker();
+            await changeFavoriteSlots(roleId, expected, next, replacement ? null : slot);
+        });
+        grid.append(button);
+    }
+    favoritePicker.showModal();
+    favoritePickerBody.scrollTop = 0;
+    syncFavoritePickerScrollEdges();
+    (grid.querySelector("button") || favoritePicker.querySelector("[data-favorite-close]")).focus({ preventScroll: true });
 }
 
 async function toggleFavoriteAssistant(assistantId) {
-    if (!assistantId) return;
-    if (favoriteAssistantIds.includes(assistantId)) {
-        favoriteAssistantIds = favoriteAssistantIds.filter(id => id !== assistantId);
-    } else {
-        favoriteAssistantIds = [...favoriteAssistantIds, assistantId];
-    }
-    syncModalFavoriteButton(assistantId);
-    if (dashScreenRole && !dashScreenRole.hidden) {
-        renderRoleShortcuts(currentRoleId);
-    }
-    try {
-        const area = isIncognitoPanelContext() ? globalThis.MeshPrivateStorage : chrome.storage.local;
-        await area.set({ [FAVORITE_ASSISTANTS_STORAGE_KEY]: favoriteAssistantIds });
-    } catch {}
+    const roleId = currentRoleId;
+    if (!favoriteReady || favoriteWritePending || !ROLE_CONFIG[roleId]?.tools.some(tool => tool.id === assistantId)) return;
+    const expected = slotsFor(roleId);
+    const existing = expected.indexOf(assistantId);
+    const slot = existing !== -1 ? existing : expected.indexOf(null);
+    if (slot === -1) return openFavoritePicker(null, assistantId);
+    const next = expected.slice();
+    next[slot] = existing === -1 ? assistantId : null;
+    await changeFavoriteSlots(roleId, expected, next);
 }
-
 favoriteAssistantModalBtn?.addEventListener("click", () => {
-    if (activeModalAssistantId && activeModalAssistantId !== "no-homework") {
-        toggleFavoriteAssistant(activeModalAssistantId);
-    }
+    if (activeModalAssistantId) toggleFavoriteAssistant(activeModalAssistantId);
 });
 
-loadFavoriteAssistants();
+function clearFavoriteDrag() {
+    if (favoriteDrag) suppressDragClickUntil = performance.now() + 250;
+    favoriteDrag = null;
+    roleFavoritesGrid.classList.remove("is-drop-ready");
+    roleShortcutsGrid.classList.remove("is-unpin-ready", "is-unpin-target");
+    roleAllLabel.classList.remove("is-unpin-ready", "is-unpin-target");
+    roleAllLabel.textContent = "Все ассистенты";
+    for (const node of document.querySelectorAll(".is-favorite-dragging, .is-favorite-drop-target")) {
+        node.classList.remove("is-favorite-dragging", "is-favorite-drop-target");
+    }
+}
 
-function createShortcutTileElement(tool) {
+// A catalog copy of an already pinned ID is treated as its existing slot.
+// This allows moving/swapping it without ever duplicating the ID.
+function droppedFavoriteSlots(expected, assistantId, targetIndex, sourceIndex = null) {
+    if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= FAVORITE_SLOT_COUNT) return expected.slice();
+    const from = sourceIndex ?? expected.indexOf(assistantId);
+    if (from >= 0 && expected[from] !== assistantId) return expected.slice();
+    const next = expected.slice();
+    if (from >= 0) next[from] = expected[targetIndex];
+    next[targetIndex] = assistantId;
+    return next;
+}
+
+function attachFavoriteDrag(button, tool, sourceIndex) {
+    button.draggable = true;
+    button.addEventListener("dragstart", event => {
+        if (!favoriteReady || favoriteWritePending || !currentIsClassJournal || button.disabled || !event.dataTransfer) {
+            event.preventDefault();
+            return;
+        }
+        clearFavoriteDrag();
+        favoriteDrag = { profile: favoriteProfile, roleId: currentRoleId, expected: slotsFor(), id: tool.id, sourceIndex };
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", tool.label);
+        roleFavoritesGrid.classList.add("is-drop-ready");
+        if (sourceIndex !== null) {
+            roleShortcutsGrid.classList.add("is-unpin-ready");
+            roleAllLabel.classList.add("is-unpin-ready");
+            roleAllLabel.textContent = "Убрать из избранного";
+        }
+        // Delay dimming until Chromium has captured the native drag image.
+        requestAnimationFrame(() => { if (favoriteDrag?.id === tool.id) button.classList.add("is-favorite-dragging"); });
+    });
+    button.addEventListener("dragend", clearFavoriteDrag);
+}
+
+// Dropping a pinned shortcut onto the catalog releases only its original slot.
+function unpinnedFavoriteSlots(expected, assistantId, sourceIndex) {
+    const next = expected.slice();
+    if (Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex < FAVORITE_SLOT_COUNT &&
+        expected[sourceIndex] === assistantId && assistantId !== null) next[sourceIndex] = null;
+    return next;
+}
+
+function canUnpinFavoriteDrag(drag) {
+    return Boolean(drag && Number.isInteger(drag.sourceIndex) && drag.sourceIndex >= 0 &&
+        drag.sourceIndex < FAVORITE_SLOT_COUNT && drag.id && drag.expected[drag.sourceIndex] === drag.id &&
+        drag.profile === favoriteProfile && drag.roleId === currentRoleId && favoriteReady &&
+        currentIsClassJournal && !favoriteWritePending && !dashScreenRole.hidden &&
+        !roleShortcutsGrid.hidden && availableRoles.has(drag.roleId));
+}
+
+function setCatalogUnpinTarget(active) {
+    roleShortcutsGrid.classList.toggle("is-unpin-target", active);
+    roleAllLabel.classList.toggle("is-unpin-target", active);
+}
+
+for (const target of [roleShortcutsGrid, roleAllLabel]) {
+    target.addEventListener("dragover", event => {
+        if (!canUnpinFavoriteDrag(favoriteDrag)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        roleFavoritesGrid.querySelectorAll(".is-favorite-drop-target").forEach(node => node.classList.remove("is-favorite-drop-target"));
+        setCatalogUnpinTarget(true);
+    });
+    target.addEventListener("dragleave", event => {
+        if (!target.contains(event.relatedTarget)) setCatalogUnpinTarget(false);
+    });
+    target.addEventListener("drop", event => {
+        const drag = favoriteDrag;
+        if (!canUnpinFavoriteDrag(drag)) return;
+        event.preventDefault();
+        const next = unpinnedFavoriteSlots(drag.expected, drag.id, drag.sourceIndex);
+        clearFavoriteDrag();
+        changeFavoriteSlots(drag.roleId, drag.expected, next, drag.sourceIndex);
+    });
+}
+
+function attachFavoriteDrop(button, index) {
+    button.dataset.favoriteSlot = String(index);
+    button.addEventListener("dragover", event => {
+        if (!favoriteDrag || favoriteDrag.profile !== favoriteProfile || favoriteDrag.roleId !== currentRoleId || button.disabled) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setCatalogUnpinTarget(false);
+        roleFavoritesGrid.querySelectorAll(".is-favorite-drop-target").forEach(node => node.classList.remove("is-favorite-drop-target"));
+        button.classList.add("is-favorite-drop-target");
+    });
+    button.addEventListener("dragleave", event => {
+        if (!button.contains(event.relatedTarget)) button.classList.remove("is-favorite-drop-target");
+    });
+    button.addEventListener("drop", event => {
+        const drag = favoriteDrag;
+        if (!drag || drag.profile !== favoriteProfile || drag.roleId !== currentRoleId || button.disabled) return;
+        event.preventDefault();
+        const next = droppedFavoriteSlots(drag.expected, drag.id, index, drag.sourceIndex);
+        clearFavoriteDrag();
+        changeFavoriteSlots(drag.roleId, drag.expected, next, index);
+    });
+    // Keyboard equivalent for swapping/moving an already pinned assistant.
+    button.addEventListener("keydown", event => {
+        if (!event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+        const expected = slotsFor();
+        if (!expected[index]) return;
+        const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[event.key];
+        const target = index + offset;
+        if (target < 0 || target >= FAVORITE_SLOT_COUNT) return;
+        event.preventDefault();
+        changeFavoriteSlots(currentRoleId, expected, droppedFavoriteSlots(expected, expected[index], target, index), target);
+    });
+}
+
+function createShortcutTileElement(tool, { interactive = true, sourceIndex = null } = {}) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "shortcut-tile";
@@ -1527,9 +2008,65 @@ function createShortcutTileElement(tool) {
         </span>
         <span class="shortcut-label">${tool.label}</span>
     `;
-    btn.addEventListener("click", () => openAssistantModal(tool.id));
+    if (interactive) {
+        btn.addEventListener("click", event => {
+            if (favoriteDrag || (event.detail > 0 && performance.now() < suppressDragClickUntil)) return;
+            openAssistantModal(tool.id);
+        });
+        attachFavoriteDrag(btn, tool, sourceIndex);
+    }
     return btn;
 }
+
+function createEmptyFavoriteSlot(index) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "shortcut-tile favorite-empty-slot";
+    btn.title = "Добавить в избранное";
+    btn.setAttribute("aria-label", `Добавить в избранное, позиция ${index + 1}`);
+    btn.innerHTML = `<span class="shortcut-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>`;
+    btn.addEventListener("click", event => {
+        if (favoriteDrag || (event.detail > 0 && performance.now() < suppressDragClickUntil)) return;
+        openFavoritePicker(index);
+    });
+    return btn;
+}
+
+function renderFavoriteSlots(roleId, focusIndex = null) {
+    if (!availableRoles.has(roleId)) return;
+    const tools = ROLE_CONFIG[roleId].tools;
+    roleFavoritesBlock.hidden = !tools.length;
+    if (!tools.length) return;
+    // Keep the hint mounted so its opacity transition never changes the grid height.
+    for (const child of [...roleFavoritesGrid.children]) {
+        if (child !== favoriteEmptyHint) child.remove();
+    }
+    if (!roleFavoritesGrid.contains(favoriteEmptyHint)) roleFavoritesGrid.append(favoriteEmptyHint);
+    const slots = slotsFor(roleId);
+    const showHint = favoriteReady && currentIsClassJournal && tools.length > 0 && slots.every(id => id === null);
+    favoriteEmptyHint.classList.toggle("is-visible", showHint);
+    favoriteEmptyHint.setAttribute("aria-hidden", String(!showHint));
+    slots.forEach((id, index) => {
+        const tool = tools.find(item => item.id === id);
+        const button = tool ? createShortcutTileElement(tool, { sourceIndex: index }) : createEmptyFavoriteSlot(index);
+        button.disabled = !currentIsClassJournal || !favoriteReady;
+        if (tool) {
+            button.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+            button.title = `${tool.label} — Alt + ← / → для перемещения`;
+        }
+        attachFavoriteDrop(button, index);
+        roleFavoritesGrid.insertBefore(button, favoriteEmptyHint);
+    });
+    syncShortcutStatusDots();
+    if (focusIndex !== null) {
+        const target = roleFavoritesGrid.querySelector(`[data-favorite-slot="${focusIndex}"]`);
+        target?.focus({ preventScroll: true });
+        target?.classList.add("is-favorite-installed");
+        target?.addEventListener("animationend", () => target.classList.remove("is-favorite-installed"), { once: true });
+    }
+}
+
+
 
 function syncShortcutStatusDots() {
     const grids = [roleShortcutsGrid, roleFavoritesGrid].filter(Boolean);
@@ -1546,59 +2083,17 @@ function syncShortcutStatusDots() {
 }
 
 function renderRoleShortcuts(roleId = currentRoleId) {
-    const cfg = ROLE_CONFIG[roleId] || ROLE_CONFIG.teacher;
-    if (roleScreenTitle) roleScreenTitle.textContent = cfg.title;
-
-    if (!roleShortcutsGrid) return;
-
-    roleShortcutsGrid.innerHTML = "";
-    if (roleFavoritesGrid) roleFavoritesGrid.innerHTML = "";
-
-    if (cfg.tools.length === 0) {
-        roleShortcutsGrid.hidden = true;
-        if (roleFavoritesBlock) roleFavoritesBlock.hidden = true;
-        if (roleAllLabel) roleAllLabel.hidden = true;
-        if (roleEmptyState) roleEmptyState.hidden = false;
-        return;
-    }
-
-    if (roleEmptyState) roleEmptyState.hidden = true;
-
-    const byId = new Map(cfg.tools.map(t => [t.id, t]));
-    const favTools = favoriteAssistantIds
-        .map(id => byId.get(id))
-        .filter(Boolean);
-    const favSet = new Set(favTools.map(t => t.id));
-
-    const remainingTools = cfg.tools
-        .filter(t => !favSet.has(t.id))
-        .sort((a, b) =>
-            String(a.label || "").localeCompare(String(b.label || ""), "ru", { sensitivity: "base" })
-        );
-
-    const hasFavorites = favTools.length > 0 && Boolean(roleFavoritesBlock && roleFavoritesGrid);
-    if (roleFavoritesBlock) {
-        roleFavoritesBlock.hidden = !hasFavorites;
-    }
-    if (hasFavorites) {
-        for (const tool of favTools) {
-            roleFavoritesGrid.appendChild(createShortcutTileElement(tool));
-        }
-    }
-
-    if (roleAllLabel) {
-        roleAllLabel.hidden = !(hasFavorites && remainingTools.length > 0);
-    }
-
-    if (remainingTools.length > 0) {
-        roleShortcutsGrid.hidden = false;
-        for (const tool of remainingTools) {
-            roleShortcutsGrid.appendChild(createShortcutTileElement(tool));
-        }
-    } else {
-        roleShortcutsGrid.hidden = true;
-    }
-
+    if (!availableRoles.has(roleId)) return;
+    const cfg = ROLE_CONFIG[roleId];
+    roleScreenTitle.textContent = cfg.title;
+    renderFavoriteSlots(roleId);
+    roleShortcutsGrid.replaceChildren();
+    const tools = [...cfg.tools].sort((a, b) => favoriteNameOrder.compare(a.label, b.label));
+    roleShortcutsGrid.hidden = tools.length === 0;
+    roleAllLabel.hidden = !tools.length;
+    roleAllLabel.textContent = "Все ассистенты";
+    roleEmptyState.hidden = tools.length > 0;
+    for (const tool of tools) roleShortcutsGrid.append(createShortcutTileElement(tool));
     syncShortcutStatusDots();
 }
 
@@ -1616,15 +2111,12 @@ function getAssistantModalNode(assistantId) {
     return null;
 }
 
+const footerControls = [];
 function openAssistantModal(assistantId) {
     if (!currentIsClassJournal || !assistantModal || !assistantModalHost) return;
 
     // Если уже открыто другое окно — вернём его узел на место
-    if (activeModalNode && assistantsAccordion) {
-        assistantsAccordion.appendChild(activeModalNode);
-        activeModalNode = null;
-        activeModalAssistantId = null;
-    }
+    if (activeModalNode) restoreModalNodeToStaging();
 
     const node = getAssistantModalNode(assistantId);
     if (!node) return;
@@ -1634,6 +2126,17 @@ function openAssistantModal(assistantId) {
 
     if (assistantModalTitle) {
         assistantModalTitle.textContent = getAssistantDisplayName(assistantId);
+    }
+    const headingIcon = document.getElementById("assistantModalIcon");
+    if (headingIcon) headingIcon.innerHTML = getAssistantIconSvg(assistantId, 30);
+    const headingDate = document.getElementById("assistantModalDate");
+    if (headingDate) {
+        headingDate.hidden = assistantId !== "lessons";
+        if (!headingDate.hidden) {
+            headingDate.textContent = new Intl.DateTimeFormat("ru-RU", {
+                weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Moscow"
+            }).format(new Date());
+        }
     }
     syncModalFavoriteButton(assistantId);
 
@@ -1660,25 +2163,39 @@ function openAssistantModal(assistantId) {
 
     assistantModalHost.innerHTML = "";
     assistantModalHost.appendChild(node);
+    if (assistantModalFooter) {
+        assistantModalFooter.scrollTop = 0;
+        for (const control of node.querySelectorAll(".assistant-options, .assistant-run-panel, #skillsControls > .actions, #lessonsControls > .actions, [data-hw-live]")) {
+            const anchor = document.createComment("assistant control");
+            control.before(anchor);
+            footerControls.push({ control, anchor });
+            assistantModalFooter.appendChild(control);
+        }
+    }
+    assistantModalResize?.disconnect();
+    assistantModalResize?.observe(assistantModalHost);
+    assistantModalResize?.observe(node);
+    if (assistantId === "lessons" && scheduleList) {
+        scheduleList.scrollTop = 0;
+        assistantModalResize?.observe(scheduleList);
+    }
+    assistantModalHost.scrollTop = 0;
     if (assistantId === "no-homework") globalThis.MeshNoHomeworkUI?.open();
-
-    const metricsGrids = assistantId === "metrics"
-        ? Array.from(node.querySelectorAll(".metrics-grid-3x2"))
-        : [];
-    metricsGrids.forEach(grid => grid.classList.add("is-animating"));
-
-
 
     if (!assistantModal.open) {
         assistantModal.showModal();
     }
+    syncAssistantScrollEdges();
 
-    if (metricsGrids.length > 0) {
-        replayMetricsGaugeAnimation(node, true);
+    if (assistantId === "metrics") {
+        window.MeshMetricsUI?.replayGaugeAnimation?.();
     }
 }
 
 function restoreModalNodeToStaging() {
+    if (optionsHelp?.open) optionsHelp.close();
+    for (const { control, anchor } of footerControls.splice(0)) anchor.replaceWith(control);
+    assistantModalResize?.disconnect();
     if (activeModalNode && assistantsAccordion) {
         assistantsAccordion.appendChild(activeModalNode);
     }
@@ -1688,6 +2205,7 @@ function restoreModalNodeToStaging() {
 }
 
 function closeAssistantModal() {
+    if (optionsHelp?.open) optionsHelp.close();
     if (assistantModal?.open) {
         assistantModal.close();
     } else {
@@ -1696,6 +2214,7 @@ function closeAssistantModal() {
 }
 
 function getAssistantRefreshTarget(assistantId) {
+    if (assistantId === "no-homework") return document.querySelector("#noHomeworkPanel [data-hw-preview]");
     if (assistantId === "skills") return document.getElementById("skillsClassesRefreshBtn");
     if (assistantId === "lessons") return document.getElementById("lessonsRefreshBtn");
     if (assistantId === "metrics") return document.getElementById("metricsRefreshBtn");
@@ -1732,17 +2251,8 @@ document.querySelectorAll("[data-role-open]").forEach(btn => {
 });
 
 document.getElementById("roleBackBtn")?.addEventListener("click", () => {
-    showDashScreen("home");
-});
-
-document.getElementById("openReportsScreenBtn")?.addEventListener("click", event => {
-    if (!currentIsClassJournal) return;
-    dashboardReturnFocus = event.currentTarget;
-    refreshLastReportLink();
-    showDashScreen("reports");
-});
-
-document.getElementById("reportsBackBtn")?.addEventListener("click", () => {
+    closeFavoritePicker();
+    clearFavoriteDrag();
     showDashScreen("home");
 });
 
@@ -1782,7 +2292,7 @@ function renderReportsGrid(reports = []) {
     const hasReports = list.length > 0;
 
     reportsGrid.hidden = !hasReports;
-    if (reportsEmptyState) reportsEmptyState.hidden = hasReports;
+    if (reportsEmptyState) reportsEmptyState.hidden = hasReports || !reportsViewProfile;
     if (reportsFooter) reportsFooter.hidden = !hasReports;
 
     if (!hasReports) return;
@@ -1875,27 +2385,4 @@ clearReportsBtn?.addEventListener("click", async () => {
     } catch (err) {
         showReportsOperationError(err?.message || "Не удалось очистить отчёты");
     }
-});
-
-function replayMetricsGaugeAnimation(root = document.getElementById("metricsDashboardSection"), alreadyArmed = false) {
-    if (!root) return;
-    const grids = Array.from(root.querySelectorAll(".metrics-grid-3x2"));
-    if (!grids.length) return;
-
-    if (!alreadyArmed) {
-        grids.forEach(grid => grid.classList.add("is-animating"));
-    }
-
-    requestAnimationFrame(() => {
-        grids.forEach(grid => { void grid.offsetWidth; });
-        requestAnimationFrame(() => {
-            grids.forEach(grid => grid.classList.remove("is-animating"));
-        });
-    });
-}
-
-document.getElementById("metricsPeriodMenu")?.addEventListener("click", (e) => {
-    const option = e.target?.closest?.(".custom-select-option");
-    if (!option) return;
-    replayMetricsGaugeAnimation();
 });

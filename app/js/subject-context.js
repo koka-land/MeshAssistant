@@ -52,6 +52,11 @@
     // session response or let a lesson start join a background read.
     let pendingRead;
     async function readTeacherId(request, snapshot, share = false) {
+        const teacher = await readTeacherIdentity(request, snapshot, share);
+        return teacher?.profileId ?? null;
+    }
+
+    async function readTeacherIdentity(request, snapshot, share = false) {
         const { profileId, token, academicYearId, subsystemId, currentRole } = snapshot;
         const previous = pendingRead?.snapshot;
         if (share && previous && previous.profileId === profileId && previous.token === token &&
@@ -67,8 +72,12 @@
                 body: JSON.stringify({ auth_token: token })
             });
             if (!response.ok) return null;
-            const selected = selectActiveTeacherProfile(await response.json(), profileId);
-            return selected.ok ? selected.profileId : null;
+            const session = await response.json();
+            const selected = selectActiveTeacherProfile(session, profileId);
+            if (!selected.ok) return null;
+            const given = typeof session.first_name === "string" ? session.first_name.trim() : "";
+            const firstName = /^\p{L}[\p{L}\p{M}’'‐‑-]{0,63}$/u.test(given) ? given : "";
+            return { profileId: selected.profileId, firstName };
         })();
         if (share) pendingRead = { snapshot, result };
         try {
@@ -254,6 +263,7 @@
         normalizeProfileContext,
         selectActiveTeacherProfile,
         readTeacherId,
+        readTeacherIdentity,
         sameProfileContext,
         resolveAcademicYearId,
         resolveJournalYear,

@@ -54,7 +54,7 @@
 .lesson-item.is-past {
     background: var(--tabs-bg);
     border-color: transparent;
-    opacity: 0.62;
+    color: var(--muted);
 }
 
 .lesson-main {
@@ -64,11 +64,32 @@
     gap: 0.16rem;
 }
 
-.lesson-meta {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
+/* Shared timetable layout for launch and digital homework. */
+.lesson-item.lesson-card {
+    padding: .76rem;
+    gap: .78rem;
+    font-size: var(--fs-md);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    corner-shape: var(--kgc-corner-shape,round);
+    transition: background var(--tr-base),border-color var(--tr-base);
 }
+.lesson-card:not(.is-current):not(.is-past) { background: var(--surface); }
+.lesson-card .lesson-clock {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: .22rem;
+    padding-right: var(--space-2);
+    border-right: 1px solid var(--border);
+}
+.lesson-card .lesson-main { flex: 1; }
+.lesson-card .lesson-heading { font-size: var(--fs-md); font-weight: 700; color: var(--text); }
+.lesson-card .lesson-topic { color: var(--muted); font-size: var(--fs-sm); }
+.lesson-card .lesson-details { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.lesson-card .lesson-group { font-size: var(--fs-xs); font-weight: 600; color: var(--primary); }
+.lesson-card.is-past :is(.lesson-heading,.lesson-group) { color: var(--muted); }
 
 .lesson-num {
     display: inline-flex;
@@ -99,15 +120,6 @@
 
 .lesson-item.is-past .lesson-num {
     background: color-mix(in srgb, var(--muted) 14%, transparent);
-}
-
-.lesson-title {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .lesson-tag {
@@ -154,4 +166,62 @@
     font-size: var(--fs-xs);
     color: var(--muted);
     overflow-wrap: anywhere;
+}
+
+/* Only the launch list collapses topics. Keep CDZ checkboxes and cards unchanged. */
+#lessonsList { gap: .4rem; }
+.lesson-item.launch-lesson {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: .42rem .65rem;
+    text-align: start;
+    font-family: inherit;
+    appearance: none;
+    color: var(--text);
+}
+button.launch-lesson { cursor: pointer; }
+button.launch-lesson:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (hover: hover) {
+    button.launch-lesson:hover { border-color: var(--primary); }
+}
+.launch-lesson-header {
+    display: flex;
+    align-items: center;
+    gap: .48rem;
+}
+.launch-lesson .lesson-clock { gap: .08rem; }
+.launch-lesson .lesson-main { gap: .08rem; }
+.launch-lesson .lesson-heading { line-height: 1.28; }
+.launch-lesson .lesson-chevron {
+    flex: none;
+    color: var(--muted);
+    transition: transform 180ms ease;
+}
+.launch-lesson[aria-expanded="true"] .lesson-chevron {
+    transform: rotate(180deg);
+    color: var(--primary);
+}
+.launch-lesson .lesson-topic {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition: grid-template-rows 180ms ease, opacity 150ms ease, visibility 180ms;
+}
+.launch-lesson .lesson-topic > span { min-height: 0; overflow: hidden; }
+.launch-lesson .lesson-topic > span::before {
+    content: "";
+    display: block;
+    margin: .42rem 0;
+    border-top: 1px solid var(--border);
+}
+.launch-lesson[aria-expanded="true"] .lesson-topic {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+}
+.launch-lesson .lesson-diagnostic { display: block; margin-top: .32rem; }
+@media (prefers-reduced-motion: reduce) {
+    .launch-lesson .lesson-chevron, .launch-lesson .lesson-topic { transition: none; }
 }

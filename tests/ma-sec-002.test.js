@@ -101,8 +101,8 @@ test("older report summaries render literally and the original ID is passed to t
     assert.equal(opened, "synthetic-1");
 });
 
-test("metrics cards and period options render literally with selection metadata intact", async () => {
-    const ids = ["metricsPeriodLabel", "metricsPeriodMenu", "metricsMandatoryGrid", "metricsAdditionalGrid"];
+test("metrics cards and static period render literally with update time", async () => {
+    const ids = ["metricsPeriodLabel", "metricsMetaLine", "metricsMandatoryGrid", "metricsAdditionalGrid"];
     const nodes = Object.fromEntries(ids.map(id => [id, element()]));
     const document = {
         createElement: element, createDocumentFragment: () => element("#fragment"),
@@ -110,18 +110,15 @@ test("metrics cards and period options render literally with selection metadata 
     };
     const card = { arcPct: 20, dotPct: 40, actualText: literal, thresholdText: literal, title: literal, success: true };
     const model = {
-        hasData: true, periods: [{ startAt: literal }, { startAt: "2026-01-01" }], selectedPeriodIndex: 1,
+        hasData: true, periods: [{ startAt: literal, updateAt: "2026-12-17T10:00:00Z" }], selectedPeriodIndex: 0,
         mandatoryCards: [card], additionalCards: [{ ...card, thresholdText: "" }]
     };
     const context = vm.createContext({ document, window: { MeshMetricsAssistant: { getDashboardModel: async () => model } } });
     vm.runInContext(metrics, context);
     context.window.MeshMetricsUI.setPageContext({ isMesh: true });
     await context.window.MeshMetricsUI.renderDashboard();
-    const [first, second] = nodes.metricsPeriodMenu.children;
-    assert.ok(first.textContent.startsWith(literal));
-    assert.equal(first.dataset.periodIndex, "0");
-    assert.equal(first["aria-selected"], "false");
-    assert.equal(second["aria-selected"], "true");
+    assert.ok(nodes.metricsPeriodLabel.textContent.startsWith(literal));
+    assert.match(nodes.metricsMetaLine.textContent, /Обновлено .*13:00/);
     const [gauge, caption] = nodes.metricsMandatoryGrid.children[0].children;
     assert.match(gauge.markup, /<svg/);
     assert.deepEqual(gauge.children[0].children.map(node => node.textContent), [literal, literal]);

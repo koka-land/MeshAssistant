@@ -88,3 +88,28 @@
         --kgc-motion-press: 1;
     }
 }
+
+@supports (corner-shape: superellipse(1.5)) {
+    .kgc { --kgc-corner-shape: superellipse(1.5); }
+
+    .tabs, .tab-btn, .tab-help-btn,
+    .card, .empty-state, .link-btn, .btn, .guide-dialog, .guide-changelog,
+    .dash-topbar.kgc-header, .shortcut-icon, .report-delete-btn,
+    .assistant-modal, #roleShortcutsGrid.is-unpin-ready,
+    .assistant-card, .mode-card, .assistant-run-panel,
+    .assistant-window-icon, .assistant-lesson-gauge, .assistant-lesson-schedule,
+    .icon-btn-sm, .guide-close-btn, .player-btn, .panel-collapse-btn,
+    .custom-select-trigger, .custom-select-menu, .custom-select-option,
+    .stepper-box, .theme-pills, .theme-pill-label,
+    .metrics-refresh-btn, .metrics-bonus-box, .metrics-state-box,
+    .lesson-item, .lesson-num, .lesson-badge-replaced, .skills-class-tile,
+    .kgc-btn, .kgc-btn__tile-icon, .kgc-header__title[tabindex="-1"]:focus-visible,
+    .report-topbar, .report-select, .filter-chip, .report-summary,
+    .skills-report-class, .skills-report-subject, .class-header, .class-table-card,
+    .empty-report, .kgc-select option {
+        corner-shape: var(--kgc-corner-shape, round);
+    }
+    @supports (appearance: base-select) {
+        .kgc-select::picker(select) { corner-shape: var(--kgc-corner-shape, round); }
+    }
+}

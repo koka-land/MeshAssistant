@@ -108,3 +108,40 @@
 }
 
 #noHomeworkPanel > .assistant-card > .assistant-card-header { display: none; }
+
+/* Shared full-width heading, with the same title offset as the role screen. */
+:is(#dashScreenRole, #dashScreenHome, #servicesContent) > .dash-topbar.kgc-header {
+    --strip-end: calc(var(--space-4) - var(--nexus-scrollbar-size));
+    margin-inline: calc(-1 * var(--space-4)) calc(-1 * var(--strip-end));
+    padding-inline: calc(var(--space-2) + var(--space-4) + var(--border-w))
+                    calc(var(--space-2) + var(--strip-end) + var(--border-w));
+    border-inline: 0;
+    border-radius: 0;
+}
+
+.dash-topbar.kgc-header > .section-symbol {
+    grid-area: nav;
+    align-self: center;
+    justify-self: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    color: var(--primary);
+    pointer-events: none;
+}
+
+.home-welcome {
+    margin: 0 0 var(--space-4);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+#homeGreeting {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: var(--text);
+}
+#homeDate {
+    display: block;
+    margin-top: var(--space-1);
+    color: var(--muted);
+    font-size: var(--fs-md);
+}

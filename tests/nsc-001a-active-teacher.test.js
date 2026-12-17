@@ -172,3 +172,16 @@ test("schedule and skills share one pending session read, never a completed one"
     await h.skills.fetchTeacherClasses(apiContext(h));
     assert.equal(count(), 2);
 });
+
+test("greeting obtains only a given name from the shared active teacher read", async () => {
+    const h = createSkills({session: () => ok({first_name:" Александр ",last_name:"Тестов",profiles:[teacher(901)]})});
+    vm.runInContext(fs.readFileSync(path.join(app, "js/assistants/lessons.js"), "utf8"), h.env);
+    const names = [];
+    await Promise.all([h.env.window.MeshLessons.syncTodaySchedule(),
+        h.skills.fetchTeacherClasses(apiContext(h), value => names.push(value))]);
+    assert.deepEqual(names, ["Александр"]);
+    assert.equal(h.calls.filter(call => call.pathname.endsWith("/sessions")).length, 1);
+    const other = createSkills({session: () => ok({first_name:"Другой",profiles:[teacher(902)]})});
+    await assert.rejects(other.skills.fetchTeacherClasses(apiContext(other), value => names.push(value)));
+    assert.deepEqual(names, ["Александр"]);
+});

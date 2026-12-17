@@ -2865,6 +2865,19 @@ async function assertTeacherContext(context) {
     }
 }
 
+// Keep only a given name. Do not guess the order of two-part or abbreviated names.
+function teacherGreetingName(profile) {
+    const valid = value => typeof value === "string" &&
+        /^\p{L}[\p{L}\p{M}’'‐‑-]{0,63}$/u.test(value);
+    for (const given of [profile?.first_name, profile?.firstName]) {
+        if (typeof given === "string" && valid(given.trim())) return given.trim();
+    }
+    const full = profile?.teacher_name;
+    if (typeof full !== "string" || full.length > 200) return "";
+    const parts = full.trim().split(/\s+/u);
+    return parts.length === 3 && parts.every(valid) && parts[1].length > 1 ? parts[1] : "";
+}
+
 async function confirmTeacherSession(context) {
     const { owner, revision, headers } = context;
     const pending = pendingTeacherChecks.get(owner.tabId);
@@ -2900,7 +2913,9 @@ async function confirmTeacherSession(context) {
         if (!context.profileTab && context.organizationId && context.organizationId !== organizationId) {
             throw failure("PROFILE_CONTEXT_CHANGED");
         }
-        return { http, organizationId };
+        // A display name is optional, never evidence of identity or authorization.
+        const firstName = context.profileTab ? teacherGreetingName(profile) : "";
+        return { http, organizationId, firstName };
     })();
     pendingTeacherChecks.set(owner.tabId, { owner, revision, result, documentId: context.documentId,
         organizationId: context.organizationId, panel: Boolean(context.profileTab) });
@@ -2932,14 +2947,14 @@ function matchingDocument(context) {
     return saved;
 }
 
-function rememberPanelDocument(context, organizationId) {
+function rememberPanelDocument(context, organizationId, firstName) {
     const { owner, documentId } = context;
     if (!context.yearFromCookie || !documentId || !organizationId || !owner.academicYearId ||
         context.revision !== lessonContextRevision) return;
     verifiedDocuments.set(owner.tabId, {
         documentId, organizationId, profileId: owner.profileId, storeId: owner.storeId,
         role: owner.role, host: context.headers["x-mes-hostid"], year: owner.academicYearId,
-        expires: Date.now() + PROFILE_REUSE_MS
+        firstName, expires: Date.now() + PROFILE_REUSE_MS
     });
 }
 
@@ -2983,8 +2998,8 @@ async function readAvailableTeacherContext(windowId, trace, allowReuse = false) 
             const saved = allowReuse && matchingDocument(context);
             const reuse = saved && Date.now() < saved.expires &&
                 (!context.yearEvidence?.academicYearId || context.yearEvidence.academicYearId === saved.year);
-            const { http, organizationId } = reuse
-                ? { http: null, organizationId: saved.organizationId }
+            const { http, organizationId, firstName } = reuse
+                ? { http: null, organizationId: saved.organizationId, firstName: saved.firstName }
                 : await confirmTeacherSession(context);
             if (trace) Object.assign(trace, { stage: "recheck", http });
             if (context.profileTab) {
@@ -3000,7 +3015,8 @@ async function readAvailableTeacherContext(windowId, trace, allowReuse = false) 
                 }
             }
             await assertTeacherContext(context);
-            if (context.profileTab && !reuse) rememberPanelDocument(context, organizationId);
+            if (trace?.panel && firstName) trace.firstName = firstName;
+            if (context.profileTab && !reuse) rememberPanelDocument(context, organizationId, firstName);
             return { ...context, tab };
         } catch (error) {
             if (error.code === "PROFILE_CONTEXT_CHANGED") throw error;
@@ -3036,7 +3052,8 @@ async function readPanelTeacherSession(windowId, panel = false, needsSessionRefr
                     store, http } };
             }
             const { profileId, academicYearId, windowId: journalWindowId } = context.owner;
-            return { state: "authorized", url: context.tab.url, profileId, academicYearId, journalWindowId };
+            return { state: "authorized", url: context.tab.url, profileId, academicYearId, journalWindowId,
+                ...(panel && trace.firstName ? { firstName: trace.firstName } : {}) };
         } catch (error) {
             const { stage, store } = trace;
             const http = Number.isInteger(error?.http) ? error.http : trace.http;

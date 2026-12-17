@@ -1,0 +1,350 @@
+:is(#assistantModal, dialog.favorite-picker) {
+    --assistant-window-inset: var(--space-4);
+    --assistant-window-scroll-inset: calc(var(--assistant-window-inset) - var(--nexus-scrollbar-size));
+    inset: 0;
+    width: 100%;
+    max-width: 100% !important;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+:is(#assistantModal, dialog.favorite-picker) .assistant-modal-header {
+    justify-content: flex-end;
+    padding: .45rem var(--assistant-window-inset);
+}
+
+.assistant-window-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--assistant-window-inset);
+}
+
+.assistant-window-heading h1 {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.2;
+}
+
+.assistant-window-heading p {
+    margin: .25rem 0 0;
+    color: var(--muted);
+    font-size: .82rem;
+}
+
+.assistant-window-heading p::first-letter { text-transform: uppercase; }
+
+.assistant-window-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--radius-md);
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+.assistant-window-scroll {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+:is(#assistantModalHost, .favorite-picker .favorite-picker-body) {
+    scrollbar-gutter: stable;
+    padding: 0 var(--assistant-window-scroll-inset) var(--assistant-window-inset) var(--assistant-window-inset);
+}
+
+.favorite-picker .favorite-picker-footer {
+    flex: none;
+    padding: 0 var(--assistant-window-inset) var(--assistant-window-inset);
+}
+
+.favorite-picker-footer > .btn {
+    width: 100%;
+}
+
+.assistant-window-scroll::before,
+.assistant-window-scroll::after {
+    content: "";
+    position: absolute;
+    inset-inline: var(--assistant-window-inset);
+    height: 1.1rem;
+    z-index: 1;
+    opacity: 0;
+    pointer-events: none;
+    backdrop-filter: blur(2px);
+    transition: opacity .2s ease;
+}
+
+.assistant-window-scroll::before {
+    top: 0;
+    mask-image: linear-gradient(#000, transparent);
+    background: linear-gradient(var(--surface), transparent);
+}
+
+.assistant-window-scroll::after {
+    bottom: 0;
+    mask-image: linear-gradient(transparent, #000);
+    background: linear-gradient(transparent, var(--surface));
+}
+
+.assistant-window-scroll[data-scroll-start]::before,
+.assistant-window-scroll[data-scroll-end]::after { opacity: 1; }
+
+#assistantModalHost .assistant-lesson-gauge,
+#assistantModalHost .assistant-lesson-schedule {
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    margin-bottom: var(--space-3);
+    padding: var(--space-3);
+}
+
+.assistant-lesson-gauge svg {
+    display: block;
+    width: min(100%, 16rem);
+    margin: auto;
+}
+
+.assistant-lesson-gauge path {
+    fill: none;
+    stroke-width: 11;
+    stroke-linecap: round;
+}
+
+.assistant-lesson-gauge path { stroke: var(--border); }
+.assistant-lesson-gauge [data-phase="done"],
+.assistant-lesson-gauge [data-phase="paused"],
+.assistant-lesson-gauge [data-phase="active"] { stroke: var(--primary); }
+.assistant-lesson-gauge [data-phase="skipped"] { stroke: var(--muted); opacity: .48; }
+.assistant-lesson-gauge [data-phase="failed"] { stroke: var(--muted); }
+.assistant-lesson-gauge [data-phase="waiting"] { stroke: var(--primary); opacity: .48; }
+.assistant-lesson-gauge [data-phase="active"] { animation: lesson-arc-pulse 1.4s ease-in-out infinite; }
+@keyframes lesson-arc-pulse { 50% { opacity: .48; } }
+.assistant-lesson-gauge[hidden] { display: none; }
+
+.assistant-lesson-gauge text {
+    fill: var(--primary);
+    font-size: 2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.assistant-lesson-gauge .assistant-gauge-label {
+    fill: var(--muted);
+    font-size: .75rem;
+    font-weight: 500;
+}
+
+.assistant-lesson-schedule .lessons-list { margin-bottom: 0; }
+
+/* Only the list scrolls. Keep the primary actions below the player. */
+#assistantModalFooter {
+    display: none;
+    flex: none;
+    flex-direction: column;
+    gap: var(--space-2);
+    border-top: var(--border-w-thin) solid var(--border);
+    padding: var(--space-3) var(--assistant-window-inset) var(--assistant-window-inset);
+    background: var(--surface);
+}
+
+#assistantModalFooter:has(> :is(.assistant-options, .actions, button, .cdz-actions:not(:empty), .assistant-run-panel.visible)) {
+    display: flex;
+}
+
+#assistantModalFooter > .actions { display: contents; }
+#assistantModalFooter > .actions > .btn { flex: none; min-height: var(--control-h); }
+#assistantModal:has(.is-empty-day) #assistantModalFooter > .actions,
+#assistantModal:has(.is-empty-day) #assistantModalFooter:not(:has(.assistant-run-panel.visible)) { display: none; }
+
+#metricsMetaLine:empty,
+#assistantModal:not(:has(#metricsDashboardSection)) #metricsMetaLine { display: none; }
+
+#assistantModalFooter .assistant-run-panel.visible {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    background-color: var(--surface);
+    box-shadow: var(--shadow);
+    overflow-wrap: anywhere;
+}
+
+#assistantModalHost .panel-summary.visible:not(:empty) {
+    display: block;
+    margin: 0 0 var(--space-3);
+    padding: var(--space-3);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow-wrap: anywhere;
+}
+
+@media (max-height: 32rem) {
+    #assistantModal:has(.assistant-run-panel.visible) .assistant-window-heading {
+        padding-block: var(--space-1);
+    }
+    #assistantModalFooter:has(.assistant-run-panel.visible) {
+        padding-block: var(--space-2);
+    }
+    #assistantModalFooter .assistant-run-panel.visible { padding: var(--space-2); }
+    #assistantModalFooter .panel-actions.visible { margin-top: var(--space-2); }
+}
+
+#assistantModalFooter .panel-actions > button { padding-inline: var(--space-2); }
+#assistantModalFooter .run-status { min-width: 0; }
+#assistantModalFooter .run-controls { margin-inline-start: auto; }
+
+.run-controls .panel-collapse-btn[aria-expanded="false"] > svg { transform: scaleY(-1); }
+
+#assistantModal:not(:has(.assistant-window-footer .assistant-run-panel.visible, #assistantModalHost .assistant-run-panel.visible)) #assistantModalHost:has(.is-empty-day) {
+    display: flex;
+    flex-direction: column;
+}
+
+#assistantModal:not(:has(.assistant-window-footer .assistant-run-panel.visible, #assistantModalHost .assistant-run-panel.visible)) #assistantModalHost:has(.is-empty-day)
+:is([data-assistant="lessons"], .assistant-card-body, .assistant-settings-slot, #lessonsControls) {
+    display: flex !important;
+    flex: 1;
+    flex-direction: column;
+}
+
+#assistantModal:not(:has(.assistant-window-footer .assistant-run-panel.visible, #assistantModalHost .assistant-run-panel.visible)) #assistantModalHost:has(.is-empty-day)
+#lessonsControls > :not(.assistant-lesson-schedule) { display: none; }
+
+#assistantModalHost .is-empty-day {
+    display: grid;
+    flex: 1;
+    place-content: center;
+    text-align: center;
+    background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+
+#assistantModalHost .is-empty-day .lessons-toolbar { display: none; }
+#assistantModalHost .is-empty-day .lessons-empty { font-size: 1rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    .assistant-lesson-gauge [data-phase="active"] { animation: none; }
+    .assistant-window-scroll::before, .assistant-window-scroll::after { transition: none; }
+}
+
+#metricsPeriodLabel { font-weight: 600; }
+#metricsAccordionBody .metrics-toolbar {
+    justify-content: space-between;
+    padding-block: var(--space-2);
+    border-bottom: var(--border-w-thin) solid var(--divider);
+    font-size: var(--fs-sm);
+    flex-wrap: wrap;
+}
+#metricsAccordionBody .metrics-toolbar > :first-child { color: var(--muted); }
+#assistantModal:has(#lessonsControls) .assistant-window-scroll {
+    container: lessonSpace / size;
+}
+/* Use the space left after title and player. Short windows retain outer scrolling. */
+@container lessonSpace (min-height: 23rem) {
+    #assistantModalHost:has(.assistant-lesson-gauge:not([hidden])) {
+        display: flex;
+        flex-direction: column;
+    }
+    #assistantModalHost:has(.assistant-lesson-gauge:not([hidden]))
+    :is([data-assistant="lessons"], .assistant-card-body, .assistant-settings-slot, #lessonsControls) {
+        display: flex !important;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+    #assistantModalHost #lessonsControls { flex-basis: 0; }
+    #assistantModalHost .assistant-lesson-gauge { flex: none; }
+    .assistant-lesson-gauge svg { max-height: min(24cqh, 9rem); }
+    #assistantModalHost .assistant-lesson-gauge:not([hidden]) + .assistant-lesson-schedule {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 7rem;
+    }
+    #assistantModalHost .assistant-lesson-schedule { margin-bottom: 0; }
+    .assistant-lesson-gauge:not([hidden]) + .assistant-lesson-schedule #lessonsList {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        min-height: 0;
+        padding: 3px;
+        margin: -3px;
+        scroll-padding-block: .8rem;
+        mask-image: linear-gradient(transparent, black var(--fade-top, 0px),
+                    black calc(100% - var(--fade-bottom, 0px)), transparent);
+    }
+    #lessonsList > * { flex: none; }
+    #lessonsList[data-scroll-start] { --fade-top: .8rem; }
+    #lessonsList[data-scroll-end] { --fade-bottom: .8rem; }
+}
+
+#assistantModalFooter > .assistant-options {
+    position: relative;
+    isolation: isolate;
+    flex: none;
+    order: -1;
+    margin: 0;
+    background: var(--bg);
+    padding-inline-end: 46px;
+}
+#assistantModalFooter > .actions > .btn { order: 1; }
+#assistantModalFooter > .assistant-run-panel { flex: none; }
+#assistantModalFooter:has(.assistant-options) {
+    scrollbar-gutter: stable;
+    padding-inline-end: var(--assistant-window-scroll-inset);
+}
+#assistantHelpBtn svg, .options-info svg { pointer-events: none; }
+.options-info {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--radius-md);
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--primary);
+    cursor: pointer;
+}
+.assistant-options > .options-info {
+    position: absolute;
+    --hit-outset: calc((44px - var(--icon-btn-sm)) / 2);
+    inset-block-start: calc(1px + var(--hit-outset));
+    inset-inline-end: calc(1px + var(--hit-outset));
+    width: var(--icon-btn-sm);
+    height: var(--icon-btn-sm);
+    border-radius: var(--radius-sm);
+    corner-shape: var(--kgc-corner-shape, round);
+    z-index: 2;
+    pointer-events: auto;
+    touch-action: manipulation;
+    outline-offset: 2px;
+}
+.assistant-options > .options-info::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--hit-outset));
+}
+.options-info:hover { background: var(--primary-soft); }
+.options-info:focus-visible { outline: 2px solid var(--primary); }
+.options-help[open] { display: flex; flex-direction: column; }
+.options-help header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    border-bottom: var(--border-w-thin) solid var(--border);
+}
+.options-help h2 { font-size: var(--fs-lg); margin: 0; }
+.options-help dl { margin: 0; font-size: var(--fs-md); line-height: 1.45; }
+.options-help dt { font-weight: 600; }
+.options-help dd { margin: var(--space-1) 0 0; color: var(--muted); }
+.options-help dd + dt { margin-top: var(--space-4); }

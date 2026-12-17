@@ -146,7 +146,7 @@
     }
 
     function buildDashboardModel(metricsState) {
-        if (!metricsState || !Array.isArray(metricsState.periods) || metricsState.periods.length === 0) {
+        if (!metricsState || !Array.isArray(metricsState.periods) || !metricsState.periods.some(p => Array.isArray(p?.items) && p.items.length)) {
             return {
                 hasData: false,
                 lastError: metricsState?.lastError || null,
@@ -158,10 +158,13 @@
             };
         }
 
-        const selectedPeriodIndex = Math.max(
-            0,
-            Math.min(metricsState.periods.length - 1, Number(metricsState.selectedPeriodIndex) || 0)
-        );
+        // Ignore an old manual choice when a more recent period has data.
+        const candidates = metricsState.periods.map((period, index) => ({ period, index }))
+            .filter(({ period }) => Array.isArray(period?.items) && period.items.length);
+        const current = candidates.find(({ period }) => window.MeshTeacherMetrics?.isCurrentDateInPeriod?.(period));
+        const latest = candidates.filter(({ period }) => Date.parse(period.endAt) <= Date.now())
+            .sort((a, b) => Date.parse(b.period.endAt) - Date.parse(a.period.endAt))[0];
+        const selectedPeriodIndex = current?.index ?? latest?.index ?? candidates[0]?.index ?? 0;
         const period = metricsState.periods[selectedPeriodIndex] || metricsState.periods[0];
         const items = Array.isArray(period.items) ? period.items : [];
 
@@ -221,6 +224,7 @@
 
         return {
             hasData: true,
+            fetchedAt: metricsState.fetchedAt,
             lastError: metricsState.lastError || null,
             periods: metricsState.periods,
             selectedPeriodIndex,

@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+global.window=global;
+require('../app/js/teacher-metrics.js');
+require('../app/js/assistants/metrics.js');
+const model=periods=>MeshMetricsAssistant.buildDashboardModel({periods,selectedPeriodIndex:0});
+const old={startAt:'2020-01-01',endAt:'2020-01-31',items:[{name:'pk1'}]};
+const recent={...old,endAt:'2020-03-31'};
+const active={...old,startAt:'2021-01-01',endAt:'2099-01-01'};
+assert.equal(model([old,recent]).selectedPeriodIndex,1);
+assert.equal(model([old,recent,active]).selectedPeriodIndex,2);
+assert.equal(model([old,recent,{...active,items:[]}]).selectedPeriodIndex,1);
+assert.equal(model([{...active,items:[]}]).hasData,false);
+console.log('PASS periods');
