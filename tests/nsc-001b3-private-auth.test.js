@@ -456,7 +456,7 @@ test("MA-AUTH-001 missing year keeps the catalog visible without requiring anoth
         document: { getElementById: id => nodes[id] ??= { style: {} } },
         window: {}, currentIsClassJournal: false, journalWindowId: null,
         assistantsAccordion: null, assistantsSectionLabel: null, homeroomAccordion: null, homeroomSectionLabel: null,
-        notClassJournalHint: { style: {} }, skillsCard: null, skillsClassesLoaded: true,
+        notClassJournalHint: { style: {} }, skillsCard: null, skillsClassesLoaded: true, refreshLastReportLink() {},
         sortAccordionAlphabetically() {}, isTaskRunning: false
     });
     vm.runInContext(source.slice(source.indexOf("function isSchoolMosUrl("),
@@ -861,4 +861,47 @@ test("MA-AUTH-002 B extension reads cannot confirm the year independently", asyn
         assert.equal((await panelState(h)).state, "profile_only");
         await assert.rejects(h.context());
     }
+});
+
+test("panel reuses a verified cookie year only in the same journal document", async () => {
+    const h = timingHarness(false);
+    h.state.values.aid = "82";
+    const count = () => h.calls.filter(call => call.type === "fetch").length;
+    assert.equal((await panelState(h)).state, "authorized");
+    assert.equal((await panelState(h)).state, "authorized");
+    assert.equal(count(), 1);
+    h.doc.id = "doc-2";
+    assert.equal((await panelState(h)).state, "authorized");
+    assert.equal(count(), 2);
+    h.change("profile_id", "902");
+    assert.equal((await panelState(h)).profileId, "902");
+    assert.equal(count(), 3);
+});
+
+test("same owner preserves report cards and classes, year change and logout clear them", () => {
+    const h = harness();
+    const source = fs.readFileSync(path.join(app, "sidepanel.js"), "utf8");
+    let lists = 0, cleared = 0, invalidations = 0;
+    const nodes = {};
+    const env = vm.createContext({
+        MeshSubjectContext: h.env.MeshSubjectContext,
+        document: { getElementById: id => nodes[id] ??= { style: {}, querySelectorAll: () => [] } },
+        window: {}, currentIsClassJournal: false, journalWindowId: null,
+        assistantsAccordion: null, assistantsSectionLabel: null, homeroomAccordion: null, homeroomSectionLabel: null,
+        notClassJournalHint: null, skillsCard: null, skillsClassesLoaded: true, isTaskRunning: false,
+        reportsRequest: 0, reportsViewProfile: null, reportsTotal: 0,
+        resetClearReportsArm() {}, sortAccordionAlphabetically() {},
+        renderReportsGrid() { cleared++; }, invalidateSkillsClasses() { invalidations++; },
+        refreshLastReportLink() { lists++; }
+    });
+    vm.runInContext(source.slice(source.indexOf("function isSchoolMosUrl("),
+        source.indexOf("async function requestTeacherSession(")), env);
+    const state = { state: "authorized", url: "https://school.mos.ru/teacher", profileId: "901", academicYearId: "82" };
+    env.applyPageAssistantsState(state);
+    env.applyPageAssistantsState({ ...state, url: "https://school.mos.ru/journal/my/1" });
+    assert.deepEqual([lists, cleared, invalidations], [1, 0, 0]);
+    env.applyPageAssistantsState({ ...state, academicYearId: "83" });
+    assert.deepEqual([lists, cleared, invalidations], [2, 1, 1]);
+    env.applyPageAssistantsState({ state: "signed_out" });
+    assert.deepEqual([lists, cleared, invalidations], [2, 2, 2]);
 });

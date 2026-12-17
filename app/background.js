@@ -298,6 +298,7 @@ function sendMessageToTabOnce(tabId, payload) {
 }
 
 let lessonsRunIntervalId = null;
+let lessonsRunIntervalMs = 0;
 let lessonsRunTickBusy = false;
 let runStateLockChain = Promise.resolve();
 const lastTabUrlMap = new Map();
@@ -969,12 +970,19 @@ function stopLessonsLoopIfIdle(keepAlarm = false) {
 async function ensureLessonsLoopRunning(waitUntil = null) {
     if (waitUntil > Date.now()) createLessonsAlarmSafe(LESSONS_START_ALARM_NAME, { when: waitUntil });
     else clearLessonsAlarmSafe(LESSONS_START_ALARM_NAME);
-    if (!lessonsRunIntervalId) {
-        lessonsRunIntervalId = setInterval(() => {
-            tickLessonsRun().catch(() => {});
-        }, 1000);
-    }
+    scheduleLessonTicks(waitUntil);
     createLessonsAlarmSafe(LESSONS_RUN_ALARM_NAME, { periodInMinutes: 1 });
+}
+
+// Keep the exact start alarm. Poll less often until the last minute.
+function scheduleLessonTicks(waitUntil, now = Date.now()) {
+    const interval = waitUntil - now > 60000 ? 15000 : 1000;
+    if (lessonsRunIntervalId && lessonsRunIntervalMs === interval) return;
+    if (lessonsRunIntervalId) clearInterval(lessonsRunIntervalId);
+    lessonsRunIntervalMs = interval;
+    lessonsRunIntervalId = setInterval(() => {
+        tickLessonsRun().catch(() => {});
+    }, interval);
 }
 
 function isLessonConducted(lesson) {
@@ -1306,6 +1314,22 @@ function validateHomeworkReport(raw) {
 function publicReport(record, index) {
     const { owner, ...report } = normalizeReportRecord(record, index);
     return report;
+}
+
+function reportCard(record, index) {
+    const { id, assistantId, createdAt, summary, summaryStats, homework } = publicReport(record, index);
+    const card = { id, assistantId, createdAt };
+    if (assistantId === "lessons") {
+        const { timerCompleted, total, openFailed, interruptedUnknown } = summaryStats;
+        card.summaryStats = { timerCompleted, total, openFailed, interruptedUnknown };
+    } else if (assistantId === "no-homework" && homework?.totals) {
+        const { applied, candidates, blocked, uncertain, remaining } = homework.totals;
+        card.homework = { mode: homework.mode, code: homework.code,
+            totals: { applied, candidates, blocked, uncertain, remaining } };
+    } else {
+        card.summary = { classes: summary?.classes };
+    }
+    return card;
 }
 
 async function readReportsContext(action, msg, sender) {
@@ -1785,6 +1809,7 @@ async function tickLessonsRunUnlocked({ allowBgTab = true } = {}) {
         if (!state) return;
     }
 
+    scheduleLessonTicks(state.waitUntil, now);
     snap = buildLessonsSnapshot(state, now);
     broadcastLessonsPanelUpdate(state.owner, {
         type: "progress",
@@ -1942,6 +1967,7 @@ async function readLessonTabContext(tab, trace) {
         headers.Authorization !== "Bearer " + decodeURIComponent(defaultToken.value)) {
         throw smartPickReadError("PROFILE_CONTEXT_CHANGED");
     }
+    const yearFromCookie = Boolean(headers.aid);
     const evidence = trace?.recheck ? null : await inspectJournalYear(tab, headers, revision);
     if (!trace?.panel) {
         if (evidence?.conflict) throw smartPickReadError("ACADEMIC_YEAR_SOURCE_MISMATCH");
@@ -1958,7 +1984,7 @@ async function readLessonTabContext(tab, trace) {
     const role = [headers["x-mes-roleid"], headers["x-mes-globalroleid"]].join(":");
     const owner = { ...profile, tabId: tab.id, windowId: tab.windowId, storeId,
         ...(isSplitSessionMode() && { role }) };
-    return { owner, headers, revision, documentId: evidence?.documentId, organizationId: evidence?.organizationId,
+    return { owner, headers, revision, yearFromCookie, documentId: evidence?.documentId, organizationId: evidence?.organizationId,
         ...(trace?.panel && { yearEvidence: evidence }),
         ...(trace?.panel && { profileTab: tab }) };
 }
@@ -2896,7 +2922,8 @@ const PROFILE_REUSE_MS = 5 * 60_000;
 function matchingDocument(context) {
     const { owner, documentId, organizationId } = context;
     const saved = verifiedDocuments.get(owner.tabId);
-    if (!saved || !documentId || saved.documentId !== documentId ||
+    // Derived years require fresh confirmation of the school, even in the same document.
+    if (!context.yearFromCookie || !saved || !documentId || saved.documentId !== documentId ||
         !organizationId || saved.organizationId !== organizationId ||
         saved.profileId !== owner.profileId || saved.storeId !== owner.storeId ||
         saved.role !== owner.role || saved.host !== context.headers["x-mes-hostid"] ||
@@ -2907,7 +2934,7 @@ function matchingDocument(context) {
 
 function rememberPanelDocument(context, organizationId) {
     const { owner, documentId } = context;
-    if (!documentId || !organizationId || !owner.academicYearId ||
+    if (!context.yearFromCookie || !documentId || !organizationId || !owner.academicYearId ||
         context.revision !== lessonContextRevision) return;
     verifiedDocuments.set(owner.tabId, {
         documentId, organizationId, profileId: owner.profileId, storeId: owner.storeId,
@@ -2933,7 +2960,8 @@ async function readAvailableTeacherContext(windowId, trace, allowReuse = false) 
     if (activeSchool && !MeshSubjectContext.isTeacherWorkspaceUrl(activeSchool.url)) {
         throw smartPickReadError("NO_TEACHER_WORKSPACE");
     }
-    const candidates = activeSchool ? [activeSchool] : [...inWindow, ...fallback];
+    const waitingForRestore = trace?.needsSessionRefresh && activeSchool?.status === "loading";
+    const candidates = activeSchool && !waitingForRestore ? [activeSchool] : [...inWindow, ...fallback];
     if (!candidates.length) throw smartPickReadError("NO_JOURNAL");
     let refusal;
     let loadingJournal = false;
@@ -3101,11 +3129,11 @@ function invalidateLessonsSchedule(windowId, reason) {
 
 chrome.cookies?.onChanged?.addListener(({ cookie, removed }) => {
     if (!affectsLessonContext(cookie)) return;
-    // A transient aid removal is not a logout. Keep only the profile proof.
+    // A transient aid removal requires revalidation without a full UI reset.
     // The operation revision still changes and every action resolves its own year.
     const softYearChange = cookie.name === "aid" && (removed ||
         (verifiedDocuments.size > 0 && [...verifiedDocuments.values()].every(item => item.year === cookie.value)));
-    if (!softYearChange) verifiedDocuments.clear();
+    verifiedDocuments.clear();
     if (cookie.name !== "aid") yearBoundary = Date.now() + 1;
     lessonContextRevision += 1;
     invalidateLessonsSchedule(undefined, softYearChange ? "year_recheck" : "authorization_changed");
@@ -3218,9 +3246,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const data = await readWorkingStorageValues(REPORT_HISTORY_STORAGE_KEY, privateWindowId);
                 const history = Array.isArray(data?.[REPORT_HISTORY_STORAGE_KEY]) ? data[REPORT_HISTORY_STORAGE_KEY] : [];
                 if (action === "reports:list") {
-                    const reports = history.filter(r => ownsReport(r, owner)).slice(0, REPORT_HISTORY_LIMIT).map(publicReport);
+                    const owned = history.filter(r => ownsReport(r, owner));
+                    const reports = msg.cardsOnly === true
+                        ? owned.slice(0, 9).map(reportCard)
+                        : owned.slice(0, REPORT_HISTORY_LIMIT).map(publicReport);
                     await assertReportsContext(context);
-                    sendResponse?.({ ok: true, reports, profileContext });
+                    sendResponse?.({ ok: true, reports, total: owned.length, profileContext });
                     return;
                 }
 
@@ -3381,6 +3412,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     for (const record of history) {
                         if (!ownsReport(record, owner)) retained.push(record);
                         else if (record.runId && record.finalized === true) finalizedRunIds.push(record.runId);
+                    }
+                    if (msg.expectedTotal !== undefined && msg.expectedTotal !== history.length - retained.length) {
+                        sendResponse?.({ ok: false, code: "HISTORY_CHANGED", error: "Список изменился. Проверьте число отчётов и повторите очистку." });
+                        return;
                     }
                     const update = await prepareReportHistoryWrite(retained, finalizedRunIds);
                     await assertReportsContext(context);

@@ -157,3 +157,18 @@ test("skills rejects when the academic year changes while sessions is in flight"
     });
     await assert.rejects(h.skills.fetchTeacherClasses(apiContext(h)), { code: "PROFILE_CONTEXT_CHANGED" });
 });
+
+test("schedule and skills share one pending session read, never a completed one", async () => {
+    const h = createSkills({ session: () => ok({ profiles: [teacher(901)] }) });
+    vm.runInContext(fs.readFileSync(path.join(app, "js/assistants/lessons.js"), "utf8"), h.env);
+    const count = () => h.calls.filter(call => call.pathname.endsWith("/sessions")).length;
+    const [schedule, classes] = await Promise.all([
+        h.env.window.MeshLessons.syncTodaySchedule(),
+        h.skills.fetchTeacherClasses(apiContext(h))
+    ]);
+    assert.equal(schedule.ok, true);
+    assert.equal(classes.length, 0);
+    assert.equal(count(), 1);
+    await h.skills.fetchTeacherClasses(apiContext(h));
+    assert.equal(count(), 2);
+});

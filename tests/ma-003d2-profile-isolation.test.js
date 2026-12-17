@@ -482,7 +482,7 @@ const tests = [
         };
         assert.equal((await ask()).state, "authorized");
     }],
-    ["NSC-B5: panel and reports follow the authorized journal across windows and past a login tab", async () => {
+    ["NSC-B5: panel and reports block an active login page, follow the journal from an unrelated tab", async () => {
         const h = createHarness({ split: true });
         h.io.workerFetch = async () => ok({ school_integration_id: 711 });
         h.tabs[0].url = "https://school.mos.ru/";
@@ -492,6 +492,9 @@ const tests = [
         const saved = await h.send({ action: "reports:save", profileContext,
             report: { assistantId: "skills", summary: { classes: 1 }, items: [] } }, journal);
         assert.equal(saved.ok, true);
+        assert.equal((await ask()).state, "workspace_missing");
+        assert.equal((await list()).ok, false);
+        h.tabs[0].url = "https://example.org/";
         assert.equal((await ask()).state, "authorized");
         h.move(12, 8);
         assert.equal((await ask()).state, "authorized");
@@ -503,7 +506,7 @@ const tests = [
         assert.equal((await list()).reports.length, 0);
         h.tabs.find(tab => tab.id === 12).incognito = true;
         h.tabs.find(tab => tab.id === 21).incognito = true;
-        assert.equal((await ask()).state, "signed_out");
+        assert.equal((await ask()).state, "missing");
     }],
     ["NSC-B5: concurrent normal and private reports remain separate after a worker restart", async () => {
         const local = new Map(), session = new Map();

@@ -1,4 +1,4 @@
-/* Shared MA-003 contract: classic content scripts and MV3 worker. No I/O. */
+/* Shared MA-003 contract: classic content scripts and MV3 worker. Session transport is injected by the content scripts. */
 (() => {
     if (globalThis.MeshSubjectContext) return;
 
@@ -46,6 +46,36 @@
         const [profile] = matches;
         if (profile.type !== "teacher" && profile.role !== "teacher") return { ok: false, code: "PROFILE_CONTEXT_MISSING" };
         return { ok: true, profileId: String(activeId) };
+    }
+
+    // Share only overlapping reads in this document. Never cache a completed
+    // session response or let a lesson start join a background read.
+    let pendingRead;
+    async function readTeacherId(request, snapshot, share = false) {
+        const { profileId, token, academicYearId, subsystemId, currentRole } = snapshot;
+        const previous = pendingRead?.snapshot;
+        if (share && previous && previous.profileId === profileId && previous.token === token &&
+            previous.academicYearId === academicYearId && previous.subsystemId === subsystemId &&
+            previous.currentRole === currentRole) return pendingRead.result;
+        const result = (async () => {
+            const response = await request("https://school.mos.ru/api/ej/acl/v1/sessions", {
+                method: "POST", credentials: "include",
+                headers: {
+                    "accept": "application/json", "x-mes-subsystem": "teacherweb",
+                    "auth-token": token, "content-type": "application/json"
+                },
+                body: JSON.stringify({ auth_token: token })
+            });
+            if (!response.ok) return null;
+            const selected = selectActiveTeacherProfile(await response.json(), profileId);
+            return selected.ok ? selected.profileId : null;
+        })();
+        if (share) pendingRead = { snapshot, result };
+        try {
+            return await result;
+        } finally {
+            if (pendingRead?.result === result) pendingRead = undefined;
+        }
     }
 
     // The caller supplies the current document's entries and a confirmed teacher/school pair.
@@ -223,6 +253,7 @@
         isTeacherWorkspaceUrl,
         normalizeProfileContext,
         selectActiveTeacherProfile,
+        readTeacherId,
         sameProfileContext,
         resolveAcademicYearId,
         resolveJournalYear,

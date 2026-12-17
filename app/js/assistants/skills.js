@@ -282,22 +282,10 @@
 
         let teacherId = null;
         try {
-            const sessionRes = await fetch("https://school.mos.ru/api/ej/acl/v1/sessions", {
-                method: "POST",
-                credentials: "include",
-                headers: {
-                    ...headers,
-                    "content-type": "application/json"
-                },
-                body: JSON.stringify(token ? { auth_token: token } : {})
-            });
-            if (sessionRes.ok) {
-                const selection = globalThis.MeshSubjectContext.selectActiveTeacherProfile(
-                    await sessionRes.json(),
-                    context.profileContext.profileId
-                );
-                if (selection.ok) teacherId = selection.profileId;
-            }
+            teacherId = await globalThis.MeshSubjectContext.readTeacherId(fetch, {
+                token, profileId: context.profileContext.profileId, academicYearId: aid,
+                subsystemId: getCookie("subsystem_id") || "", currentRole: getCookie("aupd_current_role") || ""
+            }, true);
         } catch {
             console.warn("[МЭШ Ассистент] Не удалось получить сессию для списка классов.");
         }

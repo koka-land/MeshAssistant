@@ -1,6 +1,7 @@
 const { defaults: DEFAULT_SETTINGS } = globalThis.MeshSettings;
 let settingsBaseline = null;
 let settingsWritePending = false;
+let settingsStatusTimer;
 
 const notClassJournalHint = document.getElementById("notClassJournalHint");
 const assistantsSectionLabel = document.getElementById("assistantsSectionLabel");
@@ -69,19 +70,29 @@ async function openReportPage(reportId = null) {
 
 let reportsRequest = 0;
 let reportsViewProfile = null;
+let reportsTotal = 0;
 const { sameProfileContext } = globalThis.MeshSubjectContext;
 
 async function refreshLastReportLink() {
+    if (!currentIsClassJournal || !activePanelProfile) return;
     const request = ++reportsRequest;
     const countMeta = document.getElementById("reportsCountMeta");
+    const warning = document.getElementById("storageWarning");
+    if (warning) warning.hidden = true;
     let reports = [];
     try {
-        const res = await sendMessageToBackground({ action: "reports:list" });
+        const res = await sendMessageToBackground({ action: "reports:list", cardsOnly: true });
         if (request !== reportsRequest) return;
         if (!res?.ok) {
             throw new Error(res?.error || "Не удалось загрузить историю отчётов");
         }
-        if (!sameProfileContext(reportsViewProfile, res.profileContext)) resetClearReportsArm();
+        if (!sameProfileContext(activePanelProfile, res.profileContext)) {
+            requestTeacherSession({ invalidate: true });
+            return;
+        }
+        const total = res.total ?? res.reports?.length ?? 0;
+        if (reportsTotal !== total || !sameProfileContext(reportsViewProfile, res.profileContext)) resetClearReportsArm();
+        reportsTotal = total;
         reportsViewProfile = res.profileContext || null;
         reports = Array.isArray(res.reports) ? res.reports : [];
     } catch (err) {
@@ -97,6 +108,12 @@ async function refreshLastReportLink() {
         return;
     }
 
+    if (warning && !isIncognitoPanelContext()) {
+        const local = chrome.storage.local;
+        local.getBytesInUse(null).then(bytes => {
+            if (request === reportsRequest) warning.hidden = bytes < local.QUOTA_BYTES * 0.9;
+        }).catch(() => {});
+    }
     if (countMeta) {
         if (!reports.length) {
             countMeta.textContent = "Нет сохранённых отчётов";
@@ -108,7 +125,7 @@ async function refreshLastReportLink() {
                 hour: "2-digit",
                 minute: "2-digit"
             });
-            countMeta.textContent = `Сохранено: ${reports.length} · посл. ${time}`;
+            countMeta.textContent = `Сохранено: ${reportsTotal} · посл. ${time}`;
         }
     }
 
@@ -413,12 +430,16 @@ function isSchoolMosUrl(url = "") {
 
 let teacherSessionRequest = 0;
 let hasAuthorizedTeacherSession = false;
+let activePanelProfile = null;
 
 function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = null, academicYearId = null, journalWindowId: confirmedWindowId = null }) {
     const isSchoolMos = state === "authorized" && isSchoolMosUrl(resolvedUrl) &&
         Boolean(globalThis.MeshSubjectContext.normalizeProfileContext({ profileId, academicYearId }));
     const profileOnly = state === "profile_only" || state === "recovering";
-    const lostWorkspace = currentIsClassJournal && !isSchoolMos;
+    const nextProfile = isSchoolMos ? { profileId, academicYearId } : null;
+    const ownerChanged = isSchoolMos && !globalThis.MeshSubjectContext.sameProfileContext(activePanelProfile, nextProfile);
+    const lostWorkspace = currentIsClassJournal && (!isSchoolMos || ownerChanged);
+    activePanelProfile = nextProfile;
     if (isSchoolMos || profileOnly) hasAuthorizedTeacherSession = true;
     currentIsClassJournal = isSchoolMos;
     journalWindowId = isSchoolMos ? confirmedWindowId : null;
@@ -456,7 +477,10 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
         globalThis.MeshNoHomeworkUI?.reset();
         reportsRequest += 1;
         reportsViewProfile = null;
+        reportsTotal = 0;
+        resetClearReportsArm();
         renderReportsGrid([]);
+        document.getElementById("reportsCountMeta").textContent = "";
         if (typeof statusEntriesByAssistant !== "undefined") {
             statusEntriesByAssistant.clear();
             renderAssistantsStatusBlock();
@@ -519,6 +543,7 @@ function applyPageAssistantsState({ state, url: resolvedUrl = "", profileId = nu
     sortAccordionAlphabetically(assistantsAccordion);
     sortAccordionAlphabetically(homeroomAccordion);
 
+    if (ownerChanged) refreshLastReportLink();
     if (isSchoolMos && !skillsClassesLoaded && !skillsClassesLoading) {
         loadSkillsClasses(false);
     }
@@ -632,7 +657,6 @@ loadSettingsUI().catch(() => {
     if (status) status.textContent = "Не удалось загрузить настройки";
 });
 refreshSchoolRulesUI();
-refreshLastReportLink();
 
 document.addEventListener("DOMContentLoaded", () => requestTeacherSession(), { once: true });
 window.addEventListener("focus", () => requestTeacherSession());
@@ -658,18 +682,28 @@ function readSettingsUI() {
 
 document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
     if (settingsWritePending || !settingsBaseline) return;
-    const settings = readSettingsUI();
     const statusEl = document.getElementById("saveStatus");
+    clearTimeout(settingsStatusTimer);
+    const thresholds = ["highThreshold", "midThreshold", "lowThreshold"].map(id => document.getElementById(id));
+    const settings = readSettingsUI();
+    if (thresholds.some(input => !Number.isFinite(input.valueAsNumber) || !input.validity.valid) ||
+        !globalThis.MeshSettings.validThresholds(settings)) {
+        setAccordionOpen(thresholdsAccordionBtn, thresholdsAccordionBody, true);
+        if (statusEl) statusEl.textContent = "Укажите три убывающих порога от 5 до 1 с шагом 0,1. Например, 4,5 > 3,5 > 2,5.";
+        return;
+    }
     settingsWritePending = true;
     try {
         await globalThis.MeshSettings.updatePanel(settings, settingsBaseline);
         settingsBaseline = settings;
         if (statusEl) {
             statusEl.textContent = "Настройки сохранены";
-            setTimeout(() => { statusEl.textContent = ""; }, 2000);
+            settingsStatusTimer = setTimeout(() => { statusEl.textContent = ""; }, 2000);
         }
-    } catch {
-        if (statusEl) statusEl.textContent = "Не удалось сохранить настройки";
+    } catch (error) {
+        if (statusEl) statusEl.textContent = error instanceof RangeError
+            ? "Пороги изменились в другом окне. Откройте панель заново."
+            : "Не удалось сохранить настройки";
     } finally {
         settingsWritePending = false;
     }
@@ -678,6 +712,7 @@ document.getElementById("saveSettingsBtn")?.addEventListener("click", async () =
 document.getElementById("resetSettingsBtn")?.addEventListener("click", async () => {
     if (settingsWritePending) return;
     const statusEl = document.getElementById("saveStatus");
+    clearTimeout(settingsStatusTimer);
     settingsWritePending = true;
     try {
         await globalThis.MeshSettings.updatePanel(DEFAULT_SETTINGS);
@@ -695,7 +730,7 @@ document.getElementById("resetSettingsBtn")?.addEventListener("click", async () 
 
     if (statusEl) {
         statusEl.textContent = "Сброшено по умолчанию";
-        setTimeout(() => { statusEl.textContent = ""; }, 2000);
+        settingsStatusTimer = setTimeout(() => { statusEl.textContent = ""; }, 2000);
     }
 });
 
@@ -1164,14 +1199,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
         }
         refreshSchoolRulesUI();
         if (msg.reason === "authorization_changed") globalThis.MeshNoHomeworkUI?.reset();
-        invalidateSkillsClasses();
-        reportsRequest += 1;
-        reportsViewProfile = null;
-        renderReportsGrid([]);
-        resetClearReportsArm();
-        const countMeta = document.getElementById("reportsCountMeta");
-        if (countMeta) countMeta.textContent = "Проверка профиля…";
-        refreshLastReportLink();
+        // The confirmed profile/year transition owns the report and class lists.
+        // Tab routing alone must not clear either list or the current selection.
         return;
     }
 
@@ -1828,7 +1857,7 @@ clearReportsBtn?.addEventListener("click", async () => {
     if (!sameProfileContext(clearReportsArmed, reportsViewProfile)) {
         resetClearReportsArm();
         clearReportsArmed = reportsViewProfile;
-        clearReportsBtn.textContent = "Нажмите ещё раз для очистки";
+        clearReportsBtn.textContent = `Удалить все отчёты (${reportsTotal})?`;
         clearTimeout(clearReportsTimer);
         clearReportsTimer = setTimeout(resetClearReportsArm, 3500);
         return;
@@ -1836,8 +1865,9 @@ clearReportsBtn?.addEventListener("click", async () => {
     const profileContext = clearReportsArmed;
     resetClearReportsArm();
     try {
-        const res = await sendMessageToBackground({ action: "reports:clear", profileContext });
+        const res = await sendMessageToBackground({ action: "reports:clear", profileContext, expectedTotal: reportsTotal });
         if (!res?.ok) {
+            if (res?.code === "HISTORY_CHANGED") await refreshLastReportLink();
             showReportsOperationError(res?.error || "Не удалось очистить отчёты");
             return;
         }

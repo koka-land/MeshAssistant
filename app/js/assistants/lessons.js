@@ -40,7 +40,7 @@
         return profile;
     }
 
-    async function resolveTeacherContext() {
+    async function resolveTeacherContext(share = false) {
         // Resolve fresh identity and year; never retain an old profile or year across calls.
         const academicYearId = currentYear();
         const token = getCookieValue("aupd_token");
@@ -60,19 +60,7 @@
 
         let teacherId = null;
         try {
-            const res = await fetch("https://school.mos.ru/api/ej/acl/v1/sessions", {
-                method: "POST",
-                credentials: "include",
-                headers: {
-                    ...headers,
-                    "content-type": "application/json"
-                },
-                body: JSON.stringify(token ? { auth_token: token } : {})
-            });
-            if (res.ok) {
-                const selection = globalThis.MeshSubjectContext.selectActiveTeacherProfile(await res.json(), snapshot.profileId);
-                if (selection.ok) teacherId = selection.profileId;
-            }
+            teacherId = await globalThis.MeshSubjectContext.readTeacherId(fetch, snapshot, share);
         } catch {
             // Do not log raw exceptions or session contents.
             console.warn("[МЭШ Ассистент] Не удалось получить сессию");
@@ -431,7 +419,7 @@
                     throw scheduleReadError("PROFILE_CONTEXT_CHANGED", "Контекст расписания изменился.");
                 }
             }
-            const ctx = await resolveTeacherContext();
+            const ctx = await resolveTeacherContext(true);
             const scheduleDate = globalThis.MeshSubjectContext.getMoscowScheduleTime().date;
             const lessons = await fetchTodaySchedule(ctx, scheduleDate);
             assertScheduleDay(scheduleDate);
